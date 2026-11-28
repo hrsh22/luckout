@@ -144,9 +144,10 @@ pub struct DrawRequested {
 }
 
 /// A Draw Proof (ADR-0005, ADR-0017): MagicBlock's answer to `input` is the transaction that wrote `randomness` into the
-/// account `request`, where its VRF program checked the proof; the rest anyone can recompute from it.
+/// account `request`, where its VRF program checked the proof; the rest anyone can recompute from it. Named anew with
+/// MagicBlock (it was `Draw`), so an ORAO-era record, laid out differently, is never read as one.
 #[event]
-pub struct Draw {
+pub struct Drawn {
     pub checkout: Pubkey,
     pub customer: Pubkey,
     pub card: u8,
@@ -351,7 +352,7 @@ pub mod luckout {
             a.config.lucky_paid_total += card.lucky_amount + premium - cashback;
             card.cashback = cashback;
             card.status = Status::Delivered;
-            proofs.push(Draw {
+            proofs.push(Drawn {
                 checkout: checkout_key,
                 customer: customer_wallet,
                 card: i as u8,

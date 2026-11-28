@@ -2377,19 +2377,6 @@
       ]
     },
     {
-      "name": "Draw",
-      "discriminator": [
-        119,
-        113,
-        119,
-        167,
-        100,
-        168,
-        83,
-        142
-      ]
-    },
-    {
       "name": "DrawRequested",
       "discriminator": [
         59,
@@ -2400,6 +2387,19 @@
         94,
         93,
         75
+      ]
+    },
+    {
+      "name": "Drawn",
+      "discriminator": [
+        87,
+        120,
+        94,
+        189,
+        167,
+        148,
+        44,
+        221
       ]
     },
     {
@@ -3185,10 +3185,53 @@
       }
     },
     {
-      "name": "Draw",
+      "name": "DrawRequested",
+      "docs": [
+        "A request to MagicBlock: `input` is the VRF input its answer's proof is for, and `randomness` the account the",
+        "answer is stored in."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "checkout",
+            "type": "pubkey"
+          },
+          {
+            "name": "round",
+            "type": "u8"
+          },
+          {
+            "name": "seed",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "randomness",
+            "type": "pubkey"
+          },
+          {
+            "name": "input",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Drawn",
       "docs": [
         "A Draw Proof (ADR-0005, ADR-0017): MagicBlock's answer to `input` is the transaction that wrote `randomness` into the",
-        "account `request`, where its VRF program checked the proof; the rest anyone can recompute from it."
+        "account `request`, where its VRF program checked the proof; the rest anyone can recompute from it. Named anew with",
+        "MagicBlock (it was `Draw`), so an ORAO-era record, laid out differently, is never read as one."
       ],
       "type": {
         "kind": "struct",
@@ -3280,48 +3323,6 @@
           {
             "name": "cashback",
             "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "DrawRequested",
-      "docs": [
-        "A request to MagicBlock: `input` is the VRF input its answer's proof is for, and `randomness` the account the",
-        "answer is stored in."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "checkout",
-            "type": "pubkey"
-          },
-          {
-            "name": "round",
-            "type": "u8"
-          },
-          {
-            "name": "seed",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "randomness",
-            "type": "pubkey"
-          },
-          {
-            "name": "input",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
           }
         ]
       }
