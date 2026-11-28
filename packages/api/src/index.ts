@@ -723,8 +723,13 @@ export class UndeliveredCard extends Schema.Class<UndeliveredCard>("UndeliveredC
   refundPending: Schema.optional(MicroUsdc),
   /** The transaction that paid the customer back: the settlement, or the later payment. */
   refundTx: Schema.optional(Schema.String),
-  /** Bitrefill's refund to the Pay Wallet, once an admin saw it arrive: its transaction, when, and who said so. */
-  claimed: Schema.optional(Schema.Struct({ tx: Schema.String, at: Schema.String, by: Schema.String }))
+  /**
+   * Bitrefill's refund to the Pay Wallet, once it arrived: its transaction, when, and who said so ("server" when the
+   * server found it). `unsure`: the server found it by its amount, but it didn't come from the address we paid.
+   */
+  claimed: Schema.optional(Schema.Struct({ tx: Schema.String, at: Schema.String, by: Schema.String, unsure: Schema.optional(Schema.Boolean) })),
+  /** No refund yet, REFUND_DUE_DAYS after we paid: time to ask Bitrefill support. */
+  overdue: Schema.Boolean
 }) {}
 
 export class AdminOverview extends Schema.Class<AdminOverview>("AdminOverview")({
@@ -903,6 +908,12 @@ export class AdminApi extends HttpApiGroup.make("admin").add(
     payload: Schema.Struct({ tx: Schema.String.check(Schema.isMaxLength(128)) }),
     success: HttpApiSchema.NoContent,
     error: [NotFound, AdminInvalid]
+  }),
+  /** The refund recorded for a checkout isn't Bitrefill's (the server's mark, or an admin's): clear it. */
+  HttpApiEndpoint.post("unclaimed", "/admin/checkouts/:id/unclaimed", {
+    params: { id: Schema.String },
+    success: HttpApiSchema.NoContent,
+    error: [NotFound]
   })
 ).middleware(Authorization).annotate(OpenApi.Exclude, true) {}
 

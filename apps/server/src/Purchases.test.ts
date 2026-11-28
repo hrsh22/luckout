@@ -974,7 +974,7 @@ test("a card Bitrefill fails after an advance is refunded from the Pay Wallet in
   assert.equal(balanceOf(w), 500 * USDC)
   assert.equal(w.float(), 5_000_000n, "5, +7 advanced, -12 paid, +12 back from Bitrefill, -7 refunded")
   assert.deepEqual([w.config().advanced, w.config().refunds_pending], [0n, 0n])
-  assert.match(w.alerts.join("\n"), /Bitrefill didn't deliver .* Claim the refund to the Pay Wallet, then mark it received in the admin panel/)
+  assert.match(w.alerts.join("\n"), /Bitrefill didn't deliver .* The server watches the Pay Wallet for Bitrefill's refund and says when it arrives/)
 })
 
 test("in a cart, delivered cards take the advance first and cards still on their way keep backing it: only the rest is owed, and paid with the settlement", async () => {

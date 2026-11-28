@@ -6,11 +6,11 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { Alerts } from "./Alerts.ts"
 import { DbMemory } from "./Db.ts"
-import { LOW_LINES, Monitor, secretWarning } from "./Monitor.ts"
+import { LOW_LINES, Monitor, refundReminders, refundWatch, secretWarning } from "./Monitor.ts"
 import { decodeAccount, encode } from "./Program.ts"
 import { CHECKOUT_OPEN_STEPS, OPEN_STEPS } from "./Purchases.ts"
-import { Chain, SolanaUnavailable } from "./Solana.ts"
-import { solanaLayer, solanaWorld, type SolanaWorld } from "./testing.ts"
+import { Chain, Solana, SolanaUnavailable } from "./Solana.ts"
+import { paidCheckout, sendUsdc, solanaLayer, solanaWorld, type SolanaWorld, usdcWallet } from "./testing.ts"
 
 // The Monitor on an in-memory database and the real program on LiteSVM. Its first round runs as soon as its layer is
 // built: seed the database, build it, read the alerts.
@@ -239,4 +239,165 @@ test("the owner hears when today's repayments to the Pay Wallet reach 80% of the
   ])
   patchConfig(world, { repay_day: today - 1n })
   assert.deepEqual(await round(world, Effect.void), [], "yesterday's repayments don't count")
+})
+
+// Bitrefill's refunds (refundWatch): the real program and real token transfers on LiteSVM, its clock set to now so they
+// land after the payments the database records.
+
+/** A world dated now, with its float, and a pass of the watch (or anything else) over one database with its alerts. */
+const refundWorld = () => {
+  const world = healthyWorld()
+  world.warp(Math.floor(Date.now() / 1000))
+  const alerts: Array<string> = []
+  const reads = { landed: 0 }
+  const chain = Chain.of({ ...world.chain, landed: (s) => Effect.suspend(() => (reads.landed++, world.chain.landed(s))) })
+  const run = <A>(body: Effect.Effect<A, unknown, SqlClient.SqlClient | Solana | Alerts>) =>
+    Effect.runPromise(body.pipe(
+      Effect.provide(Layer.mergeAll(
+        solanaLayer({ ...world, chain }),
+        Layer.succeed(Alerts, Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(t)), customer: () => Effect.succeed(true) })),
+        DbMemory
+      ))
+    ))
+  return { world, alerts, reads, run }
+}
+
+const claimOf = (id: string) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    sql<{ claimed_tx: string | null; claimed_by: string | null; claimed_from: string | null }>`SELECT claimed_tx, claimed_by, claimed_from FROM checkouts WHERE id = ${id}`).pipe(
+      Effect.map((r) => r[0]!)
+    )
+
+test("Bitrefill's refund from the address we paid is found and said once; an owner's top-up of another amount isn't taken, and nothing is read twice", async () => {
+  const { world, alerts, reads, run } = refundWorld()
+  const bitrefill = usdcWallet(world)
+  const owner = usdcWallet(world, 100n * USDC)
+  const r = await run(Effect.gen(function*() {
+    const co = yield* paidCheckout(world, { invoice: "inv-1", payTo: bitrefill, amount: 10n * USDC, cards: [["failed", 10n * USDC]] })
+    sendUsdc(world, owner, world.payWalletUsdc, 25n * USDC)
+    yield* refundWatch
+    const afterTopUp = yield* claimOf(co.id)
+    const firstReads = reads.landed
+    yield* refundWatch
+    const rereads = reads.landed - firstReads
+    const refund = sendUsdc(world, bitrefill, world.payWalletUsdc, 10n * USDC)
+    yield* refundWatch
+    yield* refundWatch
+    return { co, afterTopUp, firstReads, rereads, refund, found: yield* claimOf(co.id) }
+  }))
+  assert.equal(r.afterTopUp.claimed_tx, null, "$25 from the owner isn't the $10 Bitrefill owes")
+  assert.equal(r.firstReads, 1, "only what came after our payment: the top-up")
+  assert.equal(r.rereads, 0, "the next pass starts where the last stopped")
+  assert.deepEqual(r.found, { claimed_tx: r.refund, claimed_by: "server", claimed_from: bitrefill.key.publicKey.toBase58() })
+  assert.deepEqual(alerts, [
+    `Bitrefill's refund for invoice inv-1 (checkout ${r.co.id}) reached the Pay Wallet: $10.00 from the address we paid, in ${r.refund}. Recorded; nothing to do.`
+  ])
+})
+
+test("the Vault's repayment to the Pay Wallet is never taken for a refund, even of the same amount", async () => {
+  const { world, alerts, run } = refundWorld()
+  const alice = world.shopper()
+  world.give(alice.usdc, 50n * USDC)
+  const wallet = alice.wallet.publicKey
+  const r = await run(Effect.gen(function*() {
+    const co = yield* paidCheckout(world, { invoice: "inv-2", payTo: usdcWallet(world), amount: 10n * USDC, cards: [["failed", 10n * USDC]] })
+    // Another checkout's $10 card delivered: `settle` repays the Pay Wallet $10 from the Vault, signed by the operator.
+    const s = yield* Solana
+    const p = s.program
+    const checkout = p.checkout(wallet, 0n)
+    const none = () => Effect.void
+    yield* s.send([p.instruction("deposit_for", { config: p.config, customer: p.customer(wallet), source: alice.usdc, vault: p.vault, vault_authority: p.vaultAuthority })], [], none)
+    yield* s.send([
+      p.instruction("admit", { operator: s.operator, payer: s.feePayer, config: p.config, customer: p.customer(wallet), checkout }, {
+        number: 0n,
+        cards: [{ reference_price: 10n * USDC, mode: { kind: "Normal" }, max_debit: 2n ** 64n - 1n, lucky_amount: null }]
+      })
+    ], ["operator"], none)
+    const before = world.tokens(world.payWalletUsdc)
+    yield* s.send([
+      p.instruction("settle", {
+        operator: s.operator,
+        payer: s.feePayer,
+        config: p.config,
+        customer: p.customer(wallet),
+        checkout,
+        vault: p.vault,
+        vault_authority: p.vaultAuthority,
+        pay_wallet: world.payWalletUsdc,
+        checkout_payer: s.feePayer
+      }, { delivered: Buffer.from([0]), failed: Buffer.alloc(0) })
+    ], ["operator"], none)
+    const repaid = world.tokens(world.payWalletUsdc) - before
+    yield* refundWatch
+    return { repaid, claim: yield* claimOf(co.id) }
+  }))
+  assert.equal(r.repaid, 10n * USDC)
+  assert.equal(r.claim.claimed_tx, null)
+  assert.deepEqual(alerts, [])
+})
+
+test("two failed invoices of the same amount each take their own refund: the one we paid at the sender's address first, else the oldest, said as unsure", async () => {
+  const { world, alerts, run } = refundWorld()
+  const [bitA, bitB] = [usdcWallet(world), usdcWallet(world)]
+  const exchange = usdcWallet(world, 100n * USDC)
+  const r = await run(Effect.gen(function*() {
+    const a = yield* paidCheckout(world, { invoice: "inv-a", payTo: bitA, amount: 20n * USDC, cards: [["failed", 10n * USDC], ["settled", 10n * USDC]], hoursAgo: 3 })
+    const b = yield* paidCheckout(world, { invoice: "inv-b", payTo: bitB, amount: 10n * USDC, cards: [["failed", 10n * USDC]], hoursAgo: 2 })
+    // B's refund comes first, from B's address: it's B's, though A is older. Then $10 from an exchange: the oldest's.
+    const toB = sendUsdc(world, bitB, world.payWalletUsdc, 10n * USDC)
+    world.warp(1)
+    const toA = sendUsdc(world, exchange, world.payWalletUsdc, 10n * USDC)
+    yield* refundWatch
+    return { a, b, toA, toB, claimA: yield* claimOf(a.id), claimB: yield* claimOf(b.id) }
+  }))
+  assert.deepEqual(r.claimB, { claimed_tx: r.toB, claimed_by: "server", claimed_from: bitB.key.publicKey.toBase58() })
+  assert.deepEqual(r.claimA, { claimed_tx: r.toA, claimed_by: "server", claimed_from: exchange.key.publicKey.toBase58() }, "A owes $10: its failed card, of a $20 invoice")
+  assert.equal(alerts.length, 2)
+  assert.match(alerts[0]!, /^Bitrefill's refund for invoice inv-b .* from the address we paid/)
+  assert.equal(
+    alerts[1],
+    `Bitrefill's refund for invoice inv-a (checkout ${r.a.id}) looks like it reached the Pay Wallet: $10.00 in ${r.toA}, but from ${exchange.key.publicKey.toBase58()}, not the address we paid. Recorded; check it, and clear the mark in the admin panel if it isn't the refund.`
+  )
+})
+
+test("a refund that lands before its card is known to have failed is still matched once it is", async () => {
+  const { world, run } = refundWorld()
+  const [bitA, bitB] = [usdcWallet(world), usdcWallet(world)]
+  const r = await run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    // A's refund is owed, so the watch runs; B's card hasn't been seen to fail yet when B's refund lands.
+    yield* paidCheckout(world, { invoice: "inv-a", payTo: bitA, amount: 30n * USDC, cards: [["failed", 30n * USDC]], hoursAgo: 2 })
+    const b = yield* paidCheckout(world, { invoice: "inv-b", payTo: bitB, amount: 12n * USDC, cards: [["fail", 12n * USDC]] })
+    const toB = sendUsdc(world, bitB, world.payWalletUsdc, 12n * USDC)
+    yield* refundWatch
+    const early = yield* claimOf(b.id)
+    yield* sql`UPDATE purchases SET step = 'failed' WHERE checkout_id = ${b.id}`
+    yield* refundWatch
+    return { toB, early, later: yield* claimOf(b.id) }
+  }))
+  assert.equal(r.early.claimed_tx, null)
+  assert.equal(r.later.claimed_tx, r.toB)
+})
+
+test("a refund still missing 3 days after we paid is said once, with what to ask Bitrefill, then again only a week later", async () => {
+  const { world, alerts, run } = refundWorld()
+  const r = await run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const late = yield* paidCheckout(world, { invoice: "inv-late", payTo: usdcWallet(world), amount: 15n * USDC, cards: [["failed", 15n * USDC]], hoursAgo: 73 })
+    yield* paidCheckout(world, { invoice: "inv-young", payTo: usdcWallet(world), amount: 15n * USDC, cards: [["failed", 15n * USDC]], hoursAgo: 71 })
+    yield* refundReminders
+    yield* refundReminders
+    const once = alerts.length
+    yield* sql`UPDATE checkouts SET refund_reminded_at = now() - interval '6 days' WHERE id = ${late.id}`
+    yield* refundReminders
+    const sixDays = alerts.length
+    yield* sql`UPDATE checkouts SET refund_reminded_at = now() - interval '8 days' WHERE id = ${late.id}`
+    yield* refundReminders
+    return { late, once, sixDays }
+  }))
+  assert.deepEqual([r.once, r.sixDays, alerts.length], [1, 1, 2])
+  assert.equal(
+    alerts[0],
+    `Bitrefill's refund for invoice inv-late (checkout ${r.late.id}) hasn't reached the Pay Wallet 3 days after we paid: $15.00, our payment ${r.late.payment}. Ask Bitrefill support for it (deploy/RUNBOOK.md). Said again in a week if it still hasn't come.`
+  )
 })

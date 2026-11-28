@@ -8,7 +8,7 @@ import { api, errorMessage } from "@/lib/api"
 import { explorer } from "@/lib/chain"
 import { usd } from "@/lib/format"
 import { useSession } from "@/lib/session"
-import type { UndeliveredCard } from "@luckout/api"
+import { REFUND_DUE_DAYS, type UndeliveredCard } from "@luckout/api"
 import { useQueryClient } from "@tanstack/react-query"
 import { Check, ExternalLink } from "lucide-react"
 import { useState } from "react"
@@ -29,21 +29,45 @@ const customerRefund = (c: UndeliveredCard) =>
     ? `${usd(c.refundPending ?? 0)} still owed from the Pay Wallet`
     : `${usd(c.refundPending ?? 0)} paid later from the Pay Wallet`
 
+/** The invoice's state, as its pill says it. */
+const pill = (c: UndeliveredCard, owed: number) =>
+  c.claimed?.unsure
+    ? { text: "Refund found, check it", tone: "bg-warn-soft! text-warn" }
+    : c.claimed
+    ? { text: "Refund received", tone: "bg-good-soft! text-good" }
+    : c.overdue
+    ? { text: "Refund overdue", tone: "bg-bad-soft! text-bad" }
+    : { text: `Bitrefill owes ${usd(owed)}`, tone: "bg-warn-soft! text-warn" }
+
 /**
- * Cards we paid Bitrefill for that it didn't deliver (ADR-0016), one invoice each: what claiming Bitrefill's refund to the
- * Pay Wallet needs (deploy/RUNBOOK.md), where each customer's refund is, and the mark for when Bitrefill's arrives.
+ * Cards we paid Bitrefill for that it didn't deliver (ADR-0016), one invoice each: the server's watch for Bitrefill's
+ * refund to the Pay Wallet, what asking Bitrefill support for a late one needs (deploy/RUNBOOK.md), where each customer's
+ * refund is, and an admin's own mark, or clearing a wrong one.
  */
 export function UndeliveredList({ cards }: { cards: ReadonlyArray<UndeliveredCard> }) {
   const { token } = useSession()
   const qc = useQueryClient()
   const [marking, setMarking] = useState<UndeliveredCard>()
+  const [clearing, setClearing] = useState<string>()
   const invoices = [...Map.groupBy(cards, (c) => c.checkoutId).values()]
+  const clear = async (c: UndeliveredCard) => {
+    setClearing(c.checkoutId)
+    try {
+      await api((client) => client.admin.unclaimed({ params: { id: c.checkoutId } }), token)
+      toast.success(`Invoice ${c.invoiceId}: refund mark cleared`)
+      await qc.invalidateQueries({ queryKey: ["admin"] })
+    } catch (e) {
+      toast.error(errorMessage(e))
+    } finally {
+      setClearing(undefined)
+    }
+  }
   return (
     <div className="card flex flex-col gap-5 p-7">
       <div>
         <p className="font-semibold">Paid, not delivered</p>
         <p className="mt-1 text-sm text-muted">
-          Invoices we paid where Bitrefill didn't deliver a card. Claim each refund to the Pay Wallet (<a href={RUNBOOK} target="_blank" rel="noreferrer" className="underline underline-offset-2">how</a>), then mark it received here.
+          Invoices we paid where Bitrefill didn't deliver a card. The server watches the Pay Wallet for each refund and marks it when it arrives. None after {REFUND_DUE_DAYS} days? Ask Bitrefill support (<a href={RUNBOOK} target="_blank" rel="noreferrer" className="underline underline-offset-2">how</a>).
         </p>
       </div>
       {invoices.length === 0
@@ -56,23 +80,29 @@ export function UndeliveredList({ cards }: { cards: ReadonlyArray<UndeliveredCar
           <ul className="flex flex-col gap-3">
             {invoices.map((group) => {
               const c = group[0]!
-              const owed = group.reduce((s, x) => s + x.amount, 0)
+              const state = pill(c, group.reduce((s, x) => s + x.amount, 0))
               return (
                 <li key={c.checkoutId} className="flex flex-col gap-3 rounded-[1.5rem] bg-soft p-5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
                     <div className="min-w-0 flex-1">
                       <p className="flex flex-wrap items-center gap-2 font-semibold">
                         Invoice {c.invoiceId}
-                        <span className={`pill ${c.claimed ? "bg-good-soft! text-good" : "bg-warn-soft! text-warn"}`}>
-                          {c.claimed ? "Refund received" : `Bitrefill owes ${usd(owed)}`}
-                        </span>
+                        <span className={`pill ${state.tone}`}>{state.text}</span>
                       </p>
                       <p className="mt-1 text-sm text-muted">
                         {shortAccount(c.accountId)} · paid {c.paidAt ? ago(c.paidAt) : ""} · <Tx sig={c.payTx}>payment</Tx> · {c.advance > 0 ? `${usd(c.advance)} advanced` : "no advance"}
                       </p>
                     </div>
                     {c.claimed
-                      ? <p className="text-sm text-muted">Marked by {shortAccount(c.claimed.by)} {ago(c.claimed.at)} · <Tx sig={c.claimed.tx}>refund</Tx></p>
+                      ? (
+                        <div className="flex flex-col items-start gap-2 sm:items-end">
+                          <p className="text-sm text-muted">
+                            {c.claimed.by === "server" ? "Found by the server" : `Marked by ${shortAccount(c.claimed.by)}`} {ago(c.claimed.at)} · <Tx sig={c.claimed.tx}>refund</Tx>
+                          </p>
+                          {c.claimed.unsure && <p className="text-sm text-warn">Right amount, but not from the address we paid.</p>}
+                          <Button size="sm" variant="light" disabled={clearing === c.checkoutId} onClick={() => clear(c)}>Not the refund? Clear it</Button>
+                        </div>
+                      )
                       : <Button size="sm" variant="light" onClick={() => setMarking(c)}>Mark Bitrefill's refund received</Button>}
                   </div>
                   <ul className="flex flex-col gap-1 text-sm text-ink-soft">

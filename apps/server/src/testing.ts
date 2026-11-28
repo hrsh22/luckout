@@ -1,6 +1,8 @@
 import { address, getTransactionDecoder, lamports as kitLamports } from "@solana/kit"
 import { ComputeBudgetProgram, Keypair, PublicKey, Transaction, TransactionInstruction, VersionedTransaction } from "@solana/web3.js"
+import { createTransferCheckedInstruction } from "@solana/spl-token"
 import { ConfigProvider, Effect, Layer } from "effect"
+import { SqlClient } from "effect/sql"
 import { FailedTransactionMetadata, LiteSVM, type TransactionMetadata } from "litesvm"
 import { createHash, randomBytes } from "node:crypto"
 import { readFileSync } from "node:fs"
@@ -186,9 +188,31 @@ export const solanaWorld = (): SolanaWorld => {
   const landed = new Map<string, Ran>()
   /** Each account's landed transactions, newest first, as getSignaturesForAddress lists them. */
   const byAccount = new Map<string, Array<string>>()
-  const record = (signature: string, bytes: Uint8Array, ran: Ran) => {
-    landed.set(signature, { outer: outerOf(bytes), ...ran, time: Number(svm.getClock().unixTimestamp) })
-    for (const k of VersionedTransaction.deserialize(bytes).message.staticAccountKeys) {
+  /** The token accounts among `bytes`' accounts, as they stand: read before and after it runs, for its token changes. */
+  const tokenState = (bytes: Uint8Array) =>
+    new Map(VersionedTransaction.deserialize(bytes).message.staticAccountKeys.flatMap((k) => {
+      const a = svm.getAccount(address(k.toBase58()))
+      if (!a.exists || String(a.programAddress) !== TOKEN_ID.toBase58() || a.data.length !== 165) return []
+      const d = Buffer.from(a.data)
+      return [[k.toBase58(), { mint: new PublicKey(d.subarray(0, 32)), owner: new PublicKey(d.subarray(32, 64)), amount: d.readBigUInt64LE(64) }] as const]
+    }))
+  const record = (signature: string, bytes: Uint8Array, ran: Ran, before: ReturnType<typeof tokenState>) => {
+    const message = VersionedTransaction.deserialize(bytes).message
+    const after = tokenState(bytes)
+    const tokens = message.staticAccountKeys.flatMap((k) => {
+      const [was, now] = [before.get(k.toBase58()), after.get(k.toBase58())]
+      const t = now ?? was
+      const change = (now?.amount ?? 0n) - (was?.amount ?? 0n)
+      return t && change !== 0n ? [{ account: k, owner: t.owner, mint: t.mint, change }] : []
+    })
+    landed.set(signature, {
+      outer: outerOf(bytes),
+      signers: message.staticAccountKeys.slice(0, message.header.numRequiredSignatures),
+      tokens,
+      ...ran,
+      time: Number(svm.getClock().unixTimestamp)
+    })
+    for (const k of message.staticAccountKeys) {
       byAccount.set(k.toBase58(), [signature, ...(byAccount.get(k.toBase58()) ?? [])])
     }
   }
@@ -205,11 +229,12 @@ export const solanaWorld = (): SolanaWorld => {
       Effect.suspend(() => {
         const signature = base58.encode(bytes.subarray(1, 65))
         if (landed.has(signature)) return Effect.void
+        const before = tokenState(bytes)
         const res = svm.sendTransaction(kitTx.decode(bytes))
         if (res instanceof FailedTransactionMetadata) {
           return Effect.fail(new Refused({ error: txError(res.err()), logs: res.meta().logs() }))
         }
-        record(signature, bytes, ranFrom(res, undefined))
+        record(signature, bytes, ranFrom(res, undefined), before)
         return Effect.void
       }),
     landed: (signature) => Effect.sync(() => landed.get(signature)),
@@ -231,7 +256,12 @@ export const solanaWorld = (): SolanaWorld => {
         }
       }),
     balance: (k) => Effect.sync(() => BigInt(svm.getBalance(address(k.toBase58())) ?? 0n)),
-    signatures: (key, limit) => Effect.sync(() => (byAccount.get(key.toBase58()) ?? []).slice(0, limit))
+    signatures: (key, limit, until) =>
+      Effect.sync(() => {
+        const all = byAccount.get(key.toBase58()) ?? []
+        const end = until === undefined ? -1 : all.indexOf(until)
+        return (end >= 0 ? all.slice(0, end) : all).slice(0, limit)
+      })
   })
 
   const send = (ixs: ReadonlyArray<TransactionInstruction>, signers: ReadonlyArray<Keypair>) => {
@@ -241,10 +271,11 @@ export const solanaWorld = (): SolanaWorld => {
     )
     tx.sign(feePayer, ...signers.filter((s) => !s.publicKey.equals(feePayer.publicKey)))
     const bytes = tx.serialize()
+    const before = tokenState(bytes)
     const res = svm.sendTransaction(kitTx.decode(bytes))
     if (res instanceof FailedTransactionMetadata) throw new Error(`${res.err()}\n${res.meta().logs().join("\n")}`)
     const signature = base58.encode(tx.signature!)
-    record(signature, bytes, ranFrom(res, undefined))
+    record(signature, bytes, ranFrom(res, undefined), before)
     svm.expireBlockhash()
     return signature
   }
@@ -297,6 +328,7 @@ export const solanaWorld = (): SolanaWorld => {
     )
     tx.partialSign(feePayer)
     const bytes = tx.serialize({ requireAllSignatures: false, verifySignatures: false })
+    const before = tokenState(bytes)
     svm.withSigverify(false)
     const res = svm.sendTransaction(kitTx.decode(bytes))
     svm.withSigverify(true)
@@ -308,7 +340,7 @@ export const solanaWorld = (): SolanaWorld => {
     record(signature, bytes, {
       ...ranFrom(res, undefined),
       outer: [{ program: VRF_PROGRAM, accounts: [VRF_ORACLE, identity, oracleData, VRF_QUEUE, program.id, account], data: provide }]
-    })
+    }, before)
     svm.expireBlockhash()
     return { signature, value }
   }
@@ -358,3 +390,36 @@ export const solanaLayer = (world: SolanaWorld) =>
     Layer.provide(Layer.succeed(Chain, world.chain)),
     Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(world.env)))
   )
+
+/** A wallet holding `usdc` in a USDC account of its own: Bitrefill's, the owner's, an exchange's. */
+export const usdcWallet = (world: SolanaWorld, usdc = 0n) => {
+  const key = Keypair.generate()
+  return { key, usdc: world.tokenAccount(key.publicKey, usdc) }
+}
+
+/** A USDC transfer as a wallet sends one, signed by `from`'s owner; returns its signature. */
+export const sendUsdc = (world: SolanaWorld, from: { readonly key: Keypair; readonly usdc: PublicKey }, to: PublicKey, amount: bigint) =>
+  world.send([createTransferCheckedInstruction(from.usdc, world.mint, to, from.key.publicKey, amount, 6)], [from.key])
+
+/**
+ * A checkout whose invoice the Pay Wallet paid to `payTo` (the payment lands now) and whose cards ended as `cards` says,
+ * paid `hoursAgo` by our database's clock; returns its id and our payment's signature.
+ */
+export const paidCheckout = (
+  world: SolanaWorld,
+  o: { readonly invoice: string; readonly payTo: { readonly key: Keypair; readonly usdc: PublicKey }; readonly amount: bigint; readonly cards: ReadonlyArray<readonly [step: string, price: bigint]>; readonly hoursAgo?: number }
+) =>
+  Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const signature = sendUsdc(world, { key: world.payWallet, usdc: world.payWalletUsdc }, o.payTo.usdc, o.amount)
+    const [co] = yield* sql<{ id: string }>`
+      INSERT INTO checkouts (account_id, step, invoice_id, pay_to, pay_amount, pay_tx, ordered_at)
+      VALUES ('alice', 'done', ${o.invoice}, ${o.payTo.key.publicKey.toBase58()}, ${Number(o.amount)}, ${JSON.stringify({ signature, bytes: "", lastValidBlockHeight: 0 })}::jsonb,
+              now() - make_interval(hours => ${o.hoursAgo ?? 1}))
+      RETURNING id`
+    for (const [i, [step, price]] of o.cards.entries()) {
+      yield* sql`INSERT INTO purchases (checkout_id, position, account_id, idempotency_key, voucher_id, voucher_name, package_value, reference_price, step, invoice_id)
+                 VALUES (${co!.id}, ${i}, 'alice', ${crypto.randomUUID()}, 'amazon-us', 'Card', '10', ${Number(price)}, ${step}, ${o.invoice})`
+    }
+    return { id: co!.id, payment: signature }
+  }).pipe(Effect.orDie)

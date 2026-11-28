@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { decodeReturn, lucky, normal, type Quote } from "./Program.ts"
-import { type Signed, Solana } from "./Solana.ts"
+import { rpc, type Signed, Solana } from "./Solana.ts"
 import { solanaLayer, solanaWorld } from "./testing.ts"
 
 const USDC = 1_000_000n
@@ -118,4 +118,40 @@ test("a transaction saved before a crash is resumed, and one whose blockhash exp
   const err = await run(w, (s) => s.resume(second).pipe(Effect.flip))
   assert.equal(err._tag, "TxExpired")
   assert.equal(w.tokens(alice.usdc), 5n * USDC, "the expired one never ran")
+})
+
+/** What Node's fetch throws when the network fails: "fetch failed", with the reason as its cause. */
+const fetchFailed = (code: string) => new TypeError("fetch failed", { cause: Object.assign(new Error(`connect ${code} rpc.example:443`), { code }) })
+
+test("an RPC read that fails on the network is tried again, and one that keeps failing gives up saying why", async () => {
+  let calls = 0
+  const flaky = await Effect.runPromise(rpc("accounts", async () => {
+    if (++calls === 1) throw fetchFailed("ECONNRESET")
+    return "read"
+  }))
+  assert.deepEqual([flaky, calls], ["read", 2])
+
+  calls = 0
+  const down = await Effect.runPromise(Effect.flip(rpc("balance", async () => {
+    calls++
+    throw fetchFailed("UND_ERR_CONNECT_TIMEOUT")
+  })))
+  assert.equal(calls, 3)
+  assert.equal(down.message, "balance: TypeError: fetch failed (UND_ERR_CONNECT_TIMEOUT)", "the cause's code, never its message: that names the host")
+
+  // A request the RPC calls wrong won't get better by asking again.
+  calls = 0
+  const wrong = await Effect.runPromise(Effect.flip(rpc("transaction", async () => {
+    calls++
+    throw Object.assign(new Error("failed to get transaction: Invalid param: WrongSize"), { code: -32602 })
+  })))
+  assert.deepEqual([calls, wrong.message], [1, "transaction: Error: failed to get transaction: Invalid param: WrongSize"])
+
+  // The RPC failing itself may pass.
+  calls = 0
+  await Effect.runPromise(rpc("accounts", async () => {
+    if (++calls === 1) throw new Error("503 Service Unavailable: upstream")
+    return "read"
+  }))
+  assert.equal(calls, 2)
 })

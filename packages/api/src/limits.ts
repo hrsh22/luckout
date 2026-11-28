@@ -16,3 +16,5 @@ export const BITREFILL_ACCOUNT_LIMITS = {
 } as const
 /** A limit past $9 billion (u64::MAX included) is no limit at all: say so, never show it in dollars. */
 export const noLimit = (micro: string | number) => Number(micro) > Number.MAX_SAFE_INTEGER
+/** Bitrefill's refund for a card it didn't deliver is overdue this many days after we paid: time to ask its support. */
+export const REFUND_DUE_DAYS = 3
