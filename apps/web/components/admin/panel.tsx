@@ -42,7 +42,7 @@ export function AdminPanel() {
   const shop = useShopStatus()
   const isAdmin = useIsAdmin(token)
 
-  if (ready && !accountId) return <SignInCard title="Sign in to continue" body="Sign in with your admin account." />
+  if (ready && !accountId) return <SignInCard title="Sign in to continue" />
   if ((error as { _tag?: string } | undefined)?._tag === "NotFound") return <NoPage />
   if (!o) return error ? <OverviewFailed error={error} shop={isAdmin ? dataOf(shop) : undefined} /> : <Loading />
   // A failed poll keeps the last figures (and any open sheet) on screen; the next poll tries again.
@@ -66,7 +66,7 @@ function OverviewFailed({ error, shop }: { error: unknown; shop: ShopStatus | un
       <p role="alert" className="font-medium text-bad">{errorMessage(error)}</p>
       {shop && (
         <div className="flex flex-col items-start gap-3">
-          <p className="text-ink-soft">The control room shows again once it loads. Stopping or restarting sales works now.</p>
+          <p className="text-ink-soft">Sales controls still work.</p>
           <ShopControls salesStopped={shop.reason === "stopped"} paused={shop.reason === "paused"} onSales={setSales} />
         </div>
       )}
@@ -80,7 +80,7 @@ function useSetSales() {
   return async (open: boolean) => {
     try {
       await mutate({ admin: [], shopStatus: [] }, (c) => c.admin.sales({ payload: { open } }), token)
-      toast.success(open ? "Sales restarted" : "Sales stopped: no new purchases until you restart them")
+      toast.success(open ? "Sales restarted" : "Sales stopped")
     } catch (e) {
       toast.error(errorMessage(e))
     }
@@ -124,7 +124,7 @@ function Dashboard({ o }: { o: AdminOverview }) {
           <h1 className="font-display mt-3 text-5xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">Control room</h1>
           {average !== undefined && (
             <p className="mt-2 text-ink-soft">
-              Lucky buyers paid <b className="text-ink">{average.toFixed(1)}%</b> of price on average across {o.stats.luckySettled} draws (promised over time: 105.6%).
+              Lucky buyers paid <b className="text-ink">{average.toFixed(1)}%</b> over {o.stats.luckySettled} draws (target 105.6%).
             </p>
           )}
         </div>
@@ -147,8 +147,8 @@ function Dashboard({ o }: { o: AdminOverview }) {
             <p className="text-white/70">Cashback Reserve, free</p>
             <p className="font-display mt-1 text-6xl leading-none font-extrabold tracking-[-0.03em]"><Money micro={o.reserve.free} /></p>
             <p className="mt-3 text-sm text-white/65">
-              {usd(o.reserve.locked)} locked in open Lucky cards. One card can get up to {usd(o.reserve.maxCashback)} back: {capText(o.reserve.cashbackCap)}. A
-              Checkout with Lucky cards plays at least {usd(o.reserve.minLuckyCheckout)} of Lucky Amount, so its margin covers the Draw.
+              {usd(o.reserve.locked)} locked · max {usd(o.reserve.maxCashback)} back per card ({capText(o.reserve.cashbackCap)}) · smallest Lucky Checkout{" "}
+              {usd(o.reserve.minLuckyCheckout)}
             </p>
             <div className="mt-auto flex flex-wrap gap-2 pt-8">
               <Button variant="gold" onClick={show("fund")}><Plus />Fund</Button>
@@ -162,11 +162,11 @@ function Dashboard({ o }: { o: AdminOverview }) {
         <div className="card flex flex-col p-7">
           <p className="text-ink-soft">Proceeds</p>
           <p className="font-display mt-1 text-5xl font-extrabold tracking-[-0.03em]"><Money micro={o.reserve.proceeds} /></p>
-          <p className="mt-2 text-sm text-muted">Prices of delivered cards that waited past the daily repay cap. They go to the owner, or to the Pay Wallet as float.</p>
+          <p className="mt-2 text-sm text-muted">Card prices held back by the daily repay cap.</p>
           <p className={`mt-4 text-sm ${o.reserve.customers < 0 ? "font-semibold text-bad" : "text-muted"}`}>
             {o.reserve.customers < 0
-              ? `The Vault holds ${usd(o.reserve.held)}, less than the reserve and Proceeds alone. Pause the program and investigate now.`
-              : `Customers hold ${usd(o.reserve.customers)} in Luckout, theirs to withdraw any time. The Vault holds ${usd(o.reserve.held)} in all.`}
+              ? `The Vault holds ${usd(o.reserve.held)}, less than reserve + Proceeds. Pause and investigate now.`
+              : `Customers hold ${usd(o.reserve.customers)}. Vault total ${usd(o.reserve.held)}.`}
           </p>
           <div className="mt-auto pt-6">
             <Button variant="soft" disabled={!o.reserve.proceeds} onClick={show("withdraw-proceeds")}>Withdraw</Button>
@@ -175,10 +175,7 @@ function Dashboard({ o }: { o: AdminOverview }) {
       </section>
 
       <section className="flex flex-col gap-4">
-        <SectionTitle
-          title="Paying Bitrefill"
-          body="The Pay Wallet pays each checkout's invoice in USDC. What its float lacks, the payment advances from that checkout's own money in the Vault, and settle repays the float; both count against the daily cap. The fee payer pays every transaction's fee. Each alerts below its line."
-        />
+        <h2 className="font-display text-3xl font-extrabold">Paying Bitrefill</h2>
         <div className="grid gap-4 md:grid-cols-3">
           <RepayCard r={o.repay} onChange={show("repay")} />
           {o.keys.map((k) => <KeyTile key={k.role} k={k} />)}
@@ -230,10 +227,9 @@ function Dashboard({ o }: { o: AdminOverview }) {
       <Sheet open={open === "pause"} onOpenChange={(v) => !v && close()} title="Pause the program?">
         <div className="flex flex-col gap-5">
           <ul className="flex flex-col gap-2 text-ink-soft">
-            <li>The program refuses every new Checkout, whoever sends it.</li>
-            <li>Checkouts already admitted still settle and draw.</li>
+            <li>New Checkouts are refused; admitted ones still settle and draw.</li>
             <li>Deposits, withdrawals and Reclaims keep working.</li>
-            <li>For a quick stop, <b className="text-ink">Stop sales</b> needs no wallet. This is the hard stop.</li>
+            <li><b className="text-ink">Stop sales</b> is the soft stop, no wallet needed.</li>
           </ul>
           <Button size="lg" variant="danger" onClick={async () => {
             close()
@@ -247,7 +243,7 @@ function Dashboard({ o }: { o: AdminOverview }) {
         {...amountSheet}
         open={open === "repay"}
         title="Daily repay cap"
-        description="How much may go from the Vault to the Pay Wallet in a day (UTC): settle's repayments and the advances payments make when the float is short. Past it, prices wait as Proceeds, the float runs down, and a checkout the float can't cover waits. Keep it at about twice the busiest day."
+        description="Most that may move from the Vault to the Pay Wallet per UTC day (repays + advances). Keep it about 2× the busiest day."
         label="Repay up to, each day"
         initial={dollars(o.repay.dailyCap)}
         save={(v) => `Set it to ${usd(toMicro(v))} a day`}
@@ -257,7 +253,7 @@ function Dashboard({ o }: { o: AdminOverview }) {
         {...amountSheet}
         open={open === "min-lucky"}
         title="Smallest Lucky Checkout"
-        description="A Checkout's Lucky Amounts must add up to at least this. At 0.5 USDC any Lucky card plays; the 5.6% margin covers MagicBlock's 0.0005 SOL fee from about $0.65 of Lucky Amount."
+        description="A Checkout's Lucky Amounts must total at least this. The margin covers the Draw fee from about $0.65."
         label="Lucky Amount per Checkout, at least"
         initial={dollars(o.reserve.minLuckyCheckout)}
         save={(v) => `Set it to ${usd(toMicro(v))}`}
@@ -268,7 +264,7 @@ function Dashboard({ o }: { o: AdminOverview }) {
         open={open === "operator"}
         onClose={close}
         title="Change the operator"
-        description="The key that admits and settles Checkouts. Put the new key on the server as SOLANA_OPERATOR_SECRET_KEY right after: until then, no Checkout can be admitted or settled."
+        description="Then set SOLANA_OPERATOR_SECRET_KEY on the server right away: nothing is admitted or settled until you do."
         label="New operator's address"
         problem={(v) => (v === o.program.owner || v === o.program.pendingOwner ? "The owner can't be the operator" : v === o.program.operator ? "That's the operator now" : undefined)}
         save={(v) => `Make ${shortAccount(v)} the operator`}
@@ -279,7 +275,7 @@ function Dashboard({ o }: { o: AdminOverview }) {
         open={open === "pay-wallet"}
         onClose={close}
         title="Change the Pay Wallet"
-        description="The wallet that pays Bitrefill; settle repays its USDC account, opened now if it has none. Bitrefill must tag the address first. Then put its key on the server as SOLANA_PAY_WALLET_SECRET_KEY: until then, no card can be paid."
+        description="Bitrefill must tag the address first. Then set SOLANA_PAY_WALLET_SECRET_KEY on the server: no card is paid until you do."
         label="New Pay Wallet's address"
         save={(v) => `Make ${shortAccount(v)} the Pay Wallet`}
         onSave={(v) => owner.sign({ _tag: "set_pay_wallet", payWallet: v }, "Changing the Pay Wallet", `${shortAccount(v)} is the Pay Wallet now`)}
@@ -289,7 +285,7 @@ function Dashboard({ o }: { o: AdminOverview }) {
         open={open === "guardian"}
         onClose={close}
         title={o.program.guardian ? "Change the guardian" : "Name a guardian"}
-        description="A key that can only pause the program, so a pause never waits on the owner's wallet. It can't resume, move money or change anything else: only the owner resumes. Keep its key off the server."
+        description="Can only pause; only the owner resumes. Keep its key off the server."
         label="Guardian's address"
         problem={(v) => (v === o.program.guardian ? "That's the guardian now" : undefined)}
         save={(v) => `Make ${shortAccount(v)} the guardian`}
@@ -301,7 +297,7 @@ function Dashboard({ o }: { o: AdminOverview }) {
         open={open === "owner"}
         onClose={close}
         title="Transfer ownership"
-        description="The new owner accepts from its own wallet, here in the admin panel. Nothing changes until it does, and you can withdraw the proposal until then."
+        description="Nothing changes until the new owner accepts here from its own wallet."
         label="New owner's address"
         problem={(v) => (v === o.program.owner ? "That's the owner now" : v === o.program.operator ? "The operator can't own the program" : undefined)}
         save={(v) => `Propose ${shortAccount(v)}`}
@@ -311,30 +307,20 @@ function Dashboard({ o }: { o: AdminOverview }) {
   )
 }
 
-function SectionTitle({ title, body }: { title: string; body: string }) {
-  return (
-    <div>
-      <h2 className="font-display text-3xl font-extrabold">{title}</h2>
-      <p className="mt-1 max-w-[70ch] text-ink-soft">{body}</p>
-    </div>
-  )
-}
-
 /** The monitor warns at 80% of the cap (ADR-0015). */
 function RepayCard({ r, onChange }: { r: AdminOverview["repay"]; onChange: () => void }) {
   const used = r.dailyCap > 0 ? r.repaidToday / r.dailyCap : 1
   return (
     <div className="card flex flex-col p-6">
-      <p className="flex items-center gap-2 font-semibold"><Wallet size={18} className="text-muted" aria-hidden="true" />Repaid and advanced today</p>
-      <p className="mt-1 text-sm text-muted">What settle has repaid the Pay Wallet, and payments have advanced to it, since midnight UTC, against the owner's daily cap.</p>
+      <p className="flex items-center gap-2 font-semibold"><Wallet size={18} className="text-muted" aria-hidden="true" />Repaid + advanced today (UTC)</p>
       <p className="font-display mt-5 text-4xl font-extrabold tracking-[-0.02em]">
         {usd(r.repaidToday)} <span className="text-lg font-bold text-muted">of {usd(r.dailyCap)}</span>
       </p>
       <div className="mt-3"><Bar value={used} tone={used >= 0.8 ? "warn" : "good"} /></div>
       <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
-        <div><dt className="text-muted">Advanced, not yet delivered</dt><dd className="font-semibold">{usd(r.advanced)}</dd></div>
+        <div><dt className="text-muted">Advanced, undelivered</dt><dd className="font-semibold">{usd(r.advanced)}</dd></div>
         <div>
-          <dt className="text-muted">Refunds the Pay Wallet owes</dt>
+          <dt className="text-muted">Refunds owed</dt>
           <dd className={`font-semibold ${r.refundsPending > 0 ? "text-warn" : ""}`}>{usd(r.refundsPending)}</dd>
         </div>
       </dl>
@@ -344,8 +330,8 @@ function RepayCard({ r, onChange }: { r: AdminOverview["repay"]; onChange: () =>
 }
 
 const KEY_COPY = {
-  feePayer: { label: "Fee payer", purpose: "Pays every transaction's fee and rent, customers' too. Holds only SOL; send it SOL from any wallet." },
-  payWallet: { label: "Pay Wallet float", purpose: "Pays each checkout's Bitrefill invoice; what it lacks is advanced within the daily cap. Refunds it owes come out of it first." }
+  feePayer: { label: "Fee payer", purpose: "Pays all fees and rent. SOL only." },
+  payWallet: { label: "Pay Wallet float", purpose: "Pays Bitrefill invoices. Refunds owed come out first." }
 } as const
 
 function KeyTile({ k }: { k: AdminOverview["keys"][number] }) {
@@ -369,7 +355,7 @@ function KeyTile({ k }: { k: AdminOverview["keys"][number] }) {
       <p className="mt-2 text-xs text-muted">Alert under {show(k.alertBelow)}</p>
       <p className="mt-1 text-xs text-muted">Send {k.role === "feePayer" ? "SOL" : "USDC on Solana"} to <AddressLink address={k.address} full /></p>
       {/* USDC sent to the token account's own address can be stranded: an exchange would make it a USDC account of its own. */}
-      {k.usdcAccount && <p className="mt-1 text-xs text-muted">Its USDC account, never to send to: <AddressLink address={k.usdcAccount} /></p>}
+      {k.usdcAccount && <p className="mt-1 text-xs text-muted">USDC account (never send here): <AddressLink address={k.usdcAccount} /></p>}
     </div>
   )
 }
@@ -378,14 +364,14 @@ function KeyTile({ k }: { k: AdminOverview["keys"][number] }) {
 function LimitsCard({ o }: { o: AdminOverview }) {
   const c = o.checkout
   const groups: ReadonlyArray<[string, ReactNode, ReadonlyArray<{ label: string; used: number; cap: number; show: (n: number) => string }>]> = [
-    ["Our paying address", "Every card counts against the limits Bitrefill set for the address that pays all our invoices, a guest's or one on a customer's own Bitrefill account.", [
+    ["Our paying address", "Bitrefill's limit on the address that pays every invoice.", [
       { label: "Last 24 hours", used: o.paying.daily, cap: o.paying.limits.daily, show: usd },
       { label: "Last 30 days", used: o.paying.monthly, cap: o.paying.limits.monthly, show: usd }
     ]],
     ["The busiest Checkout Email", (
       <>
-        Bitrefill limits each email to {c.limits.orders} cards and {usd(c.limits.daily)} a day, {usd(c.limits.monthly)} a month. {c.emails}{" "}
-        {c.emails === 1 ? "customer has" : "customers have"} given one, and {c.connected} {c.connected === 1 ? "buys" : "buy"} on their own Bitrefill account instead.
+        Per email: {c.limits.orders} cards and {usd(c.limits.daily)} a day, {usd(c.limits.monthly)} a month. {c.emails} emails given, {c.connected} on their own
+        Bitrefill.
       </>
     ), [
       { label: "Cards today", used: c.busiest.orders, cap: c.limits.orders, show: String },
@@ -441,7 +427,7 @@ function ProgramCard({ o, onOperator, onPayWallet, onOwner, onGuardian, onRemove
     <div className="card flex flex-col gap-6 p-7">
       <div>
         <h2 className="font-display text-3xl font-extrabold">Program</h2>
-        <p className="mt-1 text-ink-soft">{p.paused ? "Paused: no new Checkouts." : "Running."} Each links to Solana Explorer.</p>
+        <p className="mt-1 text-ink-soft">{p.paused ? "Paused: no new Checkouts." : "Running."}</p>
       </div>
       <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]">
         {rows.filter(([, v]) => v).map(([k, v]) => (

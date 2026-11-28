@@ -17,12 +17,11 @@ export function PurchasesCard({ p }: { p: AdminOverview["purchases"] }) {
     <div className="card flex flex-col gap-6 p-7">
       <div>
         <h2 className="font-display text-3xl font-extrabold">Purchases</h2>
-        <p className="mt-1 text-ink-soft">Last 24 hours: {p.today} started, {p.deliveredToday} delivered.</p>
+        <p className="mt-1 text-ink-soft">24 h: {p.today} started, {p.deliveredToday} delivered.</p>
       </div>
       {p.attentionTotal > p.attention.length && (
         <p className="text-sm font-medium text-warn">
-          {p.attentionTotal} need attention; these are the oldest {p.attention.length}, closest to their customer's Reclaim. The rest are in
-          Purchases.
+          {p.attentionTotal} need attention; oldest {p.attention.length} shown. The rest are in Purchases.
         </p>
       )}
       {p.attention.length === 0
@@ -47,7 +46,7 @@ function AttentionRow({ a }: { a: AttentionPurchase }) {
     setBusy(true)
     try {
       await mutate({ admin: [] }, (c) => c.admin.retry({ params: { id: a.id } }), token)
-      toast.success("Queued: the next pass runs within a minute")
+      toast.success("Queued, retrying within a minute")
     } catch (e) {
       toast.error(errorMessage(e))
     }

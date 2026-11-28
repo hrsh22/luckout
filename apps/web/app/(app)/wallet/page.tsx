@@ -39,7 +39,7 @@ export default function WalletPage() {
     return (
       <div className="flex flex-col gap-8">
         <h1 className="font-display text-5xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">Wallet</h1>
-        <SignInCard title="Sign in to see your balance" body="Add funds, choose how you like to pay, set your limits and connect Telegram." />
+        <SignInCard title="Sign in to see your balance" />
       </div>
     )
   }
@@ -59,7 +59,7 @@ export default function WalletPage() {
     if (!account) {
       setPendingMode(accountId, m)
       rerender()
-      toast.success(`${modeName(m)} it is`, { description: "It's saved as your default when you set up deposits." })
+      toast.success(`${modeName(m)} it is`, { description: "Saved when you set up deposits." })
       return
     }
     setSaving(m)
@@ -92,9 +92,7 @@ export default function WalletPage() {
           <p className="font-display mt-1 text-5xl font-extrabold tracking-[-0.03em]">
             {loading ? figure : <>{running >= 0 ? "+" : "−"}<Money micro={Math.abs(running)} /></>}
           </p>
-          <p className={`mt-auto pt-6 text-sm ${running > 0 ? "opacity-80" : "text-muted"}`}>
-            Cashback you've received, minus the extra you paid up front on lucky buys.
-          </p>
+          <p className={`mt-auto pt-6 text-sm ${running > 0 ? "opacity-80" : "text-muted"}`}>Cashback minus lucky extras</p>
         </div>
 
         <div className="card flex flex-col p-7">
@@ -104,7 +102,7 @@ export default function WalletPage() {
             <div className="h-2 overflow-hidden rounded-full bg-soft">
               <div className="h-full rounded-full bg-ink transition-[width] duration-500" style={{ width: `${Math.min(100, (today / Number(daily)) * 100)}%` }} />
             </div>
-            <p className="mt-2 text-sm text-muted">{noLimit(daily) ? "No daily limit." : <>of your {usd(daily)} daily limit. Resets at <DailyReset />.</>}</p>
+            <p className="mt-2 text-sm text-muted">{noLimit(daily) ? "No daily limit" : <>of {usd(daily)} · resets <DailyReset /></>}</p>
           </div>
         </div>
       </section>
@@ -112,7 +110,7 @@ export default function WalletPage() {
       <section id="deposit" className="flex scroll-mt-28 flex-col gap-4">
         <div>
           <h2 className="font-display text-3xl font-extrabold">{approved === false && !account ? "Set up deposits" : "Deposit Address"}</h2>
-          <p className="mt-1 max-w-[60ch] text-ink-soft">Your own address on Solana. What you send there lands in your balance, from any exchange or wallet.</p>
+          <p className="mt-1 max-w-[60ch] text-ink-soft">Your own Solana address. Send from any exchange or wallet.</p>
         </div>
         <div className="card p-6"><DepositPanel /></div>
         {approved && (
@@ -125,10 +123,7 @@ export default function WalletPage() {
       <section className="flex flex-col gap-4">
         <div>
           <h2 className="font-display text-3xl font-extrabold">Default mode</h2>
-          <p className="mt-1 max-w-[60ch] text-ink-soft">
-            Used here and in Telegram unless you pick another for a card.{" "}
-            <HelpLink href="/docs/modes">Compare the modes</HelpLink>
-          </p>
+          <p className="mt-1 max-w-[60ch] text-ink-soft"><HelpLink href="/docs/modes">Compare modes</HelpLink></p>
         </div>
         <ModePicker value={saving ?? chosen} onChange={pickMode} saving={saving} savedDefault={account?.default_mode} label="Default mode" />
       </section>
@@ -151,7 +146,7 @@ export default function WalletPage() {
       {checkout?.bitrefill !== undefined && (
         <section className="flex flex-col gap-4">
           <h2 className="font-display text-3xl font-extrabold">Bitrefill account</h2>
-          <p className="max-w-[60ch] text-ink-soft">Bitrefill is where we source our gift cards. It isn't affiliated with Luckout.</p>
+          <p className="max-w-[60ch] text-ink-soft">Our card supplier, not affiliated with Luckout.</p>
           <BitrefillLimits />
           <BitrefillAccount />
         </section>
@@ -196,8 +191,7 @@ function Limits({ per, daily }: { per: string; daily: string }) {
       <div>
         <h2 className="font-display text-3xl font-extrabold">Spending limits</h2>
         <p className="mt-1 max-w-[60ch] text-ink-soft">
-          The program enforces these on every purchase, from here or Telegram. Only you can change them.{" "}
-          <HelpLink href="/docs/limits#your-spending-limits">How limits work</HelpLink>
+          Enforced on Solana, even for Telegram. <HelpLink href="/docs/limits#your-spending-limits">How limits work</HelpLink>
         </p>
       </div>
       <div className="card flex flex-col gap-5 p-6">
@@ -247,10 +241,10 @@ function Limits({ per, daily }: { per: string; daily: string }) {
         {(offA || offB) && (
           <p role="note" className="rounded-2xl bg-warn-soft p-4 text-[15px] text-warn">
             {offA && offB
-              ? "With no limits, the program only checks your balance. Any purchase, whether you make it, the Telegram bot makes it or our server submits it, can spend up to everything in your balance."
+              ? "With no limits, any purchase (yours, the bot's or our server's) can spend your whole balance."
               : offA
-              ? "With no per-purchase limit, one purchase, whether you make it, the Telegram bot makes it or our server submits it, can spend up to your whole daily limit."
-              : "With no daily limit, purchases within your per-purchase limit, whether you make them, the Telegram bot makes them or our server submits them, can add up to everything in your balance in a day."}
+              ? "With no per-purchase limit, one purchase can spend your whole daily limit."
+              : "With no daily limit, purchases can spend your whole balance in a day."}
           </p>
         )}
       </div>

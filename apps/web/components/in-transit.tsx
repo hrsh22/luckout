@@ -51,9 +51,7 @@ export function InTransit() {
   return (
     <section className="card flex flex-col gap-1 p-7" aria-live="polite">
       <h2 className="font-display text-2xl font-extrabold tracking-[-0.02em]">{active ? "Money on its way" : "Top-ups"}</h2>
-      <p className="mb-3 text-sm text-muted">
-        Top-ups from other chains, through 1Click. Each one either lands in your balance or goes back to your refund address; nothing gets lost in between.
-      </p>
+      <p className="mb-3 text-sm text-muted">Each lands in your balance or goes back to your refund address.</p>
       <ul className="flex flex-col divide-y divide-line">
         {list.map((t) => <Row key={t.depositAddress} t={t} />)}
       </ul>
@@ -105,7 +103,7 @@ function Row({ t }: { t: Transfer }) {
     setDismissing(true)
     try {
       await mutate({ transfers: [] }, (c) => c.topup.dismiss({ payload: { depositAddress: t.depositAddress } }), token)
-      toast.success("Dismissed. Money already sent to it still arrives, and shows here again.")
+      toast.success("Dismissed. Anything sent still arrives.")
     } catch (e) {
       toast.error(errorMessage(e))
     } finally {
@@ -123,7 +121,7 @@ function Row({ t }: { t: Transfer }) {
           ? (
             <p className="text-sm text-ink-soft">
               Send <span className="font-semibold text-ink">{paid(t)}</span> <span className="whitespace-nowrap text-muted">· {left} left</span>
-              <span className="block">More is fine: everything that arrives is swapped into your balance.</span>
+              <span className="block">Sending more is fine.</span>
             </p>
           )
           : <p className="text-sm text-ink-soft">{say(t)}</p>}
@@ -138,7 +136,7 @@ function Row({ t }: { t: Transfer }) {
         {t.late && (
           <p className="flex items-start gap-2 rounded-2xl bg-warn-soft p-3 text-sm text-warn">
             <Clock size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
-            Taking longer than usual. It's safe: 1Click either delivers it or sends it back to {refundPlace(t)}. You don't need to do anything.
+            Taking longer than usual. It arrives or goes back to {refundPlace(t)}. Nothing to do.
           </p>
         )}
 
@@ -189,7 +187,7 @@ function PasteTx({ t }: { t: Transfer }) {
     setBusy(true)
     try {
       await mutate({ transfers: [] }, (c) => c.topup.sent({ payload: { depositAddress: t.depositAddress, txHash: hash.trim() } }), token)
-      toast.success("Got it. 1Click knows to look for your transfer.")
+      toast.success("Got it. We'll look for it.")
     } catch (e) {
       toast.error(errorMessage(e))
     } finally {
@@ -217,22 +215,22 @@ function say(t: Transfer) {
       if (t.depositTx) {
         // Paid: 1Click has until the deadline itself to see it.
         return open(t)
-          ? "You sent it. Waiting for 1Click to confirm it arrived, usually within a minute."
-          : `1Click hasn't confirmed your transfer yet. It's at 1Click's deposit address, so it either goes through or comes back to ${refundPlace(t)}. Luckout is looking into it.`
+          ? "Sent. Confirming, usually under a minute."
+          : `Not confirmed yet. It goes through or back to ${refundPlace(t)}. We're looking into it.`
       }
       // One still open is said by the row itself: what to send and the time left.
-      return "This price has expired and nothing was sent. Top up again for a new one."
+      return "Expired. Nothing was sent."
     case "incomplete": {
       const got = t.deposited ? `${receivedAmount(t.deposited, t.symbol)} ${t.symbol}` : "part"
       return open(t)
-        ? `1Click got ${got} of the ${paid(t)} this needs. Send the rest to the same address before ${time(t.deadline!)}, or what arrived goes back to ${refundPlace(t)}.`
-        : `1Click got ${got} of the ${paid(t)} this needs, too late to finish: it's going back to ${refundPlace(t)}.`
+        ? `Got ${got} of ${paid(t)}. Send the rest to the same address before ${time(t.deadline!)}, or it goes back to ${refundPlace(t)}.`
+        : `Got ${got} of ${paid(t)}, too late: it's going back to ${refundPlace(t)}.`
     }
     case "swapping":
-      return `1Click has your ${t.symbol} and is converting it to USDC. Usually ${minutes(t.timeEstimateSeconds)}.`
+      return `Converting to USDC, ${minutes(t.timeEstimateSeconds)}.`
     case "done":
       return "In your Luckout balance."
     case "refunded":
-      return `Didn't go through${t.detail ? ` (${t.detail})` : ""}. 1Click sent ${t.refunded ? `${receivedAmount(t.refunded, t.symbol)} ${t.symbol}` : "it"} back to ${refundPlace(t)}.`
+      return `Didn't go through${t.detail ? ` (${t.detail})` : ""}. ${t.refunded ? `${receivedAmount(t.refunded, t.symbol)} ${t.symbol}` : "It"} went back to ${refundPlace(t)}.`
   }
 }

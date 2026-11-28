@@ -126,9 +126,7 @@ export function Catalog() {
     <section className="flex flex-col gap-8">
       <div className="flex flex-col gap-3">
         <h1 className="font-display text-5xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">Find a card</h1>
-        <p className="max-w-[56ch] text-lg text-ink-soft">
-          Each card works in one country. Pick yours, then pay the price or play for cashback.
-        </p>
+        <p className="max-w-[56ch] text-lg text-ink-soft">Each card works in one country.</p>
       </div>
 
       <div className="flex flex-col gap-3">
@@ -180,11 +178,11 @@ export function Catalog() {
               {c ? CATEGORY_NAMES[c] : "All"}
             </button>
           ))}
-          {testnet && <span className="ml-1 text-sm text-muted">Test network: only Bitrefill test cards can be bought.</span>}
+          {testnet && <span className="ml-1 text-sm text-muted">Test network: test cards only.</span>}
         </div>
         {filters.country && (
           <p className="text-sm text-ink-soft">
-            For {flag(filters.country)} {countryName(filters.country)}, plus regional and worldwide cards.
+            {flag(filters.country)} {countryName(filters.country)}, plus regional and worldwide cards.
           </p>
         )}
       </div>
@@ -205,7 +203,7 @@ export function Catalog() {
                     onClick={() => update({ country: near })}
                     className="h-9 rounded-full bg-white/80 px-4 text-sm font-semibold text-ink-soft transition-colors hover:text-ink"
                   >
-                    Show only cards for {flag(near)} {countryName(near)}
+                    Only {flag(near)} {countryName(near)}
                   </button>
                 )}
               />
@@ -229,10 +227,7 @@ export function Catalog() {
       {results.result._tag === "Success" && !results.placeholder && items.length === 0 && !hasNextPage && (
         <div className="card flex flex-col items-start gap-3 p-8">
           <p className="font-display text-2xl font-extrabold">No cards match</p>
-          <p className="text-ink-soft">
-            {filters.country ? `Bitrefill may not sell cards for ${countryName(filters.country)} that we can deliver yet. ` : ""}
-            Try another search, country or category.
-          </p>
+          <p className="text-ink-soft">Try another search, country or category.</p>
           {filtered && (
             <button type="button" onClick={() => (setText(""), (picked.current = true), update({ q: "", country: "", category: "" }))} className="font-semibold underline underline-offset-4">
               Show every card
@@ -249,7 +244,7 @@ export function Catalog() {
             disabled={loadingMore}
             className="h-11 rounded-full bg-white/80 px-6 text-sm font-semibold text-ink-soft shadow-card hover:text-ink disabled:opacity-60"
           >
-            {loadingMore ? "Loading more cards…" : "Show more cards"}
+            {loadingMore ? "Loading…" : "Show more"}
           </button>
         )}
       </div>

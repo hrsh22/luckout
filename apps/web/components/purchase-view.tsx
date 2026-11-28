@@ -73,8 +73,8 @@ export function PurchaseResult({ p, onAgain }: { p: Purchase; onAgain: () => voi
         <h2 className="font-display mt-4 text-5xl leading-none font-extrabold">{headline(p)}</h2>
         {p.status === "delivered" && (
           <p className="mt-2 text-[17px] opacity-85">
-            You paid <b>{usdUp(paid)}</b> for a {usd(p.referencePrice)} card{below ? `, ${usdDown(p.referencePrice - paid)} less than the price` : ""}.
-            {drawPending(p) && " Draw result pending."}
+            You paid <b>{usdUp(paid)}</b> for a {usd(p.referencePrice)} card.
+            {drawPending(p) && " Draw pending."}
           </p>
         )}
         {p.status === "pending" && <Progress />}
@@ -121,15 +121,13 @@ export function Progress() {
       <div className="h-1.5 overflow-hidden rounded-full bg-white/50">
         <motion.div className="h-full rounded-full bg-current" initial={{ width: "4%" }} animate={{ width: "88%" }} transition={{ duration: 50, ease: [0.1, 0.6, 0.3, 1] }} />
       </div>
-      <p className="text-sm opacity-80">Bitrefill sends the code once it sees our payment, usually within a minute. Then the Draw runs on Solana. {seconds}s</p>
+      <p className="text-sm opacity-80">Usually under a minute. {seconds}s</p>
     </div>
   )
 }
 
-const WAITING_TEXT =
-  "We're topping up our gift card supply for this one, usually a few minutes. You're only charged once it's ready, and you can cancel until then."
-const CHARGED_WAITING_TEXT =
-  "Paid from your balance. We're topping up our gift card supply for this one, usually a few minutes. If it can't be delivered, the full amount returns to your balance."
+const WAITING_TEXT = "Restocking, usually a few minutes. You're charged only once it's ready; cancel until then."
+const CHARGED_WAITING_TEXT = "Paid. Restocking, usually a few minutes. If it can't be delivered, you get it all back."
 
 /**
  * A failed card's refund that had already paid Bitrefill (ADR-0016), so it comes back from our Pay Wallet rather than the
@@ -144,12 +142,11 @@ function RefundOnItsWay({ p, className = "" }: { p: Purchase; className?: string
     <div className={`flex flex-col gap-2 rounded-[1.25rem] bg-soft p-4 text-ink sm:flex-row sm:items-center ${className}`}>
       <p className="flex-1 text-[15px]">
         {paid
-          ? <>The {usd(p.refund.amount)} still owed for this card is back in your balance.</>
+          ? <>The last {usd(p.refund.amount)} of your refund is back in your balance.</>
           : (
             <>
-              <b>{usd(p.refund.amount)}</b> of your refund is on its way. It had already paid Bitrefill for this card, so it comes back from our
-              own wallet as soon as Bitrefill returns it or we top up, and it's recorded onchain until then. This page updates when it lands.{" "}
-              <HelpLink href="/docs/refunds#part-of-a-refund-on-its-way">Why some refunds take longer</HelpLink>
+              <b>{usd(p.refund.amount)}</b> of your refund is on its way.{" "}
+              <HelpLink href="/docs/refunds#part-of-a-refund-on-its-way">Why it takes longer</HelpLink>
             </>
           )}
       </p>
@@ -221,15 +218,15 @@ function SafetyNet({ p }: { p: Purchase }) {
       <p className="flex items-start gap-2 text-sm text-muted">
         <LifeBuoy size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
         <span>
-          Taking longer than usual. If it isn't delivered by {new Date(opens).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}, you can take back the full amount right here.{" "}
-          <HelpLink href="/docs/refunds#reclaim">How Reclaim works</HelpLink>
+          Taking longer than usual. Not delivered by {new Date(opens).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}? Take it all back here.{" "}
+          <HelpLink href="/docs/refunds#reclaim">Reclaim</HelpLink>
         </span>
       </p>
     )
   }
   return (
     <div className="flex flex-col gap-3 rounded-[1.25rem] bg-warn-soft p-4 text-warn sm:flex-row sm:items-center">
-      <p className="flex-1 text-[15px] font-medium">This wasn't delivered within 24 hours, so the full amount you paid is yours to take back. <HelpLink href="/docs/refunds#reclaim">How Reclaim works</HelpLink></p>
+      <p className="flex-1 text-[15px] font-medium">Not delivered in 24 hours: the full amount is yours to take back. <HelpLink href="/docs/refunds#reclaim">How</HelpLink></p>
       <Button size="sm" loading={busy} onClick={async () => {
         setBusy(true)
         if (await actions.reclaim(p.id)) await invalidate({ purchases: [] })
@@ -276,8 +273,8 @@ function UsedToggle({ p, onChange }: { p: Purchase; onChange?: ((id: string) => 
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-[1.25rem] bg-soft p-3 pl-4">
       <p className="flex min-w-0 items-center gap-2 text-sm text-ink-soft">
         {used
-          ? <><CheckCheck size={16} className="shrink-0 text-ink" aria-hidden="true" /><span>You marked it used on <b className="font-semibold text-ink">{day(p.usedAt!)}</b>.</span></>
-          : "Used this card? Mark it, to keep it apart from the ones you haven't."}
+          ? <><CheckCheck size={16} className="shrink-0 text-ink" aria-hidden="true" /><span>Used on <b className="font-semibold text-ink">{day(p.usedAt!)}</b>.</span></>
+          : "Used this card?"}
       </p>
       <Button
         size="sm"
@@ -341,7 +338,7 @@ function ProofLinks({ p, proof: { tx, card } }: { p: Purchase; proof: { tx: stri
   const proof = `/draw/${tx}?card=${card}`
   const share = () => {
     const url = `${window.location.origin}${proof}`
-    navigator.clipboard.writeText(url).then(() => toast.success("Draw Proof link copied", { description: "Anyone can open it and check the Draw." }))
+    navigator.clipboard.writeText(url).then(() => toast.success("Draw Proof link copied"))
   }
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -443,13 +440,13 @@ export function PurchaseRow({ p, open, onToggle, onUsed }: { p: Purchase; open: 
               <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
                 <div><dt className="text-muted">Price</dt><dd className="font-semibold">{usd(p.referencePrice)}</dd></div>
                 <div><dt className="text-muted">Paid up front</dt><dd className="font-semibold">{usdUp(p.maxPrice ?? p.referencePrice)}</dd></div>
-                <div><dt className="text-muted">Cashback</dt><dd className="font-semibold">{p.draw ? usdDown(p.draw.cashback) : drawPending(p) ? "Draw result pending" : "None"}</dd></div>
+                <div><dt className="text-muted">Cashback</dt><dd className="font-semibold">{p.draw ? usdDown(p.draw.cashback) : drawPending(p) ? "Pending" : "None"}</dd></div>
                 <div><dt className="text-muted">{onItsWay ? "Paid for now" : "You paid"}</dt><dd className="font-semibold">{p.status === "delivered" || onItsWay ? usdUp(paid) : "Nothing"}</dd></div>
               </dl>
               {p.error && <p className="text-sm text-muted">{p.error}</p>}
               <RefundOnItsWay p={p} />
               <SafetyNet p={p} />
-              {p.status === "pending" && <p className="text-sm text-muted">Bitrefill is delivering the code, usually within a minute. This updates by itself.</p>}
+              {p.status === "pending" && <p className="text-sm text-muted">Getting your code, usually under a minute.</p>}
               {p.status === "waiting" && (
                 <>
                   <p className="text-sm text-muted">{charged(p) ? CHARGED_WAITING_TEXT : WAITING_TEXT}</p>

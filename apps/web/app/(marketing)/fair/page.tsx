@@ -10,7 +10,7 @@ import Link from "next/link"
 export const revalidate = 60
 export const metadata: Metadata = {
   title: "Is it fair?",
-  description: "What Luckout's lucky buyers have actually paid, and the reserve behind every cashback, read live from the program on Solana."
+  description: "What lucky buyers have actually paid, and the reserve behind every cashback, live from Solana."
 }
 
 export default async function Fair() {
@@ -27,10 +27,7 @@ export default async function Fair() {
       <div className="blob top-0 -right-40 size-[380px] bg-[#CDBEFF] opacity-60" aria-hidden="true" />
       <div className="relative">
         <h1 className="font-display text-[56px] leading-[0.93] font-extrabold tracking-[-0.03em] sm:text-[80px]">Is it fair?</h1>
-        <p className="mt-6 max-w-[56ch] text-lg text-ink-soft">
-          Every lucky mode is built to average 105.6% of the price. That 5.6% is Luckout's only revenue. Here is what lucky buyers have
-          actually paid so far, read from the program within the last minute.
-        </p>
+        <p className="mt-6 max-w-[56ch] text-lg text-ink-soft">Lucky modes average 105.6% of the price. That 5.6% is our only revenue.</p>
       </div>
 
       {!stats && <p role="alert" className="font-medium text-bad">Couldn't reach Solana just now. Reload in a moment.</p>}
@@ -49,12 +46,9 @@ export default async function Fair() {
         </div>
       </section>
       <p className="max-w-[64ch] text-ink-soft">
-        Over a few dozen Draws the average swings a lot; over thousands it settles near 105.6%. Every Draw links to a Draw Proof you can
-        recompute in your browser
-        {EXAMPLE_DRAW_HREF
-          ? <>, like <Link href={EXAMPLE_DRAW_HREF} className="font-semibold text-ink underline underline-offset-4">this one</Link>.</>
-          : "."}
-        {" "}How it all works, step by step: <Link href="/docs/fairness" className="font-semibold text-ink underline underline-offset-4">How Luckout stays fair</Link>.
+        A few Draws swing a lot; thousands settle near 105.6%.{" "}
+        {EXAMPLE_DRAW_HREF && <><Link href={EXAMPLE_DRAW_HREF} className="font-semibold text-ink underline underline-offset-4">See a Draw Proof</Link>{" · "}</>}
+        <Link href="/docs/fairness" className="font-semibold text-ink underline underline-offset-4">How it works</Link>
       </p>
 
       {reserve && (
@@ -62,13 +56,10 @@ export default async function Fair() {
           <h2 className="font-display text-3xl font-extrabold">The Cashback Reserve</h2>
           <div className="grid gap-4 sm:grid-cols-3">
             <Figure label="Free" value={usd(reserve.free)} />
-            <Figure label="Locked for purchases in progress" value={usd(reserve.locked)} />
-            <Figure label="Most cashback one purchase can get now" value={usdDown(reserve.maxCashback)} />
+            <Figure label="Locked in purchases" value={usd(reserve.locked)} />
+            <Figure label="Max cashback per purchase" value={usdDown(reserve.maxCashback)} />
           </div>
-          <p className="text-ink-soft">
-            Each lucky buy locks what its biggest possible cashback would cost before it starts, so every cashback is already covered. One
-            purchase gets at most the lower of a fixed amount and a share of what's free, so the reserve always outlasts a run of luck.
-          </p>
+          <p className="text-ink-soft">Every lucky buy locks its biggest possible cashback before it starts.</p>
         </section>
       )}
 
@@ -76,30 +67,27 @@ export default async function Fair() {
         <h2 className="font-display text-3xl font-extrabold">What the program guarantees</h2>
         <ul className="grid gap-3 sm:grid-cols-2">
           {[
-            "Every Game Version is immutable, and the program refuses any table that doesn't average exactly 105.6%, or whose cashback could leave you above the price.",
-            "Delivery is confirmed before the Draw asks MagicBlock for randomness, which comes with a proof the chain checks. Once it's in, the result is fixed: nobody, including us, can retry it or cancel a purchase after seeing it.",
-            <>Your per-purchase and daily limits apply to every purchase, whoever submits it. The daily limit resets every day at <DailyReset />.</>,
+            "Game Versions never change, and each averages exactly 105.6%. Any cashback leaves you below the price.",
+            "Randomness comes after delivery, with a proof checked on Solana. Nobody can retry a Draw, us included.",
+            <>Your limits apply to every purchase. The daily one resets at <DailyReset />.</>,
             "A purchase we neither deliver nor cancel can be reclaimed in full after 24 hours."
           ].map((t, i) => <li key={i} className="card p-6 text-ink-soft">{t}</li>)}
         </ul>
         <p className="max-w-[64ch] text-ink-soft">
-          What it can't prove: that a code was delivered (Bitrefill isn't on Solana), and that we buy in the mode you chose. Both are
-          bounded by the most you confirmed and by your limits. And Luckout can still upgrade the program, with a key kept off our servers.
-          Every upgrade is a public transaction on Solana.
+          Not provable on chain: delivery (Bitrefill isn't on Solana) and that we buy in your mode. Both stay within your limits. We can
+          upgrade the program, publicly.
         </p>
       </section>
 
       {tee && (
         <section className="card flex flex-col gap-4 p-8">
-          <h2 className="font-display text-3xl font-extrabold">The assistant's AI runs in a verified enclave</h2>
+          <h2 className="font-display text-3xl font-extrabold">The bot's AI runs in a verified enclave</h2>
           <p className="max-w-[64ch] text-ink-soft">
-            The Telegram assistant's model, <code className="font-mono text-sm text-ink">{tee.model}</code>, runs on NEAR AI Cloud inside a
-            secure enclave. Every hour our server checks it with a fresh nonce: NVIDIA verifies the GPUs and Intel the CPU enclave. Every
-            reply must be signed by the enclave's key, or the assistant doesn't send it, and without a passing check it stays offline.
+            <code className="font-mono text-sm text-ink">{tee.model}</code> on NEAR AI Cloud, checked hourly. Unsigned replies are never sent.
           </p>
           <div className="grid gap-4 sm:grid-cols-3">
             <Figure label="Latest check" value={tee.ok ? "Passed" : "Failed"} />
-            <Figure label="Replies verified since the server started" value={String(tee.replies.verified)} />
+            <Figure label="Replies verified since restart" value={String(tee.replies.verified)} />
             <Figure label="Replies withheld" value={String(tee.replies.refused)} />
           </div>
           {/* Every check, the nonce and the keys, folded: the count says whether anything needs a look. */}

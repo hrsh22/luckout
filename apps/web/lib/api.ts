@@ -107,9 +107,9 @@ export const isNotFound = (e: unknown) => (e as { _tag?: string } | null)?._tag 
 export const errorMessage = (e: unknown) => {
   const tag = (e as { _tag?: string })?._tag
   if (tag === "Unauthorized") return "Your session ended. Sign in again."
-  if (cancelled(e)) return "You closed your wallet before approving, so nothing happened."
+  if (cancelled(e)) return "Cancelled in your wallet. Nothing happened."
   if (e instanceof TypeError || /transport error/i.test(String((e as { message?: string })?.message))) {
-    return "Can't reach Luckout right now. Check your connection and try again."
+    return "Can't reach Luckout. Check your connection."
   }
   return (e as { message?: string })?.message ?? String(e)
 }

@@ -115,30 +115,26 @@ export function Welcome({ onDone }: { onDone?: () => void }) {
         >
           {step === 0 && (
             <>
-              <Heading title="Checkout, but lucky." body="Buy gift cards from around the world with USDC. Pay the price, or add a little for a fair shot at cashback. Sign in with your email, Google, Telegram or a Solana wallet to start." />
+              <Heading title="Checkout, but lucky." body="Gift cards in USDC. Pay the price, or a little more for a shot at cashback." />
               <div className="grid gap-3 sm:grid-cols-3">
-                <Point icon={Zap} tint="sky" title="Codes in about a minute" body="Bitrefill, where we source the cards, sends the code once it sees our payment." />
-                <Point icon={Sparkles} tint="gold" title="Cashback by chance" body="Lucky modes can pay back part of the price, sometimes all of it." />
-                <Point icon={ShieldCheck} tint="lilac" title="Checkable" body="Every Draw is on Solana. Anyone can recompute it." />
+                <Point icon={Zap} tint="sky" title="Codes in a minute" body="Delivered by Bitrefill, our supplier." />
+                <Point icon={Sparkles} tint="gold" title="Cashback by chance" body="Sometimes all of it." />
+                <Point icon={ShieldCheck} tint="lilac" title="Checkable" body="Every Draw is on Solana." />
               </div>
               <div className="card flex flex-col items-start gap-3 p-6">
                 <SignInButton size="lg" label="Sign in" inline />
                 {signInError && <p role="alert" className={`text-sm font-medium ${signInError.cancelled ? "text-ink-soft" : "text-bad"}`}>{signInError.message}</p>}
-                <p className="text-sm text-muted">Free, and you get your own Luckout wallet. Signing in with Phantom, Solflare or Backpack works too.</p>
+                <p className="text-sm text-muted">Email, Google, Telegram or a Solana wallet.</p>
               </div>
             </>
           )}
 
           {step === 1 && (
             <>
-              <Heading
-                title="How do you like to pay?"
-                body="This becomes your default in the shop and in Telegram. You can pick another mode for any purchase, or change it later in Wallet."
-              />
+              <Heading title="How do you like to pay?" body="Your default. Change it per purchase or in Wallet." />
               <ModePicker value={mode} onChange={setMode} label="Default mode" compact />
               <p className="text-sm text-muted">
-                Every lucky mode averages 5.6% above the price over many purchases, and any cashback leaves you below it. Odds shown for a $20 card.{" "}
-                <HelpLink href="/docs/modes">How the modes work</HelpLink>
+                Odds for a $20 card. <HelpLink href="/docs/modes">How modes work</HelpLink>
               </p>
               <div className="flex flex-wrap items-center gap-3">
                 <Button size="lg" loading={saving} onClick={confirmMode}>Continue with {modeName(mode)}</Button>
@@ -151,7 +147,7 @@ export function Welcome({ onDone }: { onDone?: () => void }) {
               <button type="button" onClick={() => go(1)} className="-mb-2 inline-flex items-center gap-1.5 self-start text-sm font-semibold text-muted hover:text-ink">
                 <ArrowLeft size={16} aria-hidden="true" />Back to modes
               </button>
-              <Heading title="An email for your cards" body="Bitrefill, where we source the cards, needs one with each card you buy. You can change it later in Wallet." />
+              <Heading title="An email for your cards" body="Bitrefill needs one for each card." />
               <div className="card p-5 sm:p-6">
                 <CheckoutEmailForm titled label="Continue" onSaved={() => go(account ? 4 : 3)} />
               </div>
@@ -165,7 +161,7 @@ export function Welcome({ onDone }: { onDone?: () => void }) {
               <button type="button" onClick={() => go(askEmail ? EMAIL : 1)} className="-mb-2 inline-flex items-center gap-1.5 self-start text-sm font-semibold text-muted hover:text-ink">
                 <ArrowLeft size={16} aria-hidden="true" />{askEmail ? "Back to email" : "Back to modes"}
               </button>
-              <Heading title="Add funds" body="Your balance pays for cards, and you can withdraw what you don't spend at any time." />
+              <Heading title="Add funds" body="Withdraw what you don't spend, any time." />
               <div className="card p-5 sm:p-6">
                 <AddFundsPanel onDone={(ok) => ok && go(4)} onContinue={() => go(4)} />
               </div>
@@ -178,13 +174,13 @@ export function Welcome({ onDone }: { onDone?: () => void }) {
 
           {step === 4 && accountId && (
             <>
-              <Heading title="You're all set." body="Here's how your account is set up. All of it can be changed in Wallet." />
+              <Heading title="You're all set." body="Change any of this in Wallet." />
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="card flex flex-col gap-2 p-6">
                   <span className="flex items-center gap-2 text-sm text-muted"><Avatar id={accountId} size={20} />{shortAccount(accountId)}</span>
                   <span className="font-display text-4xl font-extrabold"><Money micro={account?.balance ?? 0} down /></span>
                   <span className="text-sm text-muted">
-                    {coming > 0 ? <>in your balance, and <Money micro={coming} /> on its way</> : account ? "in your balance" : "No funds yet. Add them any time."}
+                    {coming > 0 ? <>in your balance, and <Money micro={coming} /> on its way</> : account ? "in your balance" : "No funds yet"}
                   </span>
                 </div>
                 <ModeTile mode={account?.default_mode ?? pendingMode(accountId) ?? mode} saved={!!account} />
@@ -193,7 +189,7 @@ export function Welcome({ onDone }: { onDone?: () => void }) {
                   <span className="font-display text-xl leading-tight font-extrabold">
                     {limitsText(account?.per_purchase_limit ?? DEFAULT_LIMITS.perPurchase, account?.daily_limit ?? DEFAULT_LIMITS.daily)}
                   </span>
-                  <span className="text-sm text-muted">The program enforces these, even for Telegram.</span>
+                  <span className="text-sm text-muted">Enforced on Solana</span>
                 </div>
               </div>
               <TelegramLink />
@@ -242,7 +238,7 @@ function ModeTile({ mode, saved }: { mode: Mode; saved: boolean }) {
     <div className="flex flex-col gap-2 rounded-[1.75rem] p-6" style={{ background: p.tile, color: p.ink }}>
       <span className="text-sm opacity-75">Default mode</span>
       <span className="font-display flex items-center gap-2 text-4xl font-extrabold">{modeName(mode)}{saved && <Check size={26} strokeWidth={3} />}</span>
-      <span className="text-sm opacity-75">{saved ? "Saved to your account" : "Saved when you set up deposits"}</span>
+      <span className="text-sm opacity-75">{saved ? "Saved" : "Saved when you set up deposits"}</span>
     </div>
   )
 }

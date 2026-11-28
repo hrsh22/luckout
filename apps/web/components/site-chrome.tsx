@@ -37,7 +37,7 @@ export function SiteFooter({ compact = false }: { compact?: boolean }) {
       <Suspense fallback={null}>
         <ProgramLink className={link} />
       </Suspense>
-      <span className="sm:ml-auto">Gift cards sourced from Bitrefill, which isn't affiliated with Luckout. You always get the card.</span>
+      <span className="sm:ml-auto">Cards from Bitrefill, which isn't affiliated with Luckout.</span>
     </footer>
   )
 }
@@ -58,7 +58,6 @@ export function NoPage() {
   return (
     <div className="flex max-w-xl flex-col gap-6 py-10">
       <h1 className="font-display text-6xl leading-none font-extrabold tracking-[-0.03em]">No page here</h1>
-      <p className="text-lg text-ink-soft">The link may be mistyped, or the page has moved.</p>
       <div className="flex flex-wrap gap-3">
         <Link href="/shop" className={buttonVariants({ size: "lg" })}>Go to the shop</Link>
         <Link href="/" className={buttonVariants({ size: "lg", variant: "light" })}>About Luckout</Link>

@@ -23,7 +23,7 @@ export function useWalletActions() {
     // One at a time: a second tap while this one is open answers false and signs nothing.
     oneAtATime(async () => {
       if (!accountId) return false
-      const id = toast.loading(pending, { description: "Luckout pays the network fee." })
+      const id = toast.loading(pending)
       try {
         await submit(await prepare())
         toast.success(done, { id, description: undefined })
@@ -44,7 +44,7 @@ export function useWalletActions() {
      * Address move into their Balance by itself.
      */
     approve: (mode: Mode) =>
-      run("Setting up deposits", "Deposits now arrive in your balance by themselves", () => api((c) => c.deposits.approval({ payload: { mode } }), token)),
+      run("Setting up deposits", "Deposits set up", () => api((c) => c.deposits.approval({ payload: { mode } }), token)),
     setDefaultMode: (mode: Mode, tapped = true) =>
       run(`Making ${modeName(mode)} your default`, `${modeName(mode)} is your default now`, () =>
         api((c) => c.deposits.defaultMode({ payload: { mode } }), token), tapped),
@@ -66,7 +66,7 @@ export function useWalletActions() {
      * already paid Bitrefill (ADR-0016), which follows from our Pay Wallet. The program checks the time.
      */
     reclaim: (purchaseId: string) =>
-      run("Reclaiming your purchase", "Reclaimed: the amount you paid comes back to your balance", () =>
+      run("Reclaiming your purchase", "Reclaimed to your balance", () =>
         api((c) => c.deposits.reclaim({ payload: { purchaseId } }), token))
   }
 }

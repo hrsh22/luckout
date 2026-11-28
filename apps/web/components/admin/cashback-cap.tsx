@@ -34,7 +34,7 @@ export function CashbackCapSheet({ open, onClose, o, owner }: { open: boolean; o
             <span className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 font-semibold text-muted">$</span>
             <input className="field pl-8!" inputMode="decimal" placeholder="No fixed limit" value={fixed} onChange={(e) => setFixed(typedAmount(e.target.value))} />
           </span>
-          <span className="text-xs text-muted">Limits what one Draw is worth to anyone able to withhold its randomness. Leave empty for none.</span>
+          <span className="text-xs text-muted">Empty for none.</span>
         </label>
         <label className="flex flex-col gap-1.5">
           <span className="text-sm font-semibold">Share of free reserve</span>
@@ -42,7 +42,7 @@ export function CashbackCapSheet({ open, onClose, o, owner }: { open: boolean; o
             <input className="field pr-9!" inputMode="decimal" placeholder="20" value={share} onChange={(e) => setShare(typedAmount(e.target.value))} />
             <span className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 font-semibold text-muted">%</span>
           </span>
-          <span className="text-xs text-muted">Shrinks with the reserve after a run of luck, so it always lasts. Required, at most 50%: one card never takes most of the reserve.</span>
+          <span className="text-xs text-muted">Required, at most 50%.</span>
         </label>
         <p className="rounded-[1.25rem] bg-soft p-4 text-sm text-ink-soft">
           {problem ?? `With ${usd(o.reserve.free)} free, one card could get up to ${usd(maxCashbackAt(next, o.reserve.free))} back (now ${usd(o.reserve.maxCashback)}).`}

@@ -39,7 +39,7 @@ export function Toggle({ on, onChange, label, busy }: { on: boolean; onChange: (
 
 /** A refresh failed: what is on screen is what last loaded, and the next refresh tries again. */
 export function LastFigures({ error, className = "" }: { error: unknown; className?: string }) {
-  return <p role="status" className={`text-sm text-warn ${className}`}>Couldn't refresh just now, so these are the last figures. {errorMessage(error)}</p>
+  return <p role="status" className={`text-sm text-warn ${className}`}>Refresh failed; showing the last figures. {errorMessage(error)}</p>
 }
 
 export const TONE = {

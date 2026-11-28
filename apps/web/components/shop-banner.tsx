@@ -35,7 +35,7 @@ export function ShopBanner() {
         >
           {limit !== undefined
             ? <><Clock size={18} className="shrink-0" aria-hidden="true" /><span>Daily order limit reached. <span className="whitespace-nowrap">Back at {clock(limit)}</span></span></>
-            : <><PauseCircle size={18} className="shrink-0" aria-hidden="true" />Purchases are paused for a few minutes. Your balance is safe, and withdrawals still work.</>}
+            : <><PauseCircle size={18} className="shrink-0" aria-hidden="true" />Purchases are paused. Your balance is safe.</>}
         </motion.div>
       )}
     </AnimatePresence>

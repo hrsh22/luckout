@@ -170,7 +170,7 @@ function Voucher() {
                       <span className="inline-flex items-center gap-1.5">
                         <Star size={14} className="fill-current text-ink" aria-hidden="true" />
                         <span className="font-semibold text-ink">{v.rating.value.toFixed(1)}</span>
-                        from {v.rating.count.toLocaleString()} ratings on Bitrefill
+                        ({v.rating.count.toLocaleString()})
                       </span>
                     )}
                     <span className="inline-flex items-center gap-1.5"><Zap size={14} className="text-ink" aria-hidden="true" />Code in about a minute</span>
@@ -213,19 +213,19 @@ function Voucher() {
               ))}
             </div>
             {!!v?.tooSmall?.length && (
-              <p className="text-sm text-muted">Dashed amounts are under our $0.50 minimum purchase, so they can't be bought here.</p>
+              <p className="text-sm text-muted">Dashed amounts are under the $0.50 minimum.</p>
             )}
-            {v?.packages.length === 0 && <p className="text-ink-soft">This card has no fixed amounts we can sell right now.</p>}
+            {v?.packages.length === 0 && <p className="text-ink-soft">No amounts for sale right now.</p>}
             {asked !== null && value !== undefined && value !== asked && (
-              <p className="text-sm text-muted">The {asked} {v?.currency} in your link isn't sold right now, so {value} is chosen instead.</p>
+              <p className="text-sm text-muted">{asked} {v?.currency} isn't sold right now, so {value} is chosen.</p>
             )}
           </section>
 
           <section className="flex flex-col gap-4" aria-labelledby="mode">
             <div>
               <h2 id="mode" className="font-display text-2xl font-extrabold">How do you want to pay?</h2>
-              <p className="mt-1 text-ink-soft">Pay the price, or add a little for a chance at cashback. <HelpLink href="/docs/modes">How the modes work</HelpLink></p>
-              {unknownDefault && <p className="mt-1 text-sm text-muted">Your default mode isn't offered on this page yet, so it opens on Normal.</p>}
+              <p className="mt-1 text-ink-soft"><HelpLink href="/docs/modes">How modes work</HelpLink></p>
+              {unknownDefault && <p className="mt-1 text-sm text-muted">Your default mode isn't offered here, so it opens on Normal.</p>}
             </div>
             <ModePicker value={fellBack ? "normal" : mode} onChange={(m) => choose({ mode: m })} price={pkg?.priceMicroUsdc} savedDefault={account?.default_mode} />
           </section>
@@ -261,7 +261,7 @@ function Voucher() {
                       : quote.result._tag === "Failure"
                       ? errorMessage(failure(quote.result))
                       : v && !value
-                      ? "There's no amount of this card to buy right now."
+                      ? "No amount to buy right now."
                       // The shop's summary drew the card, but with no amount in the link there's nothing to price.
                       : voucherError && !value
                       ? errorMessage(voucherError)
@@ -420,8 +420,8 @@ function Receipt({ shown, exact, info, count = 1, total, copies, error, retry, c
             <p className="mt-2 text-[15px] text-ink-soft">
               {count > 1 && <span className="font-semibold text-ink">{count} cards. Each: </span>}
               {lucky
-                ? `${count > 1 ? "the" : "The"} ${usd(shown.referencePrice)} price, plus ${usdUp(shown.maxPrice - shown.referencePrice)} for a chance at up to ${best.price === 0 ? "all of it" : usdDown(best.cashback)} back${count > 1 ? ", with its own Draw" : ""}.`
-                : `${count > 1 ? "exactly" : "Exactly"} the price. No Draw, no cashback.`}
+                ? `${usd(shown.referencePrice)} + ${usdUp(shown.maxPrice - shown.referencePrice)} for a chance at up to ${best.price === 0 ? "all of it" : usdDown(best.cashback)} back.`
+                : `${count > 1 ? "exactly" : "Exactly"} the price, no cashback.`}
             </p>
           )}
       </div>
@@ -429,7 +429,7 @@ function Receipt({ shown, exact, info, count = 1, total, copies, error, retry, c
       {/* The action sits right under the price, so a laptop screen shows both; every outcome follows below it. */}
       <div className="flex flex-col gap-3">
         {children}
-        <p className="text-sm text-muted">You always get the card.{lucky ? " Any cashback lands in your balance." : ""}</p>
+        <p className="text-sm text-muted">You always get the card.</p>
       </div>
       {lucky && (
         <div className="flex flex-col gap-3 border-t border-line pt-5">
@@ -438,13 +438,12 @@ function Receipt({ shown, exact, info, count = 1, total, copies, error, retry, c
           {later
             ? (
               <p className="rounded-2xl bg-soft p-3 text-sm text-ink-soft">
-                These are the first card's chances{shown.luckyAmount < shown.referencePrice ? `, with ${usd(shown.luckyAmount)} of its price playing` : ""}. Each
-                card's Cashback Cap comes from what the cards before it leave free in the Cashback Reserve, so later ones can play less.
+                The first card's chances{shown.luckyAmount < shown.referencePrice ? `, with ${usd(shown.luckyAmount)} playing` : ""}. Later cards may play less.
               </p>
             )
             : shown.luckyAmount < shown.referencePrice && (
               <p className="rounded-2xl bg-soft p-3 text-sm text-ink-soft">
-                Cashback is capped at {usdDown(best.cashback)} right now, so only {usd(shown.luckyAmount)} of the price plays.
+                Cashback is capped at {usdDown(best.cashback)} now, so {usd(shown.luckyAmount)} of the price plays.
               </p>
             )}
         </div>
@@ -465,13 +464,13 @@ export function CopiesNote({ priced: { line, normal, belowMin, plays } }: { pric
   const many = line.keys.length > 1
   const min = dataOf(useProgram())?.minLuckyCheckout
   if (belowMin && min !== undefined) {
-    return <p className="text-sm text-warn">Lucky cards play together from {usd(min)} a checkout, so {many ? "these are" : "this one is"} bought at the normal price. Add more Lucky cards to your cart to play.</p>
+    return <p className="text-sm text-warn">Lucky plays from {usd(min)} a checkout, so {many ? "these are" : "this is"} at the normal price. Add more Lucky cards to play.</p>
   }
-  if (normal) return <p className="text-sm text-warn">The Cashback Reserve is used up right now, so {many ? "some of these are" : "this one is"} bought at the normal price.</p>
+  if (normal) return <p className="text-sm text-warn">Cashback Reserve used up: {many ? "some of these are" : "this is"} at the normal price.</p>
   if (plays === undefined) return null
   return (
     <p className="text-sm text-muted">
-      Cashback is capped right now: {many ? `at least ${usd(plays)} of each plays` : `${usd(plays)} of it plays`}, the rest is at the normal price.
+      Cashback is capped: {many ? `at least ${usd(plays)} of each plays` : `${usd(plays)} of it plays`}.
     </p>
   )
 }
@@ -482,7 +481,7 @@ function AddToCart({ card, quantity }: { card: CartCard; quantity: number }) {
   return (
     <Button size="lg" variant="light" disabled={quantity > room} onClick={() => addToCart(card, quantity)}>
       <ShoppingCart />
-      {room === 0 ? `Your cart is full (${MAX_CART} cards)` : quantity > room ? `Your cart has room for ${room} more` : "Add to cart"}
+      {room === 0 ? `Cart full (${MAX_CART})` : quantity > room ? `Room for ${room} more` : "Add to cart"}
     </Button>
   )
 }
@@ -521,7 +520,7 @@ function BuyAction({ need, largest = need, label, onBuy, onAdd }: {
     if (shop.reason === "limit" && shop.reopensAt !== undefined) return <ReopensAt at={shop.reopensAt} />
     return (
       <p className="rounded-2xl bg-warn-soft p-4 text-[15px] font-medium text-warn">
-        Purchases are paused for a few minutes. Your balance is safe; try again soon.
+        Purchases are paused. Try again soon.
       </p>
     )
   }
@@ -546,7 +545,7 @@ function BuyAction({ need, largest = need, label, onBuy, onAdd }: {
     return (
       <div className="flex flex-col gap-3 rounded-2xl bg-warn-soft p-4 text-[15px] text-warn">
         {overPer && <p className="font-medium">Above your {usd(account!.per_purchase_limit)} per-purchase limit.</p>}
-        {overDay && <p className="font-medium">This would pass your {usd(account!.daily_limit)} daily limit ({usd(today)} used today).</p>}
+        {overDay && <p className="font-medium">Over your {usd(account!.daily_limit)} daily limit ({usd(today)} used today).</p>}
         <Button
           size="lg"
           loading={raising}
@@ -559,7 +558,7 @@ function BuyAction({ need, largest = need, label, onBuy, onAdd }: {
           Raise to {[overPer && `${usd(per)} a purchase`, overDay && `${usd(daily)} a day`].filter(Boolean).join(", ")}
         </Button>
         <p className="text-sm">
-          One tap, no fee, then you can buy. Or <Link href="/wallet#limits" className="font-semibold underline underline-offset-4">set your own limits</Link>.
+          Or <Link href="/wallet#limits" className="font-semibold underline underline-offset-4">set your own limits</Link>.
         </p>
       </div>
     )

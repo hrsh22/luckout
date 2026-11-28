@@ -15,7 +15,7 @@ export function FundReserveSheet({ open, onClose, owner }: { open: boolean; onCl
       open={open}
       onOpenChange={(v) => !v && onClose()}
       title="Fund the reserve"
-      description="USDC from the owner's wallet backs every cashback. It can be withdrawn whenever it isn't locked."
+      description="From the owner's USDC account. Withdraw it any time it isn't locked."
     >
       <div className="flex flex-col gap-5">
         <AmountField
@@ -24,7 +24,6 @@ export function FundReserveSheet({ open, onClose, owner }: { open: boolean; onCl
           onChange={setAmount}
           picks={[{ label: "$100", micro: 100_000_000 }, { label: "$500", micro: 500_000_000 }, { label: "$1,000", micro: 1_000_000_000 }]}
         />
-        <p className="text-sm text-muted">It comes from the owner's own USDC account, which must hold it.</p>
         <Button size="lg" disabled={!(micro > 0)} onClick={async () => {
           if (await owner.sign({ _tag: "fund_reserve", amount: micro }, `Adding ${usd(micro)} to the reserve`, `${usd(micro)} added to the reserve`)) onClose()
         }}>

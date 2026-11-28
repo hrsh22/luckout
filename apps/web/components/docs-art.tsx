@@ -117,7 +117,7 @@ export function MoneyMap() {
       <div aria-hidden="true" className="grid items-center gap-3 @xl:grid-cols-[1fr_auto_1.25fr_auto_1fr]">
         <span className={box} style={{ background: TINT.sky }}><b className="block text-base text-ink">Your wallet</b>The one you sign in with</span>
         <Arrows there="Add funds" back="Withdraw" />
-        <span className={`${box} card`}><b className="font-display block text-xl text-ink">Your balance</b>USDC held for you by the Luckout contract</span>
+        <span className={`${box} card`}><b className="font-display block text-xl text-ink">Your balance</b>USDC in the Luckout program</span>
         <Arrows there="Buy" back="Cashback, refunds" />
         <span className={box} style={{ background: TINT.gold }}><b className="block text-base text-ink">Your cards</b>Their codes, in Purchases</span>
       </div>

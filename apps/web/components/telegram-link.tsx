@@ -35,7 +35,7 @@ export function TelegramLink() {
       ).finally(() => setBusy(false)),
     onError: (code) => {
       setBusy(false)
-      if (code === "linked_to_another_user") toast.error("That Telegram account is already linked to another Luckout account.")
+      if (code === "linked_to_another_user") toast.error("That Telegram is linked to another account.")
       else if (code !== "exited_link_flow") toast.error(`Telegram didn't connect (${code}). Try again.`)
     }
   })
@@ -67,9 +67,7 @@ export function TelegramLink() {
       <div className="min-w-0 flex-1">
         <p className="font-display text-xl font-extrabold">{s?.linked ? `Connected to ${s.telegramName}` : "Buy from Telegram"}</p>
         <p className="text-[15px] text-ink-soft">
-          {s?.linked
-            ? "The bot buys only when you tap Confirm, always within your limits."
-            : "Ask the Luckout bot for a card. Nothing is bought until you tap Confirm, and codes arrive in your private chat."}
+          {s?.linked ? "Buys only when you tap Confirm, within your limits." : "Ask the bot for a card. Nothing's bought until you tap Confirm."}
         </p>
       </div>
       {!s

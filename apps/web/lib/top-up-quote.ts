@@ -60,5 +60,5 @@ export const withdrawProblem = (to: string, depositAddress: string | undefined) 
   !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(to)
     ? "That isn't a Solana address."
     : to === depositAddress
-    ? "That's your own Deposit Address: what lands there moves back into your balance."
+    ? "That's your own Deposit Address."
     : undefined

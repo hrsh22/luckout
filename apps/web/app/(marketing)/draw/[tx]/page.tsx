@@ -37,7 +37,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   const paid = d.draw.finalPrice
   return {
     title: `Draw Proof: ${paid === 0 ? "100% off" : `paid ${usdUp(paid)} for`} a ${usd(d.draw.referencePrice)} card`,
-    description: "Recompute this Draw yourself, from MagicBlock's verifiable randomness on Solana to the cashback."
+    description: "Recompute this Draw yourself, from its verifiable randomness on Solana."
   }
 }
 
@@ -82,7 +82,7 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
           {proof.time !== undefined && (
             <>, <LocalTime iso={new Date(proof.time * 1000).toISOString()} options={{ dateStyle: "medium", timeStyle: "short" }} /></>
           )}
-          .{part && ` Only ${usd(draw.luckyAmount)} of the price played; the rest was bought at the price.`}
+          .{part && ` Only ${usd(draw.luckyAmount)} played; the rest was at the price.`}
         </p>
       </div>
 
@@ -97,10 +97,10 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
         <h2 className="font-display text-3xl font-extrabold">What this proves</h2>
         <ul className="grid gap-3 sm:grid-cols-2">
           {[
-            "Delivery came first. The step that confirmed this card also asked MagicBlock for its randomness, and nothing can undo a confirmation.",
-            "Neither Luckout nor the customer chose the randomness. MagicBlock's oracle answered with a VRF output and a proof, and MagicBlock's program on Solana checked the proof before handing the value to Luckout's.",
-            "Anyone can finish a Draw. Finishing only reads the stored value, once, so it can't be run again.",
-            "A request can be replaced only if MagicBlock never answered it and no longer can: once its queue has dropped it, two minutes on. An answered request is final."
+            "Delivery came first, and its confirmation asked for the randomness. It can't be undone.",
+            "Nobody chose the randomness. MagicBlock's proof was checked on Solana.",
+            "Anyone can finish a Draw, and only once.",
+            "A request is replaced only if MagicBlock never answered it. An answer is final."
           ].map((t) => <li key={t} className="card p-6 text-ink-soft">{t}</li>)}
         </ul>
       </section>
@@ -110,42 +110,31 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
         <ol className="list-decimal space-y-1.5 pl-5 text-ink-soft">
           <li>
             Seed = sha256("luckout-draw", the Checkout <code className={code}>{draw.checkout}</code>, round {draw.round}).
-            {draw.round > 0 && ` Round ${draw.round}: MagicBlock never answered the earlier request, so it was asked again.`}
+            {draw.round > 0 && ` Round ${draw.round}: the earlier request went unanswered.`}
           </li>
           <li>
-            Luckout's program asked MagicBlock with that seed, and kept MagicBlock's VRF input for the request:{" "}
-            <code className={code}>{request.input}</code>. MagicBlock mixes the seed with the slot, its hash, the time and the request's place
-            in its queue, so nobody knew the input before the request.
+            VRF input <code className={code}>{request.input}</code>: the seed mixed with the slot, its hash, the time and the queue
+            position, so nobody knew it in advance.
           </li>
           <li>
-            MagicBlock's answer was for that input. Its VRF program checked, on Solana, that the output{" "}
-            <code className={code}>{answer?.output ?? "(no answer found)"}</code> is the VRF of the input under its oracle's key, then handed
-            Luckout's program sha256 of the output. A wrong proof fails the answer, and nothing is stored.
+            VRF output <code className={code}>{answer?.output ?? "(no answer found)"}</code>, proven on Solana under the oracle's key.
           </li>
-          <li>
-            The value: that sha256, stored in the round's own account <code className={code}>{request.address}</code>, which only this
-            Checkout and round lead to. The program reads the value only from there.
-          </li>
-          <li>Random value = sha256(value, then this card's index in its Checkout, {draw.card}), so cards drawn together are independent.</li>
+          <li>Value = sha256(output), stored in <code className={code}>{request.address}</code>, this Checkout and round's own account.</li>
+          <li>Random value = sha256(value, card index {draw.card}), so each card draws independently.</li>
           <li>Roll = the first 8 bytes of the random value, modulo 10,000.</li>
           <li>
             The roll picks a row of the {version.name} table below.{" "}
-            {part
-              ? `That row's share applies to the ${usd(draw.luckyAmount)} that played, and the remainder is paid at the price. The Final Price is their sum`
-              : "The Final Price is that share of the price"}
-            , rounded up, never above what was paid up front; the difference comes back as cashback.
+            {part ? `Its share applies to the ${usd(draw.luckyAmount)} that played; the rest is at the price. ` : ""}
+            The Final Price rounds up, never above what was paid up front; the difference is cashback.
           </li>
         </ol>
         <BrowserCheck draw={draw} programId={proof.programId} />
         <p className="text-sm text-ink-soft">
-          Your browser checks the seed, the account, that the answer was for this input, and that the value is sha256 of its output. It
-          doesn't redo the proof's curve maths: MagicBlock's program did that on Solana, in the answering transaction below. To check it
-          yourself, the oracle is <code className={code}>{answer?.oracle ?? "unknown"}</code>, and the proof's parts are{" "}
+          Your browser checks all but the proof's curve maths, which MagicBlock's program did on Solana. Oracle{" "}
+          <code className={code}>{answer?.oracle ?? "unknown"}</code>, proof{" "}
           <code className={code}>{answer ? `${answer.proof.commitmentBase} ${answer.proof.commitmentHash} ${answer.proof.scalar}` : "unknown"}</code>{" "}
-          (RFC 9381 on Ristretto, as MagicBlock's solana-vrf verifies it).
-        </p>
-        <p className="text-ink-soft">
-          Why nobody can retry a Draw, and how to read this page: <Link href="/docs/draw" className="font-semibold text-ink underline underline-offset-4">The Draw</Link>.
+          (RFC 9381, Ristretto).{" "}
+          <Link href="/docs/draw" className="font-semibold text-ink underline underline-offset-4">More</Link>
         </p>
       </section>
 
@@ -175,7 +164,7 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
             </tbody>
           </table>
         </div>
-        <p className="text-sm text-ink-soft">Game Versions can't be changed once added, and every table averages exactly 105.6%.</p>
+        <p className="text-sm text-ink-soft">Game Versions never change, and each averages exactly 105.6%.</p>
       </section>
 
       {proof.draws.length > 1 && (
@@ -200,27 +189,25 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
       <section className="flex flex-col gap-3">
         <h2 className="font-display text-3xl font-extrabold">What it can't prove</h2>
         <p className="max-w-[64ch] text-ink-soft">
-          That the card was delivered: Bitrefill isn't on Solana, so the proof starts where Luckout confirmed delivery. A card that isn't
-          delivered gets no Draw, and its full price goes back to the customer's balance. And MagicBlock runs the one oracle: it can't
-          choose a value, but it could hold one back to force a new request, and it can upgrade its own program. The Cashback Cap limits
-          what any one Draw can pay, which bounds what that could ever be worth.
+          Delivery: Bitrefill isn't on Solana. An undelivered card gets no Draw and a full refund. MagicBlock can't choose a value, but
+          could withhold one to force a new request; the Cashback Cap bounds what that's worth.
         </p>
       </section>
 
       <section className="flex flex-col gap-2 text-sm text-muted">
         <h2 className="sr-only">On Solana Explorer</h2>
-        <a className={external} href={explorer(tx)} target="_blank" rel="noreferrer">The transaction that finished this Draw</a>
+        <a className={external} href={explorer(tx)} target="_blank" rel="noreferrer">Draw transaction</a>
         {request.requestedBy && (
           <a className={external} href={explorer(request.requestedBy)} target="_blank" rel="noreferrer">
-            The transaction that confirmed delivery and asked MagicBlock for randomness
+            Delivery and randomness request
           </a>
         )}
         {answer && (
           <a className={external} href={explorer(answer.signature)} target="_blank" rel="noreferrer">
-            MagicBlock's answer, where its program checked the proof
+            MagicBlock's answer and proof check
           </a>
         )}
-        <a className={external} href={explorerAccount(proof.programId)} target="_blank" rel="noreferrer">The Luckout program</a>
+        <a className={external} href={explorerAccount(proof.programId)} target="_blank" rel="noreferrer">Luckout program</a>
         <a className={external} href={explorerAccount(VRF_PROGRAM)} target="_blank" rel="noreferrer">MagicBlock's VRF program</a>
       </section>
     </main>

@@ -44,11 +44,11 @@ export function useOwner(o: AdminOverview) {
         toast.error(elsewhere ? "Owner actions are off" : `Connect ${shortAccount(signer)} first`)
         return false
       }
-      const id = toast.loading(pending, { description: `Approve it in ${w.standardWallet.name}. Your wallet pays the network fee, a fraction of a cent.` })
+      const id = toast.loading(pending, { description: `Approve it in ${w.standardWallet.name}.` })
       try {
         const prepared = await api((c) => c.admin.owner({ payload: action }), token)
         const problem = await ownerTxProblem(prepared.transaction, action, signer, o.program.usdcMint)
-        if (problem) throw new Error(`Nothing was signed: the server's transaction is wrong (${problem}). Check the server before trying again.`)
+        if (problem) throw new Error(`Not signed: the server's transaction is wrong (${problem}).`)
         const { signedTransaction } = await signTransaction({
           transaction: fromBase64(prepared.transaction),
           wallet: w,
@@ -97,8 +97,7 @@ export function OwnerBanner({ o, owner }: { o: AdminOverview; owner: Owner }) {
         <p className="flex flex-1 items-start gap-3 text-[15px]">
           <ShieldCheck size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span>
-            The owner proposed <b>{shortAccount(pending)}</b>, connected here in {owner.proposed.standardWallet.name}, as the program's new owner. Accepting
-            hands it the pause, the reserve, Proceeds, the caps, the operator and the Pay Wallet.
+            <b>{shortAccount(pending)}</b> ({owner.proposed.standardWallet.name}) is proposed as the new owner.
           </span>
         </p>
         <Button onClick={() => void owner.sign({ _tag: "accept_owner" }, "Accepting ownership", "You own the program now", pending)}>Accept ownership</Button>
@@ -111,8 +110,8 @@ export function OwnerBanner({ o, owner }: { o: AdminOverview; owner: Owner }) {
         <p className="flex flex-1 items-start gap-3 text-[15px] font-medium">
           <ShieldCheck size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span>
-            Owner actions sign in {owner.wallet.standardWallet.name} ({shortAccount(owner.wallet.address)}), the program's owner.
-            {pending && <> You proposed <b>{shortAccount(pending)}</b> as owner; nothing changes until it accepts in its own wallet.</>}
+            Signing as owner in {owner.wallet.standardWallet.name} ({shortAccount(owner.wallet.address)}).
+            {pending && <> Proposed owner: <b>{shortAccount(pending)}</b>, waiting for it to accept.</>}
           </span>
         </p>
         {pending && (
@@ -129,9 +128,9 @@ export function OwnerBanner({ o, owner }: { o: AdminOverview; owner: Owner }) {
       <p className="flex flex-1 items-start gap-3 text-[15px]">
         <CircleAlert size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
         <span>
-          The pause, the reserve, Proceeds and the program's settings need the owner's wallet, <AddressLink address={o.program.owner} />. Connect it here: it signs
-          in its own prompt and pays the network fee, so keep a little SOL in it. {here ? `Connected now: ${here}.` : ""} Any admin can stop sales and retry purchases.
-          {pending && <> <b>{shortAccount(pending)}</b> is proposed as the new owner: connect that wallet to accept.</>}
+          Money moves and settings need the owner's wallet, <AddressLink address={o.program.owner} /> (keep a little SOL in it).
+          {here ? ` Connected: ${here}.` : ""}
+          {pending && <> Proposed owner <b>{shortAccount(pending)}</b>: connect it to accept.</>}
         </span>
       </p>
       <Button onClick={owner.connect}><Wallet />Connect the owner's wallet</Button>
