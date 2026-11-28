@@ -4,6 +4,7 @@ import { HttpServerRequest } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { SqlClient } from "effect/sql"
 import { createHmac, createPublicKey, type KeyObject, randomBytes, timingSafeEqual, verify as verifySignature } from "node:crypto"
+import { SealKey, sealWith } from "./Seal.ts"
 import { Cluster, ProgramId } from "./Solana.ts"
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000
@@ -38,7 +39,38 @@ interface PrivyAccount {
   readonly telegram_user_id?: string | number
   readonly username?: string | null
   readonly first_name?: string | null
+  readonly name?: string | null
+  readonly phone_number?: string
+  readonly subject?: string
+  /** When it was last used to sign in (or linked), in seconds. */
+  readonly lv?: number
 }
+
+/** Something a customer linked in Privy, for the admin (AdminLogin). */
+export interface Login {
+  readonly kind: string
+  readonly value: string
+  readonly detail?: string
+}
+
+/**
+ * What a customer linked in Privy, readable, newest-used first; their Privy wallet is left out, since it's the account.
+ * ponytail: generic over Privy's types (address/email/phone/@username/subject), so a new login type still shows.
+ */
+export const loginsOf = (linked: ReadonlyArray<PrivyAccount>): ReadonlyArray<Login> =>
+  [...linked]
+    .filter((a) => a.type && !(a.type === "wallet" && a.wallet_client_type === "privy") && a.type !== "smart_wallet")
+    .sort((a, b) => (b.lv ?? 0) - (a.lv ?? 0))
+    .flatMap((a) => {
+      const handle = a.username ? `@${a.username}` : undefined
+      const value = a.address ?? a.email ?? a.phone_number ?? handle ?? a.first_name ??
+        (a.telegram_user_id !== undefined ? String(a.telegram_user_id) : a.subject)
+      const detail = a.type === "wallet" ? a.wallet_client_type : (a.name ?? (handle ? a.first_name : undefined))
+      return value ? [{ kind: a.type!.replace(/_oauth$/, ""), value, ...(detail ? { detail } : {}) }] : []
+    })
+
+/** A Privy user made this recently signs in here for the first time, with the login they made it with. */
+const NEW_USER_SECONDS = 15 * 60
 
 /**
  * A JWT's claims if it's an ES256 token signed by one of `keys`; "unknown key" if it names a key we don't have
@@ -73,6 +105,7 @@ export class Auth extends Context.Service<Auth, {
     Auth,
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
+      const sealKey = yield* SealKey
       // Bound to its deployment: staging and production share mainnet, so their programs tell them apart.
       const cluster = yield* Cluster
       const programId = (yield* ProgramId).toBase58()
@@ -138,6 +171,16 @@ export class Auth extends Context.Service<Auth, {
           yield* sql`INSERT INTO telegram_links (telegram_user_id, account_id, chat_id, telegram_name) VALUES (${telegram.id}, ${wallet}, ${telegram.id}, ${telegram.name})`
         })).pipe(Effect.orDie)
         const signedIn = yield* issue(wallet, "solana")
+        // For the admin's Users page. The login they just used is the newest; when their Privy user is new, it's the one
+        // they signed up with, kept from then on. Without REDEMPTION_KEY nothing is kept: the lists hold emails.
+        if (Option.isSome(sealKey)) {
+          const logins = loginsOf(linked)
+          const isNew = Date.now() / 1000 - Number(identity.cr) < NEW_USER_SECONDS
+          const made = isNew && logins[0] ? sealWith(sealKey.value, `created-with:${wallet}`, logins[0]) : null
+          yield* sql`UPDATE known_accounts SET privy_id = ${identity.sub}, last_sign_in = now(),
+                       logins = ${sealWith(sealKey.value, `logins:${wallet}`, logins)}, created_with = COALESCE(created_with, ${made})
+                     WHERE account_id = ${wallet}`.pipe(Effect.orDie)
+        }
         return { ...signedIn, linked: { ...(email ? { email } : {}), ...(telegram ? { telegram } : {}) } }
       })
 

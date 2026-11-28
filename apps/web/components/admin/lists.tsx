@@ -1,18 +1,19 @@
 "use client"
 
 import { ModeChip } from "@/components/purchase-view"
-import { AdminTabs, ago, LastFigures, stepLabel, TONE } from "@/components/admin/shared"
+import { AddressLink, AdminTabs, ago, LastFigures, stepLabel, TONE } from "@/components/admin/shared"
+import { shortAccount } from "@/components/avatar"
 import { SignInCard } from "@/components/sign-in-card"
 import { NoPage } from "@/components/site-chrome"
 import { Button } from "@/components/ui/button"
 import { heldByAll, purchaseIdIn } from "@/lib/admin-lists"
 import { errorMessage, failure } from "@/lib/api"
-import { explorer, explorerAccount } from "@/lib/chain"
+import { explorer } from "@/lib/chain"
 import { dollars, limitsText, usd, usdDown, usdUp } from "@/lib/format"
 import { modeName } from "@/lib/modes"
 import { dataOf, orIdle, readFamily } from "@/lib/queries"
 import { useSession } from "@/lib/session"
-import { ADMIN_LIST_LIMIT, type AdminPurchase, type AdminUser } from "@luckout/api"
+import { ADMIN_LIST_LIMIT, type AdminLogin, type AdminPurchase, type AdminUser } from "@luckout/api"
 import { useAtomValue } from "@effect/atom-react"
 import type { AsyncResult, Atom } from "effect/reactivity"
 import { RegistryContext } from "@effect/atom-react"
@@ -51,14 +52,14 @@ function useAdminList<A, E>(atom: (token: string) => Atom.Atom<AsyncResult.Async
   return { data, gate, stale, refresh: () => token && registry.refresh(atom(token)), refreshing: q.waiting }
 }
 
-function Page({ title, body, children }: { title: string; body: ReactNode; children: ReactNode }) {
+function Page({ title, body, children }: { title: string; body?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-8">
       <header className="flex flex-col gap-4">
         <AdminTabs />
         <div>
           <h1 className="font-display text-5xl leading-[0.95] font-extrabold tracking-[-0.03em]">{title}</h1>
-          <p className="mt-2 text-ink-soft">{body}</p>
+          {body && <p className="mt-2 text-ink-soft">{body}</p>}
         </div>
       </header>
       {children}
@@ -109,8 +110,8 @@ export function AdminPurchases() {
     <Page
       title="Purchases"
       body={account
-        ? <>{full ? `The latest ${ADMIN_LIST_LIMIT} purchases of` : "Everything"} <b className="text-ink">{account}</b>{full ? "" : " bought"}. <Link href="/admin/purchases" className="underline">Show everyone's</Link></>
-        : `The latest ${ADMIN_LIST_LIMIT}, newest first. Open one for its details; paste a purchase id to find an older one.`}
+        ? <>{full ? `Latest ${ADMIN_LIST_LIMIT} of` : "All of"} <b className="text-ink">{account}</b>. <Link href="/admin/purchases" className="underline">Everyone</Link></>
+        : `Latest ${ADMIN_LIST_LIMIT}. Paste an id to find an older one.`}
     >
       {gate ?? (
         <>
@@ -152,7 +153,7 @@ function PurchaseRow({ p }: { p: AdminPurchase }) {
               p.error !== undefined && ["Error", <span key="e" className="text-bad">{p.error}</span>],
               ["Attempts", p.attempts],
               p.invoiceId !== undefined && ["Bitrefill invoice", p.invoiceId],
-              p.payAmount !== undefined && ["Paid to Bitrefill", `${dollars(p.payAmount)} USDC from the Pay Wallet, for all of checkout ${p.checkoutId.slice(0, 8)}…`],
+              p.payAmount !== undefined && ["Paid to Bitrefill", `${dollars(p.payAmount)} USDC (whole checkout ${p.checkoutId.slice(0, 8)}…)`],
               p.payTx !== undefined && ["Payment tx", <Ext key="b" href={explorer(p.payTx)}>{p.payTx.slice(0, 12)}…</Ext>],
               p.admitTx !== undefined && ["Admit tx", <Ext key="x" href={explorer(p.admitTx)}>{p.admitTx.slice(0, 12)}…</Ext>],
               p.settleTx !== undefined && ["Settle tx", <Ext key="s" href={explorer(p.settleTx)}>{p.settleTx.slice(0, 12)}…</Ext>],
@@ -167,30 +168,26 @@ function PurchaseRow({ p }: { p: AdminPurchase }) {
 }
 
 export function AdminUsers() {
-  // Loaded on open and on Refresh only: each load reads every listed customer's account from Solana, through the
-  // same RPC that admits and settles purchases.
+  // Not polled: each load reads every listed customer's account from Solana.
   const { data, gate, stale, refresh, refreshing } = useAdminList(users)
   const [q, setQ] = useState("")
-  const shown = data?.filter((u) => matches(q, u.accountId, u.telegram)) ?? []
+  const shown = data?.filter((u) => matches(q, u.accountId, u.telegram, u.privyId, ...u.logins.map((l) => l.value))) ?? []
   const held = heldByAll(data ?? [])
   return (
     <Page
       title="Users"
-      body={data
-        ? (
-          <>
-            {data.length >= ADMIN_LIST_LIMIT ? `The ${ADMIN_LIST_LIMIT} most recent accounts` : `${data.length} accounts`}, holding{" "}
-            {held.partial ? "at least " : ""}<b className="text-ink">{usd(held.micro)}</b> in all{held.partial ? " (Solana didn't answer for some)" : ""}. Most recent
-            buyers first.
-          </>
-        )
-        : "Every account that signed in, bought or linked Telegram."}
+      body={data && (
+        <>
+          {data.length >= ADMIN_LIST_LIMIT ? `Latest ${ADMIN_LIST_LIMIT}` : data.length} accounts, holding {held.partial ? "at least " : ""}
+          <b className="text-ink">{usd(held.micro)}</b>{held.partial ? " (some balances didn't load)" : ""}.
+        </>
+      )}
     >
       {gate ?? (
         <>
           {stale}
           <div className="flex flex-wrap items-center gap-2">
-            <Filter value={q} onChange={setQ} placeholder="Filter by account or Telegram name" />
+            <Filter value={q} onChange={setQ} placeholder="Filter by email, username or wallet" />
             <Button variant="soft" loading={refreshing} onClick={refresh}>Refresh</Button>
           </div>
           <ul className="flex flex-col gap-2">
@@ -203,13 +200,33 @@ export function AdminUsers() {
   )
 }
 
+const KIND: Record<string, string> = { email: "Email", google: "Google", apple: "Apple", telegram: "Telegram", twitter: "X", discord: "Discord", github: "GitHub", phone: "Phone" }
+/** "Google", "Telegram", or the wallet app ("Phantom") for an outside wallet. */
+const kindLabel = (l: AdminLogin) => {
+  const k = l.kind === "wallet" ? l.detail ?? "Wallet" : KIND[l.kind] ?? l.kind
+  return k.charAt(0).toUpperCase() + k.slice(1)
+}
+/** A login's value, with an outside wallet shortened. */
+const loginValue = (l: AdminLogin) => (l.kind === "wallet" ? shortAccount(l.value) : l.value)
+
 function UserRow({ u }: { u: AdminUser }) {
+  // Who they are at a glance: what they signed up with, else their most recent login, else just the wallet.
+  const who = u.createdWith ?? u.logins[0]
+  const tgLogin = u.logins.some((l) => l.kind === "telegram")
   return (
     <li>
       <details className="rounded-[1.25rem] bg-white shadow-card">
         <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 p-4 [&::-webkit-details-marker]:hidden">
-          <span className="min-w-0 flex-1 truncate font-semibold">{u.accountId}</span>
-          {u.telegram && <span className="pill bg-lilac-soft! text-ink">TG {u.telegram}</span>}
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate font-semibold">{who ? loginValue(who) : shortAccount(u.accountId)}</span>
+            <span className="truncate text-sm text-muted">{who ? `${kindLabel(who)} · ` : ""}{shortAccount(u.accountId)}</span>
+          </span>
+          <span className="flex flex-wrap gap-1">
+            {u.logins.filter((l) => !(who && l.kind === who.kind && l.value === who.value)).map((l) => (
+              <span key={`${l.kind}:${l.value}`} className="pill bg-soft! text-ink-soft">{kindLabel(l)}</span>
+            ))}
+            {u.telegram && !tgLogin && <span className="pill bg-lilac-soft! text-ink">TG {u.telegram}</span>}
+          </span>
           <span className="text-sm text-ink-soft">{u.delivered}/{u.purchases} delivered</span>
           {/* As the customer's own balance shows, rounded down; the details below are exact. */}
           <span className="w-24 text-right font-medium tabular-nums">{u.balance === undefined ? "—" : usdDown(u.balance)}</span>
@@ -218,16 +235,30 @@ function UserRow({ u }: { u: AdminUser }) {
         <div className="border-t border-soft p-4">
           <Facts
             items={[
-              ["Balance", u.balance === undefined ? "Solana didn't answer" : `${dollars(u.balance)} USDC`],
-              u.perPurchaseLimit !== undefined && u.dailyLimit !== undefined && ["Spending limits", limitsText(u.perPurchaseLimit, u.dailyLimit)],
-              ["Spent on delivered cards", `${dollars(u.spent)} USDC`],
-              ["Cashback received", `${dollars(u.cashback)} USDC`],
+              u.createdWith && ["Signed up with", `${kindLabel(u.createdWith)} · ${u.createdWith.value}`],
+              u.logins.length > 0 && ["Linked", (
+                <ul key="l" className="flex flex-col gap-0.5">
+                  {u.logins.map((l) => (
+                    <li key={`${l.kind}:${l.value}`}>
+                      <span className="text-muted">{kindLabel(l)}</span>{" "}
+                      {l.kind === "wallet" ? <AddressLink address={l.value} full /> : l.value}
+                      {l.detail && l.kind !== "wallet" && <span className="text-muted"> ({l.detail})</span>}
+                    </li>
+                  ))}
+                </ul>
+              )],
+              u.telegram !== undefined && !tgLogin && ["Telegram", u.telegram],
+              ["Wallet", <AddressLink key="w" address={u.accountId} full />],
+              u.privyId !== undefined && ["Privy ID", u.privyId],
+              ["Balance", u.balance === undefined ? "didn't load" : `${dollars(u.balance)} USDC`],
+              u.perPurchaseLimit !== undefined && u.dailyLimit !== undefined && ["Limits", limitsText(u.perPurchaseLimit, u.dailyLimit)],
+              ["Spent", `${dollars(u.spent)} USDC`],
+              ["Cashback", `${dollars(u.cashback)} USDC`],
               ["Purchases", <Link key="p" href={`/admin/purchases?account=${encodeURIComponent(u.accountId)}`} className="underline">{u.purchases} ({u.delivered} delivered)</Link>],
-              u.telegram !== undefined && ["Telegram", u.telegram],
-              ["Checkout Email", u.checkoutEmail ? "Given" : "None yet"],
-              ["Bitrefill account", u.bitrefillConnected ? "Connected" : "Not connected"],
+              ["Checkout Email", u.checkoutEmail ? "Given" : "None"],
+              ["Bitrefill", u.bitrefillConnected ? "Connected" : "Guest"],
               ["First seen", new Date(u.firstSeen).toLocaleString()],
-              ["Wallet", <Ext key="x" href={explorerAccount(u.accountId)}>Solana Explorer</Ext>]
+              u.lastSignIn !== undefined && ["Last sign-in", new Date(u.lastSignIn).toLocaleString()]
             ]}
           />
         </div>

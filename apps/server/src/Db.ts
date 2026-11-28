@@ -446,6 +446,12 @@ export const migrationSteps = {
     const sql = yield* SqlClient.SqlClient
     yield* sql`CREATE TABLE pay_wallet_receipts (signature TEXT PRIMARY KEY, amount BIGINT NOT NULL, sender TEXT, landed_at TIMESTAMPTZ NOT NULL)`
     yield* sql`ALTER TABLE checkouts ADD COLUMN claimed_from TEXT, ADD COLUMN not_refunds TEXT[] NOT NULL DEFAULT '{}', ADD COLUMN refund_reminded_at TIMESTAMPTZ`
+  }),
+  // Who a customer is in Privy, for the admin's Users page (Auth.ts): their Privy user, what they've linked as of their
+  // latest sign-in, and what they signed up with. Both lists hold emails, so they're sealed like the Checkout Email.
+  "0036_privy_logins": Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE known_accounts ADD COLUMN privy_id TEXT, ADD COLUMN logins TEXT, ADD COLUMN created_with TEXT, ADD COLUMN last_sign_in TIMESTAMPTZ`
   })
 }
 const migrations = Migrator.fromRecord(migrationSteps)
