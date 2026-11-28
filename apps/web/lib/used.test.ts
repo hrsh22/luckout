@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import type { Purchase, PurchasePage } from "@luckout/api"
-import { firstShelf, onShelf, shelfCounts, withPurchase } from "./used.ts"
+import type { Purchase } from "@luckout/api"
+import { firstShelf, onShelf, shelfCounts } from "./used.ts"
 
 const p = (id: string, status: Purchase["status"], usedAt?: string) => ({ id, status, ...(usedAt ? { usedAt } : {}) }) as unknown as Purchase
 const ids = (xs: ReadonlyArray<Purchase>) => xs.map((x) => x.id)
@@ -18,18 +18,3 @@ test("unused holds the cards still to use and those on their way; used holds the
   assert.equal(firstShelf(shelfCounts([])), "all")
 })
 
-test("the server's copy of a card replaces the old one in the list's pages and in the card's own query", () => {
-  const marked = p("b", "delivered", "2026-11-20T10:00:00Z")
-  const pages = { pages: [{ items: [p("c", "delivered"), p("b", "delivered")], next: "b" }, { items: [p("a", "delivered")] }], pageParams: ["", "b"] } as unknown as {
-    pages: Array<PurchasePage>
-    pageParams: Array<string>
-  }
-  const after = withPurchase(pages, marked)
-  assert.deepEqual(after.pages.map((pg) => pg.items.map((x) => `${x.id}:${x.usedAt ?? "-"}`)), [["c:-", "b:2026-11-20T10:00:00Z"], ["a:-"]])
-  assert.equal(after.pages[0]!.next, "b", "paging is untouched")
-  assert.equal(after.pages[1]!.items[0], pages.pages[1]!.items[0], "other cards are left as they were")
-  assert.equal(withPurchase(p("b", "delivered"), marked), marked)
-  const other = p("x", "delivered")
-  assert.equal(withPurchase(other, marked), other)
-  assert.equal(withPurchase(undefined, marked), undefined)
-})

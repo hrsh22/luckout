@@ -4,15 +4,15 @@ import { AmountField } from "@/components/amount-field"
 import { Qr } from "@/components/qr"
 import { chainLabel, sortAssets, TokenMark, TokenPicker } from "@/components/token-picker"
 import { Button } from "@/components/ui/button"
-import { api, errorMessage } from "@/lib/api"
+import { api, errorMessage, failure, invalidate } from "@/lib/api"
 import { cluster } from "@/lib/chain"
 import { dollars, tokenAmount, toMicro, usd } from "@/lib/format"
 import { refundAddress, setRefundAddress } from "@/lib/onboarding"
-import { useTopUpAssets } from "@/lib/queries"
+import { dataOf, orIdle, readFamily, useKept, useTopUpAssets } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { minimumOf, topUpMicro, topUpPicks } from "@/lib/top-up-quote"
 import type { TopUpAsset, TopUpQuote } from "@luckout/api"
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useAtomValue } from "@effect/atom-react"
 import { Circle, CircleCheck, Copy, LoaderCircle } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
@@ -65,6 +65,12 @@ export function AddressBox({ address, qr = address, memo, label, size = 136 }: {
   )
 }
 
+const preview = readFamily(
+  (k: { token: string; assetId: string; micro: number; refundTo: string }) => (c) =>
+    c.topup.quote({ payload: { originAsset: k.assetId, usdc: k.micro, refundTo: k.refundTo, dry: true } }),
+  { stale: "30 seconds" }
+)
+
 /** A live price while the amount, token and refund address are chosen: a dry quote, so nothing is created. */
 const usePreview = (token: string | undefined, assetId: string | undefined, micro: number, refundTo: string) => {
   const asked = { assetId: assetId ?? "", micro, refundTo: refundTo.trim() }
@@ -74,14 +80,7 @@ const usePreview = (token: string | undefined, assetId: string | undefined, micr
     const t = setTimeout(() => setSettled(JSON.parse(key)), 400)
     return () => clearTimeout(t)
   }, [key])
-  return useQuery({
-    queryKey: ["topup-preview", settled.assetId, settled.micro, settled.refundTo],
-    queryFn: () => api((c) => c.topup.quote({ payload: { originAsset: settled.assetId, usdc: settled.micro, refundTo: settled.refundTo, dry: true } }), token),
-    enabled: !!token && !!settled.assetId && settled.micro >= 1_000_000 && !!settled.refundTo,
-    staleTime: 30_000,
-    retry: false,
-    placeholderData: keepPreviousData
-  })
+  return useKept(useAtomValue(orIdle(!!token && !!settled.assetId && settled.micro >= 1_000_000 && !!settled.refundTo && preview({ token, ...settled }))))
 }
 
 function Preview({ q, stale, error }: { q: TopUpQuote | undefined; stale: boolean; error: unknown }) {
@@ -130,10 +129,10 @@ function Steps({ at, minutes }: { at: number; minutes: number }) {
  */
 export function TopUp({ need, onContinue }: { need?: number | undefined; onContinue?: (() => void) | undefined }) {
   const { accountId, token } = useSession()
-  const qc = useQueryClient()
   const all = useTopUpAssets(token)
   // USDT and ORE on Solana go to the Deposit Address instead, and are swapped there with a tap.
-  const assets = useMemo(() => sortAssets((all.data ?? []).filter((a) => !a.swap)), [all.data])
+  const list = dataOf(all)
+  const assets = useMemo(() => sortAssets((list ?? []).filter((a) => !a.swap)), [list])
   const [assetId, setAssetId] = useState("")
   const asset = assets.find((a) => a.assetId === assetId) ?? assets[0]
   const [amount, setAmount] = useState(() => dollars(topUpMicro(need)))
@@ -162,7 +161,7 @@ export function TopUp({ need, onContinue }: { need?: number | undefined; onConti
       setRefundAddress(accountId, asset.chain, refundTo.trim())
       setQuoted({ quote, asset })
       // Recorded on the server now: it shows under "Money on its way" even if this closes.
-      void qc.invalidateQueries({ queryKey: ["transfers"] })
+      void invalidate({ transfers: [] })
     } catch (e) {
       setError(errorMessage(e))
     } finally {
@@ -178,9 +177,9 @@ export function TopUp({ need, onContinue }: { need?: number | undefined; onConti
       <AmountField label="USDC to receive" value={amount} onChange={setAmount} picks={topUpPicks(need)} />
       <div className="flex flex-col gap-2">
         <span className="text-sm font-semibold text-muted">Pay with</span>
-        {all.isError
-          ? <p role="alert" className="text-sm font-medium text-bad">{errorMessage(all.error)}</p>
-          : all.data
+        {all._tag === "Failure" && !list
+          ? <p role="alert" className="text-sm font-medium text-bad">{errorMessage(failure(all))}</p>
+          : list
           ? <TokenPicker assets={assets} value={asset?.assetId ?? ""} onChange={setAssetId} />
           : <span className="skeleton h-14 rounded-[1.25rem]" />}
       </div>
@@ -203,7 +202,7 @@ export function TopUp({ need, onContinue }: { need?: number | undefined; onConti
           </p>
         </div>
       )}
-      {micro >= 1_000_000 && asset && refundTo.trim() && <Preview q={preview.data} stale={preview.isPlaceholderData || preview.isFetching} error={preview.error} />}
+      {micro >= 1_000_000 && asset && refundTo.trim() && <Preview q={dataOf(preview.result)} stale={preview.result.waiting} error={failure(preview.result)} />}
       <Button size="lg" loading={busy} disabled={busy || !asset || !(micro >= 1_000_000) || !refundTo.trim()} onClick={getAddress}>
         Get the deposit address
       </Button>

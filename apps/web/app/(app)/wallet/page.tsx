@@ -15,7 +15,7 @@ import { useWalletActions } from "@/lib/actions"
 import { dollars, toMicro, typedAmount, usd } from "@/lib/format"
 import { modeName, sameMode } from "@/lib/modes"
 import { pendingMode, setPendingMode } from "@/lib/onboarding"
-import { useCheckoutEmail, useDepositAddress } from "@/lib/queries"
+import { dataOf, useCheckoutEmail, useDepositAddress } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { DEFAULT_LIMITS, type Mode, NO_LIMIT, noLimit } from "@luckout/api"
 import { Plus } from "lucide-react"
@@ -24,9 +24,9 @@ import { toast } from "sonner"
 
 export default function WalletPage() {
   const { accountId, account, ready, token } = useSession()
-  const checkout = useCheckoutEmail(token).data
+  const checkout = dataOf(useCheckoutEmail(token))
   const actions = useWalletActions()
-  const approved = useDepositAddress(token).data?.approved
+  const approved = dataOf(useDepositAddress(token))?.approved
   const [adding, setAdding] = useState(false)
   const [addTab, setAddTab] = useState<"solana" | "chain">("solana")
   const add = (tab: "solana" | "chain") => (setAddTab(tab), setAdding(true))

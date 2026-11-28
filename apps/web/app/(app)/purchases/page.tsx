@@ -3,7 +3,7 @@
 import { charged, PurchaseRow } from "@/components/purchase-view"
 import { SignInCard } from "@/components/sign-in-card"
 import { buttonVariants } from "@/components/ui/button"
-import { errorMessage } from "@/lib/api"
+import { errorMessage, failure } from "@/lib/api"
 import { usdDown } from "@/lib/format"
 import { usePurchases } from "@/lib/queries"
 import { useSession } from "@/lib/session"
@@ -13,6 +13,7 @@ import { ArrowLeft, Check } from "lucide-react"
 import { motion } from "motion/react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
+import { AsyncResult } from "effect/reactivity"
 import { Suspense, useState } from "react"
 
 export default function Page() {
@@ -35,7 +36,7 @@ function Purchases() {
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set())
   // Right after a checkout: just its cards, filling in as each arrives (the list keeps checking while any is on its way).
   const order = useSearchParams().get("order")
-  const all = list.data?.pages.flatMap((p) => p.items)
+  const all = list.purchases
   const ordered = order ? all?.filter((p) => p.checkoutId === order) : undefined
   if (ordered && ordered.length > 0) return <Order cards={ordered} open={open} setOpen={setOpen} />
   const purchases = all
@@ -67,8 +68,8 @@ function Purchases() {
       </div>
 
       {ready && !accountId && <SignInCard title="Sign in to see your purchases" body="Your cards, their codes and every Draw, in one place." />}
-      {list.error && <p role="alert" className="font-medium text-bad">{errorMessage(list.error)}</p>}
-      {token && list.isPending && (
+      {list.result._tag === "Failure" && <p role="alert" className="font-medium text-bad">{errorMessage(failure(list.result))}</p>}
+      {token && AsyncResult.isInitial(list.result) && (
         <ul className="flex flex-col gap-3">{[0, 1, 2].map((i) => <li key={i} className="skeleton h-[84px] rounded-[1.75rem]" />)}</ul>
       )}
       {purchases?.length === 0 && (
@@ -121,11 +122,11 @@ function Purchases() {
         <div className="flex justify-center">
           <button
             type="button"
-            onClick={() => void list.fetchNextPage()}
-            disabled={list.isFetchingNextPage}
+            onClick={list.more}
+            disabled={list.loadingMore}
             className="h-11 rounded-full bg-white/80 px-6 text-sm font-semibold text-ink-soft shadow-card hover:text-ink disabled:opacity-60"
           >
-            {list.isFetchingNextPage ? "Loading older purchases…" : "Show older purchases"}
+            {list.loadingMore ? "Loading older purchases…" : "Show older purchases"}
           </button>
         </div>
       )}

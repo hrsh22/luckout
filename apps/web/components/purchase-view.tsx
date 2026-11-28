@@ -4,17 +4,15 @@ import { GiftCard } from "@/components/gift-card"
 import { HelpLink } from "@/components/help-link"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { useWalletActions } from "@/lib/actions"
-import { api, errorMessage } from "@/lib/api"
+import { api, errorMessage, invalidate, mutate } from "@/lib/api"
 import { backText, usd, usdDown, usdUp } from "@/lib/format"
 import { modeName } from "@/lib/modes"
 import { explorer } from "@/lib/chain"
 import { useSession } from "@/lib/session"
 import { modePalette } from "@/lib/palette"
-import { purchasePollMs } from "@/lib/purchase-poll"
 import { redemptionShown } from "@/lib/redemption"
-import { marked, withPurchase } from "@/lib/used"
-import type { Purchase, PurchasePage } from "@luckout/api"
-import { type InfiniteData, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMarkPurchase } from "@/lib/queries"
+import type { Purchase } from "@luckout/api"
 import { Check, CheckCheck, ChevronDown, Copy, ExternalLink, LifeBuoy, Link2, LoaderCircle, ShieldCheck, Undo2 } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
 import Link from "next/link"
@@ -23,22 +21,6 @@ import { toast } from "sonner"
 
 /** "50 INR": the Face Value with its currency, when the purchase kept it (older ones didn't). */
 const faceValue = (p: Purchase) => (p.currency ? `${p.value} ${p.currency}` : p.value)
-
-/**
- * Follows a purchase until it settles, starting from what the buy returned, so the page never shows a stale
- * "in progress". A failed check is tried again at the next interval: one network error must not leave a
- * charged customer on "Getting your code".
- */
-export function usePolledPurchase(p: Purchase | undefined, token: string | undefined) {
-  return useQuery({
-    // Under "purchases", so whatever re-reads the list (a cancel, a reclaim, a new buy) re-reads this too.
-    queryKey: ["purchases", token, p?.id],
-    queryFn: () => api((c) => c.purchases.get({ params: { id: p!.id } }), token),
-    enabled: !!p && !!token,
-    initialData: p,
-    refetchInterval: (q) => purchasePollMs(q.state.data)
-  }).data
-}
 
 /**
  * The program admitted it, so its price has left the Balance. A card waiting for our gift card supply may have been
@@ -183,15 +165,13 @@ function RefundOnItsWay({ p, className = "" }: { p: Purchase; className?: string
 /** Cancels a purchase still waiting for credit; nothing was charged. The page's polling shows the result. */
 function CancelWaiting({ id }: { id: string }) {
   const { token } = useSession()
-  const qc = useQueryClient()
   const [busy, setBusy] = useState(false)
   return (
     <Button size="sm" variant="light" className="self-start" loading={busy} disabled={!token} onClick={async () => {
       setBusy(true)
       try {
-        await api((c) => c.purchases.cancel({ params: { id } }), token)
+        await mutate({ purchases: [] }, (c) => c.purchases.cancel({ params: { id } }), token)
         toast.success("Cancelled. You weren't charged.")
-        await qc.invalidateQueries({ queryKey: ["purchases"] })
       } catch (e) {
         toast.error(errorMessage(e))
       }
@@ -232,7 +212,6 @@ const DAY_MS = 24 * 60 * 60 * 1000
  */
 function SafetyNet({ p }: { p: Purchase }) {
   const actions = useWalletActions()
-  const qc = useQueryClient()
   const [busy, setBusy] = useState(false)
   const since = Date.now() - new Date(p.createdAt).getTime()
   if (p.status !== "pending" || !charged(p) || since < 10 * 60_000) return null
@@ -253,7 +232,7 @@ function SafetyNet({ p }: { p: Purchase }) {
       <p className="flex-1 text-[15px] font-medium">This wasn't delivered within 24 hours, so the full amount you paid is yours to take back. <HelpLink href="/docs/refunds#reclaim">How Reclaim works</HelpLink></p>
       <Button size="sm" loading={busy} onClick={async () => {
         setBusy(true)
-        if (await actions.reclaim(p.id)) await qc.invalidateQueries({ queryKey: ["purchases"] })
+        if (await actions.reclaim(p.id)) await invalidate({ purchases: [] })
         setBusy(false)
       }}><LifeBuoy />Reclaim it</Button>
     </div>
@@ -274,15 +253,14 @@ const shortDay = (iso: string) => {
  */
 function UsedToggle({ p, onChange }: { p: Purchase; onChange?: ((id: string) => void) | undefined }) {
   const { token } = useSession()
-  const qc = useQueryClient()
+  const mark = useMarkPurchase()
   const [busy, setBusy] = useState(false)
   const used = !!p.usedAt
   const set = async (to: boolean) => {
     setBusy(true)
     try {
       const fresh = await api((c) => c.purchases.setUsed({ params: { id: p.id }, payload: { used: to } }), token)
-      marked()
-      qc.setQueriesData<InfiniteData<PurchasePage, string> | Purchase>({ queryKey: ["purchases"] }, (d) => withPurchase(d, fresh))
+      if (token) mark(token, fresh)
       onChange?.(p.id)
       const card = `${p.voucherName}, ${faceValue(p)}`
       // One toast per card: Undo replaces "Marked as used" rather than stacking under it. Sonner keeps a replaced

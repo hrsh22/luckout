@@ -4,13 +4,12 @@ import { useLeft } from "@/components/shop-banner"
 import { chainLabel } from "@/components/token-picker"
 import { AddressBox, time } from "@/components/top-up"
 import { Button } from "@/components/ui/button"
-import { api, errorMessage } from "@/lib/api"
+import { errorMessage, mutate } from "@/lib/api"
 import { explorer } from "@/lib/chain"
 import { receivedAmount, tokenAmount, usd } from "@/lib/format"
-import { ACTIVE_PHASES, useTransfers } from "@/lib/queries"
+import { ACTIVE_PHASES, dataOf, useTransfers } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import type { Transfer } from "@luckout/api"
-import { useQueryClient } from "@tanstack/react-query"
 import { ArrowDownLeft, CircleCheck, Clock, ExternalLink, RotateCcw } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
@@ -46,7 +45,7 @@ const open = (t: Transfer) => t.deadline !== undefined && Date.parse(t.deadline)
 export function InTransit() {
   const { token } = useSession()
   // Finished ones go to RecentTransfers, at the bottom: only what's moving or needs a look stays up here.
-  const list = (useTransfers(token).data ?? []).filter((t) => t.phase !== "done")
+  const list = (dataOf(useTransfers(token)) ?? []).filter((t) => t.phase !== "done")
   if (list.length === 0) return null
   const active = list.some((t) => ACTIVE_PHASES.has(t.phase))
   return (
@@ -65,7 +64,7 @@ export function InTransit() {
 /** Top-Ups that landed in the last day, one line each, at the bottom of the wallet. */
 export function RecentTransfers() {
   const { token } = useSession()
-  const done = (useTransfers(token).data ?? []).filter((t) => t.phase === "done")
+  const done = (dataOf(useTransfers(token)) ?? []).filter((t) => t.phase === "done")
   const [all, setAll] = useState(false)
   if (done.length === 0) return null
   return (
@@ -94,7 +93,6 @@ export function RecentTransfers() {
 
 function Row({ t }: { t: Transfer }) {
   const { token } = useSession()
-  const qc = useQueryClient()
   // A quote nobody has paid into yet keeps its address behind a tap: it's often one the customer started and left.
   const unpaid = t.phase === "awaiting-transfer" && !t.depositTx
   // Ticks, so the time left stays current.
@@ -106,9 +104,8 @@ function Row({ t }: { t: Transfer }) {
   const dismiss = async () => {
     setDismissing(true)
     try {
-      await api((c) => c.topup.dismiss({ payload: { depositAddress: t.depositAddress } }), token)
+      await mutate({ transfers: [] }, (c) => c.topup.dismiss({ payload: { depositAddress: t.depositAddress } }), token)
       toast.success("Dismissed. Money already sent to it still arrives, and shows here again.")
-      await qc.invalidateQueries({ queryKey: ["transfers"] })
     } catch (e) {
       toast.error(errorMessage(e))
     } finally {
@@ -186,15 +183,13 @@ function Row({ t }: { t: Transfer }) {
  */
 function PasteTx({ t }: { t: Transfer }) {
   const { token } = useSession()
-  const qc = useQueryClient()
   const [hash, setHash] = useState("")
   const [busy, setBusy] = useState(false)
   const save = async () => {
     setBusy(true)
     try {
-      await api((c) => c.topup.sent({ payload: { depositAddress: t.depositAddress, txHash: hash.trim() } }), token)
+      await mutate({ transfers: [] }, (c) => c.topup.sent({ payload: { depositAddress: t.depositAddress, txHash: hash.trim() } }), token)
       toast.success("Got it. 1Click knows to look for your transfer.")
-      void qc.invalidateQueries({ queryKey: ["transfers"] })
     } catch (e) {
       toast.error(errorMessage(e))
     } finally {

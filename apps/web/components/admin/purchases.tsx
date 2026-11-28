@@ -3,10 +3,9 @@
 import { shortAccount } from "@/components/avatar"
 import { ago, stepLabel } from "@/components/admin/shared"
 import { Button, buttonVariants } from "@/components/ui/button"
-import { api, errorMessage } from "@/lib/api"
+import { errorMessage, mutate } from "@/lib/api"
 import { useSession } from "@/lib/session"
 import type { AdminOverview, AttentionPurchase } from "@luckout/api"
-import { useQueryClient } from "@tanstack/react-query"
 import { ArrowUpRight, Check, RotateCw } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
@@ -43,14 +42,12 @@ export function PurchasesCard({ p }: { p: AdminOverview["purchases"] }) {
 
 function AttentionRow({ a }: { a: AttentionPurchase }) {
   const { token } = useSession()
-  const qc = useQueryClient()
   const [busy, setBusy] = useState(false)
   const retry = async () => {
     setBusy(true)
     try {
-      await api((c) => c.admin.retry({ params: { id: a.id } }), token)
+      await mutate({ admin: [] }, (c) => c.admin.retry({ params: { id: a.id } }), token)
       toast.success("Queued: the next pass runs within a minute")
-      await qc.invalidateQueries({ queryKey: ["admin"] })
     } catch (e) {
       toast.error(errorMessage(e))
     }

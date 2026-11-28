@@ -2,12 +2,11 @@
 
 import { HelpLink } from "@/components/help-link"
 import { Button } from "@/components/ui/button"
-import { api, errorMessage } from "@/lib/api"
+import { api, errorMessage, failure, mutate } from "@/lib/api"
 import { usd } from "@/lib/format"
-import { useCheckoutEmail, useSaveCheckoutEmail } from "@/lib/queries"
+import { dataOf, useCheckoutEmail, useSaveCheckoutEmail } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { BITREFILL_ACCOUNT_LIMITS, GUEST_LIMITS } from "@luckout/api/limits"
-import { useQueryClient } from "@tanstack/react-query"
 import { KeyRound } from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 import { toast } from "sonner"
@@ -19,7 +18,7 @@ import { toast } from "sonner"
 /** `titled`: a heading above already names the field, so its label is for screen readers only. */
 export function CheckoutEmailForm({ label = "Save", onSaved, titled = false }: { label?: string; onSaved?: () => void; titled?: boolean }) {
   const { token } = useSession()
-  const current = useCheckoutEmail(token).data?.email
+  const current = dataOf(useCheckoutEmail(token))?.email
   const save = useSaveCheckoutEmail(token)
   const [email, setEmail] = useState(current ?? "")
   useEffect(() => setEmail(current ?? ""), [current])
@@ -31,7 +30,7 @@ export function CheckoutEmailForm({ label = "Save", onSaved, titled = false }: {
       onSubmit={(e) => {
         e.preventDefault()
         if (next === current) onSaved?.()
-        else save.mutate(next, { onSuccess: () => onSaved?.() })
+        else void save.run(next).then((r) => r._tag === "Success" && onSaved?.())
       }}
     >
       <label htmlFor={id} className={titled ? "sr-only" : "font-semibold"}>Email for your cards</label>
@@ -46,10 +45,10 @@ export function CheckoutEmailForm({ label = "Save", onSaved, titled = false }: {
           value={email}
           onChange={(e) => setEmail(e.target.value)}
         />
-        <Button type="submit" loading={save.isPending} disabled={!next}>{label}</Button>
+        <Button type="submit" loading={save.result.waiting} disabled={!next}>{label}</Button>
       </div>
-      {save.error
-        ? <p role="alert" className="text-sm font-medium text-bad">{errorMessage(save.error)}</p>
+      {save.result._tag === "Failure"
+        ? <p role="alert" className="text-sm font-medium text-bad">{errorMessage(failure(save.result))}</p>
         : (
           <p className="text-sm text-muted">
             Each card and its receipt are emailed here too. A throwaway address is fine.{" "}
@@ -66,8 +65,7 @@ export function CheckoutEmailForm({ label = "Save", onSaved, titled = false }: {
  */
 export function BitrefillAccount() {
   const { token } = useSession()
-  const qc = useQueryClient()
-  const connected = useCheckoutEmail(token).data?.bitrefill === true
+  const connected = dataOf(useCheckoutEmail(token))?.bitrefill === true
   const [busy, setBusy] = useState(false)
 
   // Back from Bitrefill with a code: it's exchanged here, in this session, so a login started from someone else's
@@ -84,14 +82,13 @@ export function BitrefillAccount() {
       return
     }
     setBusy(true)
-    api((c) => c.purchases.finishBitrefill({ payload: { code: q.get("code") ?? "", state: q.get("state") ?? "" } }), token).then(
-      (saved) => {
-        qc.setQueryData(["checkout-email", token], saved)
+    mutate({ checkoutEmail: [] }, (c) => c.purchases.finishBitrefill({ payload: { code: q.get("code") ?? "", state: q.get("state") ?? "" } }), token).then(
+      () => {
         toast.success("Bitrefill connected", { description: "Your cards are now bought on your Bitrefill account." })
       },
       (e) => toast.error("Couldn't connect Bitrefill", { description: errorMessage(e) })
     ).finally(() => setBusy(false))
-  }, [qc, token])
+  }, [token])
 
   const connect = async () => {
     setBusy(true)
@@ -105,9 +102,8 @@ export function BitrefillAccount() {
   }
   const disconnect = async () => {
     setBusy(true)
-    await api((c) => c.purchases.disconnectBitrefill(), token).then(
-      (saved) => {
-        qc.setQueryData(["checkout-email", token], saved)
+    await mutate({ checkoutEmail: [] }, (c) => c.purchases.disconnectBitrefill(), token).then(
+      () => {
         toast.success("Bitrefill disconnected")
       },
       (e) => toast.error(errorMessage(e))
@@ -158,7 +154,7 @@ function Meter({ label, used, of, text }: { label: string; used: number; of: num
  */
 export function BitrefillLimits() {
   const { token } = useSession()
-  const checkout = useCheckoutEmail(token).data
+  const checkout = dataOf(useCheckoutEmail(token))
   const used = checkout?.used
   if (used) {
     return (

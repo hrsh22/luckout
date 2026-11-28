@@ -4,12 +4,11 @@ import { shortAccount } from "@/components/avatar"
 import { ValueSheet } from "@/components/admin/controls"
 import { ago } from "@/components/admin/shared"
 import { Button } from "@/components/ui/button"
-import { api, errorMessage } from "@/lib/api"
+import { errorMessage, mutate } from "@/lib/api"
 import { explorer } from "@/lib/chain"
 import { usd } from "@/lib/format"
 import { useSession } from "@/lib/session"
 import { REFUND_DUE_DAYS, type UndeliveredCard } from "@luckout/api"
-import { useQueryClient } from "@tanstack/react-query"
 import { Check, ExternalLink } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
@@ -46,16 +45,14 @@ const pill = (c: UndeliveredCard, owed: number) =>
  */
 export function UndeliveredList({ cards }: { cards: ReadonlyArray<UndeliveredCard> }) {
   const { token } = useSession()
-  const qc = useQueryClient()
   const [marking, setMarking] = useState<UndeliveredCard>()
   const [clearing, setClearing] = useState<string>()
   const invoices = [...Map.groupBy(cards, (c) => c.checkoutId).values()]
   const clear = async (c: UndeliveredCard) => {
     setClearing(c.checkoutId)
     try {
-      await api((client) => client.admin.unclaimed({ params: { id: c.checkoutId } }), token)
+      await mutate({ admin: [] }, (client) => client.admin.unclaimed({ params: { id: c.checkoutId } }), token)
       toast.success(`Invoice ${c.invoiceId}: refund mark cleared`)
-      await qc.invalidateQueries({ queryKey: ["admin"] })
     } catch (e) {
       toast.error(errorMessage(e))
     } finally {
@@ -128,9 +125,8 @@ export function UndeliveredList({ cards }: { cards: ReadonlyArray<UndeliveredCar
         save={() => "Mark it received"}
         onSave={async (tx) => {
           try {
-            await api((c) => c.admin.claimed({ params: { id: marking!.checkoutId }, payload: { tx } }), token)
+            await mutate({ admin: [] }, (c) => c.admin.claimed({ params: { id: marking!.checkoutId }, payload: { tx } }), token)
             toast.success(`Invoice ${marking!.invoiceId}: Bitrefill's refund marked received`)
-            await qc.invalidateQueries({ queryKey: ["admin"] })
             return true
           } catch (e) {
             toast.error(errorMessage(e))

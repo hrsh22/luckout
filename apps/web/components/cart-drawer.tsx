@@ -21,7 +21,7 @@ import { useState } from "react"
 export function CartDrawer() {
   const { open, justAdded } = useCartDrawer()
   const lines = useCart()
-  const quotes = useCartQuote(cartUnits(lines), open).data
+  const { quotes } = useCartQuote(cartUnits(lines), open)
   const count = cartCount(lines)
   const room = cartRoom(lines)
   const priced = pricedLines(lines, quotes)

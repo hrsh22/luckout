@@ -12,7 +12,7 @@ import { api, errorMessage } from "@/lib/api"
 import { cluster } from "@/lib/chain"
 import { useSession } from "@/lib/session"
 import { Menu } from "@base-ui/react/menu"
-import { ACTIVE_PHASES, arriving, useIsAdmin, useTransfers } from "@/lib/queries"
+import { ACTIVE_PHASES, arriving, dataOf, useIsAdmin, useTransfers } from "@/lib/queries"
 import { usd } from "@/lib/format"
 import type { Transfer, TransferPhase } from "@luckout/api"
 import { useExportWallet } from "@privy-io/react-auth/solana"
@@ -238,13 +238,13 @@ const landed = (t: Transfer, toWallet: () => void) => {
 function Arriving() {
   const { token, refresh } = useSession()
   const router = useRouter()
-  const transfers = useTransfers(token)
-  const coming = arriving(transfers.data ?? [])
+  const transfers = dataOf(useTransfers(token))
+  const coming = arriving(transfers ?? [])
   // When a transfer lands or is sent back, the balances it changed are read again (this is on every page), and a
   // Top-Up says where it went: the customer needn't have waited on the top-up form for it.
   const phases = useRef<Map<string, TransferPhase>>(undefined)
   useEffect(() => {
-    const list = transfers.data
+    const list = transfers
     if (!list) return
     const before = phases.current
     phases.current = new Map(list.map((t) => [t.depositAddress, t.phase]))
@@ -253,7 +253,7 @@ function Arriving() {
     if (ended.length === 0) return
     void refresh().catch(() => {})
     for (const t of ended) landed(t, () => router.push("/wallet"))
-  }, [transfers.data, refresh, router])
+  }, [transfers, refresh, router])
   if (coming.length === 0) return null
   const total = coming.reduce((sum, t) => sum + t.usdc, 0)
   return (

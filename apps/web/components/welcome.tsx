@@ -14,7 +14,7 @@ import { limitsText } from "@/lib/format"
 import { MODES, modeName, RECOMMENDED, sameMode } from "@/lib/modes"
 import { markWelcomed, pendingMode, setPendingMode } from "@/lib/onboarding"
 import { modePalette } from "@/lib/palette"
-import { arriving, useCheckoutEmail, useTransfers } from "@/lib/queries"
+import { arriving, dataOf, useCheckoutEmail, useTransfers } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { DEFAULT_LIMITS, type Mode } from "@luckout/api"
 import { ArrowLeft, Check, ShieldCheck, Sparkles, Zap } from "lucide-react"
@@ -34,9 +34,9 @@ const EMAIL = 2
  */
 export function Welcome({ onDone }: { onDone?: () => void }) {
   const { accountId, account, signInError, token } = useSession()
-  const askEmail = useCheckoutEmail(token).data?.needed === true
+  const askEmail = dataOf(useCheckoutEmail(token))?.needed === true
   // A top-up sent from another chain: it lands by itself, so the last step says it's coming rather than "no funds".
-  const coming = arriving(useTransfers(token).data ?? []).reduce((sum, t) => sum + t.usdc, 0)
+  const coming = arriving(dataOf(useTransfers(token)) ?? []).reduce((sum, t) => sum + t.usdc, 0)
   const actions = useWalletActions()
   const router = useRouter()
   // Already signed in: start at the first real decision, with no step-to-step animation on open.

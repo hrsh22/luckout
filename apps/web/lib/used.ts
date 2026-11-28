@@ -1,5 +1,4 @@
-import type { Purchase, PurchasePage } from "@luckout/api"
-import type { InfiniteData } from "@tanstack/react-query"
+import type { Purchase } from "@luckout/api"
 
 /** The Purchases page's views: cards still to use, cards marked used, or everything. */
 export type Shelf = "unused" | "used" | "all"
@@ -20,20 +19,3 @@ export const shelfCounts = (purchases: ReadonlyArray<Purchase>): Record<Shelf, n
 
 /** Opens on the cards still to use; with none, on everything rather than an empty shelf. */
 export const firstShelf = (counts: Record<Shelf, number>): Shelf => (counts.unused > 0 ? "unused" : "all")
-
-/** When a card was last marked used or unused here: a list read that started before it mustn't write over it. */
-let markedAt = 0
-export const marked = () => {
-  markedAt = Date.now()
-}
-export const markedSince = (t: number) => markedAt >= t
-
-/** The server's copy of one purchase, in place of the old one wherever it's cached: the list's pages, or the card itself. */
-export const withPurchase = <D extends InfiniteData<PurchasePage, unknown> | Purchase | undefined>(data: D, p: Purchase): D =>
-  !data
-    ? data
-    : "pages" in data
-    ? { ...data, pages: data.pages.map((page) => ({ ...page, items: page.items.map((x) => (x.id === p.id ? p : x)) })) }
-    : data.id === p.id
-    ? (p as D)
-    : data
