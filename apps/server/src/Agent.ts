@@ -1,5 +1,7 @@
 import { BITREFILL_ACCOUNT_LIMITS, DEFAULT_LIMITS, GUEST_LIMITS, MAX_CART, minimumOf, type Mode, noLimit, tokenAmount } from "@luckout/api"
-import { Effect } from "effect"
+import { Data, Effect, Schema } from "effect"
+import { type LanguageModel, Tool, Toolkit } from "effect/ai"
+import { HttpClient, HttpClientRequest } from "effect/http"
 import type { ChatCompletion, ChatCompletionMessageParam, ChatCompletionTool } from "openai/resources/chat/completions"
 import type { Bitrefill } from "./Bitrefill.ts"
 import { type Account, type Deposits, MIN_DEPOSIT as MIN_DEPOSIT_UNITS } from "./Deposits.ts"
@@ -7,7 +9,7 @@ import { guestLimitRefusal, type Purchases } from "./Purchases.ts"
 import { chainName, type TopUp } from "./TopUp.ts"
 
 // The Agent (ADR-0001, ADR-0006): a plain tool-calling loop on NEAR AI Cloud's
-// OpenAI-compatible API. Safety is structural, not prompt-based:
+// OpenAI-compatible API, over Effect's HttpClient. Safety is structural, not prompt-based:
 // - the model can only *prepare* a purchase; a human taps Confirm before anything is bought,
 //   and the program's Spending Limits still bound every purchase;
 // - a purchase over the customer's limits is never offered as a button; one their Balance can't cover yet waits for
@@ -98,55 +100,74 @@ const untilReset = (now: number) => {
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min`
 }
 
-const tool = (name: string, description: string, properties: Record<string, object> = {}, required: Array<string> = []): ChatCompletionTool => ({
-  type: "function",
-  function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } }
-})
-const mode = { type: "string", enum: ["normal", "lite", "classic", "jackpot"], description: "Omit to use the customer's Default Mode" }
+const mode = Schema.optionalKey(
+  Schema.Literals(["normal", "lite", "classic", "jackpot"]).annotate({ description: "Omit to use the customer's Default Mode" })
+)
+const value = Schema.String.annotate({ description: "The amount exactly as get_voucher lists it" })
 
-export const TOOLS = [
-  tool("search_vouchers", "Find gift cards by brand. Each result says where it works.", { query: { type: "string" } }, ["query"]),
-  tool("get_voucher", "The amounts on sale for one voucher, with today's USD price for each.", { voucher_id: { type: "string" } }, ["voucher_id"]),
-  tool("get_balance", "The customer's balance, Spending Limits, Default Mode, Running Total, and what they have used of Bitrefill's purchase limits."),
-  tool("quote", "The exact quote for one amount in one mode, and whether their balance covers it.", {
-    voucher_id: { type: "string" },
-    value: { type: "string", description: "The amount exactly as get_voucher lists it" },
-    mode
-  }, ["voucher_id", "value"]),
-  tool(
-    "prepare_purchase",
-    "Put one Buy button under your reply for every card listed: one card, or several bought together (up to 15). Nothing is bought until they tap it. Refused if their balance or limits don't cover them all.",
-    {
-      cards: {
-        type: "array",
-        minItems: 1,
-        maxItems: MAX_CART,
-        items: {
-          type: "object",
-          properties: { voucher_id: { type: "string" }, value: { type: "string", description: "The amount exactly as get_voucher lists it" }, mode },
-          required: ["voucher_id", "value"],
-          additionalProperties: false
-        }
-      }
-    },
-    ["cards"]
-  ),
-  tool(
-    "deposit_address",
-    "Where the customer sends money to add to their balance. Ask first which token and chain they'll pay with, and how much: at least what they're short, and at least $1. USDC or USDT on Solana go to their Deposit Address; another token or chain goes through 1Click, which also needs their own address on that chain for refunds.",
-    {
-      token: { type: "string", description: "The token they'll send, e.g. USDC or USDT" },
-      chain: { type: "string", description: "The chain they'll send it on, e.g. Solana, Base or Tron" },
-      amount: { type: "number", description: "How many US dollars of it they'll send" },
-      refund_address: { type: "string", description: "Not for Solana USDC or USDT. Their own address on that chain, exactly as they typed it: 1Click refunds a failed swap there" }
-    },
-    ["token", "chain", "amount"]
-  ),
-  tool("recent_purchases", "The customer's last purchases and what they paid (codes are not included)."),
-  tool("set_checkout_email", "Save the email Bitrefill sends each of their cards (and its receipt) to. Only an address the customer typed in their latest message is accepted, and replacing one they already gave waits for their tap on a button. Needed before buying when prepare_purchase says so.", {
-    email: { type: "string" }
-  }, ["email"])
-]
+/** The model's tools: their schemas are both what the model is told and how its arguments are read. */
+const AGENT_TOOLS = Toolkit.make(
+  Tool.make("search_vouchers", {
+    description: "Find gift cards by brand. Each result says where it works.",
+    parameters: Schema.Struct({ query: Schema.String })
+  }),
+  Tool.make("get_voucher", {
+    description: "The amounts on sale for one voucher, with today's USD price for each.",
+    parameters: Schema.Struct({ voucher_id: Schema.String })
+  }),
+  Tool.make("get_balance", {
+    description: "The customer's balance, Spending Limits, Default Mode, Running Total, and what they have used of Bitrefill's purchase limits."
+  }),
+  Tool.make("quote", {
+    description: "The exact quote for one amount in one mode, and whether their balance covers it.",
+    parameters: Schema.Struct({ voucher_id: Schema.String, value, mode })
+  }),
+  Tool.make("prepare_purchase", {
+    description:
+      "Put one Buy button under your reply for every card listed: one card, or several bought together (up to 15). Nothing is bought until they tap it. Refused if their balance or limits don't cover them all.",
+    parameters: Schema.Struct({
+      cards: Schema.Array(Schema.Struct({ voucher_id: Schema.String, value, mode })).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_CART))
+    })
+  }),
+  Tool.make("deposit_address", {
+    description:
+      "Where the customer sends money to add to their balance. Ask first which token and chain they'll pay with, and how much: at least what they're short, and at least $1. USDC or USDT on Solana go to their Deposit Address; another token or chain goes through 1Click, which also needs their own address on that chain for refunds.",
+    parameters: Schema.Struct({
+      token: Schema.String.annotate({ description: "The token they'll send, e.g. USDC or USDT" }),
+      chain: Schema.String.annotate({ description: "The chain they'll send it on, e.g. Solana, Base or Tron" }),
+      amount: Schema.Finite.annotate({ description: "How many US dollars of it they'll send" }),
+      refund_address: Schema.optionalKey(
+        Schema.String.annotate({ description: "Not for Solana USDC or USDT. Their own address on that chain, exactly as they typed it: 1Click refunds a failed swap there" })
+      )
+    })
+  }),
+  Tool.make("recent_purchases", { description: "The customer's last purchases and what they paid (codes are not included)." }),
+  Tool.make("set_checkout_email", {
+    description:
+      "Save the email Bitrefill sends each of their cards (and its receipt) to. Only an address the customer typed in their latest message is accepted, and replacing one they already gave waits for their tap on a button. Needed before buying when prepare_purchase says so.",
+    parameters: Schema.Struct({ email: Schema.String })
+  })
+).tools
+
+/** A tool's parameters as the model sees them: only the keys listed, as `additionalProperties: false` says. */
+const closed: LanguageModel.CodecTransformer = (schema) => ({
+  codec: schema,
+  jsonSchema: Schema.toJsonSchemaDocument(schema, { onExcessProperty: "error" }).schema
+})
+
+export const TOOLS: Array<ChatCompletionTool> = Object.values(AGENT_TOOLS).map((t) => ({
+  type: "function",
+  function: { name: t.name, description: t.description ?? "", parameters: Tool.getJsonSchema(t, { transformer: closed }) as Record<string, unknown> }
+}))
+
+/** One turn's handler for a tool: arguments its schema refuses go back to the model as the tool's result. */
+const handle = <S extends Schema.Codec<unknown, unknown>>(tool: { readonly parametersSchema: S }, run: (params: S["Type"]) => Effect.Effect<unknown>) => (args: string) =>
+  Schema.decodeUnknownEffect(Schema.fromJsonString(tool.parametersSchema))(args || "{}").pipe(
+    Effect.matchEffect({ onFailure: (e) => Effect.succeed({ error: `Invalid arguments: ${e.message}` }), onSuccess: run })
+  )
+
+/** NEAR AI answered with an error status: 402 means the account has no credits (Telegram.ts tells the operator). */
+export class NearAiError extends Data.TaggedError("NearAiError")<{ readonly status: number; readonly message: string }> {}
 
 const system = (testnet: boolean, web: string) => `You're Luckout's shopping assistant on Telegram. People buy gift cards with the USDC balance they keep in Luckout. Luckout sources the cards from Bitrefill and isn't affiliated with Bitrefill; say so if they ask.
 
@@ -263,32 +284,29 @@ export const makeAgent = (deps: {
   /** Whether NEAR AI signed exactly this request and response inside its attested TEE. */
   verify: (request: string, response: string, chatId: string) => Promise<boolean>
 }) => {
-  /** One completion. We send and keep the exact bytes, because the TEE signs their hashes. */
-  const complete = async (messages: Array<ChatCompletionMessageParam>) => {
-    const request = JSON.stringify({ model: deps.model, messages, tools: TOOLS })
-    for (let attempt = 1; ; attempt++) {
-      const res = await fetch(`${deps.baseURL}/chat/completions`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${deps.apiKey}`, "content-type": "application/json" },
-        body: request,
-        signal: AbortSignal.timeout(45_000)
-      }).catch((e: unknown) => {
-        if (attempt === 2) throw e
-        return undefined
-      })
-      if (res?.ok) {
-        const response = await res.text()
-        return { request, response, completion: JSON.parse(response) as ChatCompletion }
-      }
-      // One retry for a dropped connection or a busy server, like the OpenAI SDK's default.
-      if (res && (attempt === 2 || (res.status !== 429 && res.status < 500))) {
-        throw Object.assign(new Error(`NEAR AI answered ${res.status}`), { status: res.status })
-      }
-    }
-  }
+  /**
+   * One completion. We send and keep the exact bytes, because the TEE signs their hashes: so plain HTTP with our own
+   * request string, not a model client that writes its own.
+   */
+  const complete = (messages: Array<ChatCompletionMessageParam>) =>
+    Effect.gen(function*() {
+      const request = JSON.stringify({ model: deps.model, messages, tools: TOOLS })
+      const http = yield* HttpClient.HttpClient
+      const response = yield* HttpClientRequest.post(`${deps.baseURL}/chat/completions`).pipe(
+        HttpClientRequest.bearerToken(deps.apiKey),
+        HttpClientRequest.bodyText(request, "application/json"),
+        http.execute,
+        Effect.filterOrFail((res) => res.status >= 200 && res.status < 300, (res) => new NearAiError({ status: res.status, message: `NEAR AI answered ${res.status}` })),
+        Effect.flatMap((res) => res.text),
+        Effect.timeout("45 seconds"),
+        // One retry for a dropped connection or a busy server, like the OpenAI SDK's default.
+        Effect.retry({ times: 1, while: (e) => e._tag !== "NearAiError" || e.status === 429 || e.status >= 500 })
+      )
+      return { request, response, completion: JSON.parse(response) as ChatCompletion }
+    })
 
-  const run = <A>(e: Effect.Effect<A, { message: string }>) =>
-    Effect.runPromise(Effect.match(e, { onFailure: (err) => ({ error: err.message }), onSuccess: (a) => a }))
+  /** A tool's failure goes back to the model as its result. */
+  const run = <A>(e: Effect.Effect<A, { message: string }>) => Effect.match(e, { onFailure: (err) => ({ error: err.message }), onSuccess: (a) => a })
 
   const account = deps.account
   // The quote must use the mode the program will apply, so an omitted mode means the Default Mode.
@@ -296,14 +314,14 @@ export const makeAgent = (deps: {
   const game = (m: Mode) => (m === "normal" ? undefined : m.lucky)
 
   const tools = (accountId: string, text: string, turn: Turn) => ({
-    search_vouchers: ({ query }: { query: string }) =>
+    search_vouchers: handle(AGENT_TOOLS.search_vouchers, ({ query }) =>
       run(deps.bitrefill.search(query).pipe(Effect.map((vs) => {
         const results = vs.slice(0, 6).map((v) => ({ id: v.id, name: v.name, works_in: worksIn(v.countryCode, v.countryName) }))
         return deps.testnet && results.length === 0
           ? { results, note: "Testnet demo: only Bitrefill's test cards are sold. Try search_vouchers('test')." }
           : { results }
-      }))),
-    get_voucher: ({ voucher_id }: { voucher_id: string }) =>
+      })))),
+    get_voucher: handle(AGENT_TOOLS.get_voucher, ({ voucher_id }) =>
       run(Effect.zip(deps.bitrefill.voucher(voucher_id), deps.purchases.useBy(voucher_id)).pipe(Effect.map(([v, useBy]) => ({
         name: v.name,
         works_in: worksIn(v.countryCode, v.countryName),
@@ -313,8 +331,8 @@ export const makeAgent = (deps: {
         ...(v.tooSmall?.length
           ? { not_sold_under_50_cent_minimum: v.tooSmall.map((p) => ({ value: p.value, price: usd(p.priceMicroUsdc) })) }
           : {})
-      })))),
-    get_balance: () =>
+      }))))),
+    get_balance: handle(AGENT_TOOLS.get_balance, () =>
       run(Effect.all([account(accountId), deps.purchases.checkoutEmail(accountId)]).pipe(Effect.map(([a, e]) => ({
         ...(a
           ? {
@@ -343,8 +361,8 @@ export const makeAgent = (deps: {
             bitrefill_account_limits: `Basic account: ${BITREFILL_ACCOUNT_LIMITS.basic.orders} cards a day, ${usd(BITREFILL_ACCOUNT_LIMITS.basic.daily)} a day, ${usd(BITREFILL_ACCOUNT_LIMITS.basic.monthly)} a month. Verified with Bitrefill: ${BITREFILL_ACCOUNT_LIMITS.verified.orders} cards a day, ${usd(BITREFILL_ACCOUNT_LIMITS.verified.daily)} a day, ${usd(BITREFILL_ACCOUNT_LIMITS.verified.monthly)} a month. Bitrefill doesn't tell us which they are.`
           }
           : {})
-      })))),
-    quote: ({ voucher_id, value, mode }: { voucher_id: string; value: string; mode?: string }) =>
+      }))))),
+    quote: handle(AGENT_TOOLS.quote, ({ voucher_id, value, mode }) =>
       run(Effect.gen(function*() {
         const a = yield* account(accountId)
         const m = resolveMode(a, mode)
@@ -362,10 +380,9 @@ export const makeAgent = (deps: {
             : {}),
           ...(why ? { cannot_buy_yet: why } : {})
         }
-      })),
-    prepare_purchase: ({ cards }: { cards: ReadonlyArray<{ voucher_id: string; value: string; mode?: string }> }) =>
+      }))),
+    prepare_purchase: handle(AGENT_TOOLS.prepare_purchase, ({ cards }) =>
       run(Effect.gen(function*() {
-        if (!Array.isArray(cards) || cards.length === 0 || cards.length > MAX_CART) return { error: `List 1 to ${MAX_CART} cards.` }
         // Its Buy line would show the old address: the new one first, then the purchase.
         if (turn.offer && "email" in turn.offer) {
           return { error: "Their new card email isn't saved until they tap the button under your reply. Prepare the purchase again after that." }
@@ -438,13 +455,13 @@ export const makeAgent = (deps: {
             }
             : {})
         }
-      })),
-    deposit_address: ({ token, chain, amount, refund_address }: { token: string; chain: string; amount: number; refund_address?: string }) =>
+      }))),
+    deposit_address: handle(AGENT_TOOLS.deposit_address, ({ token, chain, amount, refund_address }) =>
       run(Effect.gen(function*() {
-        const usdc = Math.round(Number(amount) * 1e6)
+        const usdc = Math.round(amount * 1e6)
         if (!Number.isFinite(usdc) || usdc < MIN_DEPOSIT) return { error: "Deposits start at $1.00. Ask for at least that, and at least what they're short." }
-        const t = String(token ?? "").trim().toUpperCase()
-        const c = String(chain ?? "").trim().toLowerCase()
+        const t = token.trim().toUpperCase()
+        const c = chain.trim().toLowerCase()
         // Anything but USDC or USDT on Solana: a token 1Click swaps into USDC at the Deposit Address.
         const assets = (c === "solana" || c === "sol") && (t === "USDC" || t === "USDT") ? undefined : (yield* deps.topUp.assets).filter((a) => !a.swap)
         const asset = assets?.find((a) => a.symbol.toUpperCase() === t && (a.chain === c || chainName(a.chain).toLowerCase() === c))
@@ -458,7 +475,7 @@ export const makeAgent = (deps: {
         }
         if (asset) {
           const on = chainName(asset.chain)
-          const refundTo = String(refund_address ?? "").trim()
+          const refundTo = (refund_address ?? "").trim()
           if (!refundTo) {
             return { ask_first: `Ask for their own address on ${on}: 1Click sends the ${asset.symbol} back there if the swap fails. Then call deposit_address again with it as refund_address.` }
           }
@@ -491,13 +508,13 @@ export const makeAgent = (deps: {
         return {
           shown: `Under your reply the customer sees their Deposit Address and how much ${t} to send. Reply in one short line without the address${t === "USDT" ? `, and say USDT needs one tap in the app to move into their balance: ${deps.web}/wallet` : ""}.`
         }
-      })),
+      }))),
     // Saved only when it's in the message being answered; anything else goes back to the model as a refusal.
-    set_checkout_email: ({ email }: { email: string }) =>
-      !typedByCustomer(text, String(email ?? ""))
-        ? Promise.resolve({ error: "Not saved: that address isn't in the customer's latest message. Ask them to type their email, then save exactly what they typed." })
+    set_checkout_email: handle(AGENT_TOOLS.set_checkout_email, ({ email }) =>
+      !typedByCustomer(text, email)
+        ? Effect.succeed({ error: "Not saved: that address isn't in the customer's latest message. Ask them to type their email, then save exactly what they typed." })
         : run(Effect.gen(function*() {
-          const to = String(email).trim().toLowerCase()
+          const to = email.trim().toLowerCase()
           const now = yield* deps.purchases.checkoutEmail(accountId)
           // Replacing an address they gave repoints where their cards are emailed: the model may have been talked into
           // asking for this one, so it changes only when they tap a button showing both (ADR-0007). A first one is just saved.
@@ -508,8 +525,8 @@ export const makeAgent = (deps: {
             }
           }
           return { saved: (yield* deps.purchases.setCheckoutEmail(accountId, to)).email }
-        })),
-    recent_purchases: () =>
+        }))),
+    recent_purchases: handle(AGENT_TOOLS.recent_purchases, () =>
       run(deps.purchases.list(accountId, { limit: 5 }).pipe(Effect.map((page) => page.items.map((p) => ({
         voucher: `${p.voucherName} ${p.value}`,
         status: p.status,
@@ -521,7 +538,7 @@ export const makeAgent = (deps: {
         ...(p.status === "failed" && p.error ? { outcome: p.error } : {}),
         ...(p.refund && !p.refund.paidAt ? { refund_on_its_way: usd(p.refund.amount) } : {}),
         when: p.createdAt
-      })))))
+      }))))))
   })
 
   /**
@@ -530,9 +547,9 @@ export const makeAgent = (deps: {
    * the Checkout Email. `image` (a data URL) is a photo they sent, `text` its caption: the model reads it, but like a
    * forwarded message it's never `typed`.
    */
-  return async (accountId: string, history: Array<ChatCompletionMessageParam>, text: string, typed = text, image?: string) => {
+  return (accountId: string, history: Array<ChatCompletionMessageParam>, text: string, typed = text, image?: string) => Effect.gen(function*() {
     const turn: Turn = {}
-    const handlers: Record<string, (args: never) => Promise<unknown>> = tools(accountId, typed, turn)
+    const handlers: Record<string, (args: string) => Effect.Effect<unknown>> = tools(accountId, typed, turn)
     const asked: ChatCompletionMessageParam = image
       ? { role: "user", content: [...(text ? [{ type: "text" as const, text }] : []), { type: "image_url" as const, image_url: { url: image } }] }
       : { role: "user", content: text }
@@ -540,7 +557,7 @@ export const makeAgent = (deps: {
     // Signatures are checked alongside the tool loop and all awaited before anything reaches the customer.
     const signed: Array<Promise<boolean>> = []
     for (let step = 0; step < 6; step++) {
-      const { request, response, completion: res } = await complete(messages)
+      const { request, response, completion: res } = yield* complete(messages)
       signed.push(deps.verify(request, response, res.id))
       const u = res.usage
       if (u) console.log(`agent tokens: prompt ${u.prompt_tokens}, cached ${u.prompt_tokens_details?.cached_tokens ?? 0}, completion ${u.completion_tokens}`)
@@ -549,7 +566,7 @@ export const makeAgent = (deps: {
       messages.push(msg)
       const calls = (msg.tool_calls ?? []).filter((c) => c.type === "function")
       if (calls.length === 0) {
-        if (!(await Promise.all(signed)).every(Boolean)) {
+        if (!(yield* Effect.promise(() => Promise.all(signed))).every(Boolean)) {
           return { reply: "I couldn't prove that answer came from the secure enclave, so I didn't send it. Try again in a moment.", offer: undefined, deposit: undefined, history }
         }
         // The whole transcript, tool calls included: the next turn's prompt then starts with exactly
@@ -561,13 +578,12 @@ export const makeAgent = (deps: {
       }
       for (const c of calls) {
         const handler = handlers[c.function.name]
-        const args = JSON.parse(c.function.arguments || "{}")
-        const result = handler ? await handler(args as never) : { error: `Unknown tool ${c.function.name}` }
+        const result = handler ? yield* handler(c.function.arguments) : { error: `Unknown tool ${c.function.name}` }
         messages.push({ role: "tool", tool_call_id: c.id, content: JSON.stringify(result) })
       }
     }
     // A button prepared along the way still needs every step behind it verified.
-    const verified = (await Promise.all(signed)).every(Boolean)
+    const verified = (yield* Effect.promise(() => Promise.all(signed))).every(Boolean)
     return { reply: "Sorry, I couldn't finish that. Try asking again in a simpler way.", offer: verified ? turn.offer : undefined, deposit: verified ? turn.deposit : undefined, history: history }
-  }
+  })
 }

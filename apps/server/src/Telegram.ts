@@ -1,6 +1,7 @@
 import { AgentAttestation, MAX_CART, NewPurchase, NotFound, type Purchase, redemptionFields } from "@luckout/api"
 import { PublicKey } from "@solana/web3.js"
 import { Config, Context, Effect, FiberSet, Layer, Option, Redacted, Schedule } from "effect"
+import { FetchHttpClient, HttpClient } from "effect/http"
 import { SqlClient } from "effect/sql"
 import { Bot, GrammyError, InlineKeyboard } from "grammy"
 import type { PhotoSize } from "grammy/types"
@@ -512,8 +513,8 @@ export class Telegram extends Context.Service<Telegram, {
       }
 
       // grammY's handlers are Promises: they run their Effects in this layer's runtime (its services and logger), and
-      // shutdown interrupts whatever is still running.
-      const run = yield* FiberSet.makeRuntimePromise()
+      // shutdown interrupts whatever is still running. The Agent's turns call the model through its HttpClient.
+      const run = yield* FiberSet.makeRuntimePromise<HttpClient.HttpClient>()
       const db = <A>(e: Effect.Effect<A, unknown>) => run(Effect.orDie(e))
       const purchases = yield* Purchases
       const alerts = yield* Alerts
@@ -662,7 +663,7 @@ export class Telegram extends Context.Service<Telegram, {
         let failure: unknown
         // A forwarded message, or one sent through an inline bot, was written by someone else: the model
         // reads it, but it can't set the Checkout Email (ADR-0007). Nor can a photo: only its caption is typed.
-        const turn = await agent(accountId, history.get(ctx.chat.id)?.messages ?? [], ctx.message.text ?? ctx.message.caption ?? "", typedText(ctx.message), image).catch((e) => {
+        const turn = await run(agent(accountId, history.get(ctx.chat.id)?.messages ?? [], ctx.message.text ?? ctx.message.caption ?? "", typedText(ctx.message), image)).catch((e) => {
           failure = e
           console.error("agent error", e)
           return undefined
@@ -757,5 +758,5 @@ export class Telegram extends Context.Service<Telegram, {
       yield* Effect.logInfo("Telegram Agent is running")
       return Telegram.of({ status, unlink, attestation })
     })
-  )
+  ).pipe(Layer.provide(FetchHttpClient.layer))
 }
