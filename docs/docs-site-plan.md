@@ -23,7 +23,7 @@ URLs under `/docs`, with no chain names in the slugs, so the URLs survive the mo
 | | `/docs/buy/cart` | Up to 15 cards, one payment, each card its own purchase and Draw | |
 | | `/docs/buy/your-cards` | Where codes show, purchase statuses, Purchases, Used, expiry dates | |
 | Modes and cashback | `/docs/modes` | Normal, Lite, Classic, Jackpot: up-front price, odds, slabs, Lucky Amount and Cashback Cap in plain words | |
-| | `/docs/draw` | When the Draw runs, where its randomness comes from (with a mode's roll table), why nobody can retry it, Draw Proofs, sharing | Yes: ORAO randomness |
+| | `/docs/draw` | When the Draw runs, where its randomness comes from (with a mode's roll table), why nobody can retry it, Draw Proofs, sharing | Yes: MagicBlock randomness (ADR-0017) |
 | | `/docs/fairness` | The 105.6% promise, our only revenue, Live Average, Cashback Reserve, what the contract guarantees and what you trust us for. Links to `/fair` for live figures | Lightly |
 | Your money | `/docs/balance` | The Balance, Running Total, withdrawing per wallet, free actions (we pay the network fee) | Yes: no Relayer |
 | | `/docs/limits` | Spending Limits, Bitrefill's per-email limits, Connect Bitrefill | |
