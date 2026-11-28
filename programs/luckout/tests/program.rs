@@ -389,13 +389,19 @@ impl Env {
         // An answer comes in a later slot than its request.
         self.warp(0);
         let limit = Instruction { program_id: COMPUTE_BUDGET, accounts: vec![], data: [&[2u8][..], &300_000u32.to_le_bytes()].concat() };
-        let msg = Message::new_with_blockhash(&[limit, ix], Some(&ORACLE), &self.svm.latest_blockhash());
-        let tx = VersionedTransaction { signatures: vec![Default::default()], message: VersionedMessage::Legacy(msg) };
+        (self.send_unchecked(&[limit, ix], ORACLE), output)
+    }
+
+    /// A transaction `payer` pays and every signer "signs" without its key: only the test oracle's answers, and a
+    /// test that signs as MagicBlock's program would.
+    fn send_unchecked(&mut self, ixs: &[Instruction], payer: Pubkey) -> Sent {
+        let msg = Message::new_with_blockhash(ixs, Some(&payer), &self.svm.latest_blockhash());
+        let tx = VersionedTransaction { signatures: vec![Default::default(); msg.header.num_required_signatures as usize], message: VersionedMessage::Legacy(msg) };
         self.svm = std::mem::take(&mut self.svm).with_sigverify(false);
         let res = self.svm.send_transaction(tx);
         self.svm = std::mem::take(&mut self.svm).with_sigverify(true);
         self.svm.expire_blockhash();
-        (res, output)
+        res
     }
 
     fn answer(&mut self, checkout: &Pubkey, round: u8) -> litesvm::types::TransactionMetadata {
@@ -929,6 +935,8 @@ fn only_magicblocks_program_answers_with_a_proof_that_checks_and_only_once() {
     e.answer(&checkout, 0);
     let value = e.randomness(&checkout, 0).unwrap().value;
     assert_code(e.answer_with(&checkout, 0, false).0, REQUEST_NOT_FOUND);
+    // And our program would refuse a second value anyway, even signed as MagicBlock's program signs.
+    assert_fails(e.send_unchecked(&[store(luckout::VRF_IDENTITY)], ORACLE), LuckoutError::RandomnessFilled);
     assert_eq!(e.randomness(&checkout, 0).unwrap().value, value);
     // Another Checkout's or round's Randomness account doesn't finish this one's Draws.
     ok(e.admit(&alice, 1, vec![card(10 * USDC, Mode::Lucky(2))]));
