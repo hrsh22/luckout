@@ -1,6 +1,6 @@
 import { AgentAttestation, MAX_CART, NewPurchase, NotFound, type Purchase, redemptionFields } from "@luckout/api"
 import { PublicKey } from "@solana/web3.js"
-import { Config, Context, Effect, Layer, Option, Redacted, Schedule } from "effect"
+import { Config, Context, Effect, FiberSet, Layer, Option, Redacted, Schedule } from "effect"
 import { SqlClient } from "effect/sql"
 import { Bot, GrammyError, InlineKeyboard } from "grammy"
 import type { PhotoSize } from "grammy/types"
@@ -485,7 +485,6 @@ export class Telegram extends Context.Service<Telegram, {
       const testnet = (yield* Cluster) !== "mainnet"
 
       const bot = Option.isSome(token) ? new Bot(Redacted.value(token.value)) : undefined
-      const db = <A>(e: Effect.Effect<A, unknown>) => Effect.runPromise(Effect.orDie(e))
 
       const botName = bot ? yield* Effect.promise(() => bot.api.getMe().then((me) => me.username, () => undefined)) : undefined
       const botUrl = botName ? `https://t.me/${botName}` : undefined
@@ -512,6 +511,10 @@ export class Telegram extends Context.Service<Telegram, {
         yield* Effect.logWarning("NEAR_AI_API_KEY not set: the bot answers /start but can't chat")
       }
 
+      // grammY's handlers are Promises: they run their Effects in this layer's runtime (its services and logger), and
+      // shutdown interrupts whatever is still running.
+      const run = yield* FiberSet.makeRuntimePromise()
+      const db = <A>(e: Effect.Effect<A, unknown>) => run(Effect.orDie(e))
       const purchases = yield* Purchases
       const alerts = yield* Alerts
       const solana = yield* Solana
@@ -525,7 +528,7 @@ export class Telegram extends Context.Service<Telegram, {
       const signInFirst = `Welcome to Luckout. To buy from here, sign in at ${webOrigin} with Telegram; that links this chat. Then tell me what you'd like.`
       const offline = `The assistant is offline right now. You can still buy in the web app: ${webOrigin}/shop`
       const ai = Option.isSome(aiKey) ? { apiKey: Redacted.value(aiKey.value), baseURL: aiBase, model: aiModel } : undefined
-      const tee = ai && makeAttestation(ai, (message) => void Effect.runPromise(alerts.admin(message)))
+      const tee = ai && makeAttestation(ai, (message) => void run(alerts.admin(message)))
       if (tee) yield* Effect.promise(tee.refresh).pipe(Effect.repeat(Schedule.spaced("1 hour")), Effect.forkScoped)
       const agent = ai && tee
         ? makeAgent({
@@ -571,7 +574,7 @@ export class Telegram extends Context.Service<Telegram, {
         const lost = `I couldn't send all of your purchase details here. See them, and any codes, at ${webOrigin}/purchases`
         // Something unexpected: whether it went through is unknown, so send them to their purchases rather than say it failed.
         const unsure = `Something went wrong on my side, so I can't tell whether that went through. Check ${webOrigin}/purchases before buying again.`
-        const outcome = await Effect.runPromise(
+        const outcome = await run(
           (items.length === 1 ? Effect.map(purchases.create(w.accountId, items[0]!), (one) => [one]) : purchases.createCart(w.accountId, items)).pipe(
             Effect.match({
               onFailure: (e) => ({ cards: [[e.message]], notice: e.message }),
@@ -581,7 +584,7 @@ export class Telegram extends Context.Service<Telegram, {
           )
         )
         await deliver((text, other) => bot.api.sendMessage(w.chatId, text, other), outcome.cards, () =>
-          Effect.runPromise(alerts.customer(w.accountId, outcome.notice).pipe(Effect.repeat({ schedule: Schedule.spaced("30 seconds"), until: (sent) => sent, times: 3 }))))
+          run(alerts.customer(w.accountId, outcome.notice).pipe(Effect.repeat({ schedule: Schedule.spaced("30 seconds"), until: (sent) => sent, times: 3 }))))
       }
       const say = (chatId: string, text: string) =>
         Effect.promise(() => bot.api.sendMessage(chatId, text).then(() => undefined, (e) => void console.error("telegram notice failed:", describe(e))))
@@ -598,7 +601,7 @@ export class Telegram extends Context.Service<Telegram, {
       )
 
       const limits = messageLimits()
-      const balances = fundedCheck((accountId) => Effect.runPromise(Effect.map(balanceOf(accountId), (b) => b >= MIN_PRICE)))
+      const balances = fundedCheck((accountId) => run(Effect.map(balanceOf(accountId), (b) => b >= MIN_PRICE)))
       // Every few minutes, forget what can't matter any more: expired buttons, quiet chats, old counters.
       yield* Effect.sync(() => {
         const now = Date.now()
@@ -648,7 +651,7 @@ export class Telegram extends Context.Service<Telegram, {
         const funded = await balances.funded(accountId)
         const over = limits.model(accountId, ctx.from.id, funded)
         if (over === "bot") {
-          void Effect.runPromise(alerts.admin(
+          void run(alerts.admin(
             `The Telegram Agent had ${UNFUNDED_BOT_MESSAGES_PER_DAY} messages today from accounts with no Balance; they get no answers until 00:00 UTC (funded customers still do). If that's real use, raise UNFUNDED_BOT_MESSAGES_PER_DAY.`
           ))
         }
@@ -667,7 +670,7 @@ export class Telegram extends Context.Service<Telegram, {
         if (!turn) {
           // 402: the NEAR AI account has no credits or spending limit. Tell the customer plainly, and us.
           if ((failure as { status?: number })?.status === 402) {
-            void Effect.runPromise(alerts.admin("NEAR AI returned 402 (no credits or spending limit): the bot can't chat until credits are added at cloud.near.ai"))
+            void run(alerts.admin("NEAR AI returned 402 (no credits or spending limit): the bot can't chat until credits are added at cloud.near.ai"))
             return void ctx.reply(offline)
           }
           return void ctx.reply("Sorry, something went wrong on my side. Try again in a moment.")
@@ -719,13 +722,13 @@ export class Telegram extends Context.Service<Telegram, {
         const { offer, accountId } = tap.held
         if ("email" in offer) {
           await ctx.answerCallbackQuery()
-          return inChat(ctx.chat!.id, async () => void (await ctx.reply(await Effect.runPromise(replaceCheckoutEmail(purchases, accountId, offer.email)))))
+          return inChat(ctx.chat!.id, async () => void (await ctx.reply(await run(replaceCheckoutEmail(purchases, accountId, offer.email)))))
         }
         const total = offer.cards.reduce((s, c) => s + c.maxPrice, 0)
         const chatId = ctx.chat!.id
         // Short of money now: the tap waits for it until the quote expires (waitingRound). A Balance that can't be read
         // is tried as it is, and the program refuses what it can't cover.
-        const balance = await Effect.runPromise(balanceOf(accountId).pipe(Effect.orElseSucceed(() => undefined)))
+        const balance = await run(balanceOf(accountId).pipe(Effect.orElseSucceed(() => undefined)))
         if (balance !== undefined && balance < total) {
           const expiresAt = tap.held.quotedAt + QUOTE_TTL_MS
           await db(withSql(holdBuy({ id: id!, accountId, chatId, cards: offer.cards, expiresAt: new Date(expiresAt), balance })))
@@ -746,7 +749,7 @@ export class Telegram extends Context.Service<Telegram, {
         Effect.sync(() =>
           void bot.start({ drop_pending_updates: true }).catch((e) => {
             console.error("telegram polling stopped:", describe(e))
-            void Effect.runPromise(alerts.admin(`Telegram polling stopped (${describe(e)}): the bot answers no one until the server restarts`))
+            void run(alerts.admin(`Telegram polling stopped (${describe(e)}): the bot answers no one until the server restarts`))
           })
         ),
         () => Effect.promise(() => bot.stop())

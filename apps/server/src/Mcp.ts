@@ -1,5 +1,5 @@
 import { finalPrice, verifyCard } from "@luckout/api/draw"
-import { Config, Effect, Layer } from "effect"
+import { Config, Effect, FiberSet, Layer } from "effect"
 import { HttpRouter, HttpServerResponse } from "effect/http"
 import { MODES, modeName, usd, usdUp, worksIn } from "./Agent.ts"
 import { Bitrefill } from "./Bitrefill.ts"
@@ -84,10 +84,12 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
   const solana = yield* Solana
   const telegram = yield* Telegram
   const web = yield* Config.String("WEB_ORIGIN").pipe(Config.withDefault("http://localhost:3000"))
+  // The tools are Promises: their Effects run in this layer's runtime, and shutdown interrupts any still running.
+  const runtime = yield* FiberSet.makeRuntimePromise()
 
   // Same wording as the public catalog endpoints: upstream details (an RPC URL holds its key) stay in our logs.
   const run = async <A>(e: Effect.Effect<A, { message: string }>) => {
-    const r = await Effect.runPromise(Effect.match(e, {
+    const r = await runtime(Effect.match(e, {
       onFailure: (err) => ({ failed: "_tag" in err && err._tag === "SolanaUnavailable" ? "Solana isn't answering right now. Try again in a moment." : err.message }),
       onSuccess: (ok) => ({ ok })
     }))
@@ -171,7 +173,7 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
       inputSchema: { type: "object", properties: {} },
       run: async () => {
         const config = await run(solana.config)
-        const attested = await Effect.runPromise(telegram.attestation.pipe(Effect.orElseSucceed(() => undefined)))
+        const attested = await runtime(telegram.attestation.pipe(Effect.orElseSucceed(() => undefined)))
         const total = Number(config.lucky_amount_total)
         return {
           contract: solana.program.id.toBase58(),
