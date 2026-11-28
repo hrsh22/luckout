@@ -522,21 +522,22 @@ test("a guest card is debited onchain, paid once from the Pay Wallet and deliver
   assert.deepEqual(r.seen.used, { orders: 1, day: 10_000_000, month: 10_000_000 }, "what the email has used of a guest's limits")
 })
 
-test("a 15-card Lucky cart is admitted, paid and settled as one; its Draws finish once ORAO fills the request", async () => {
+test("a 15-card Lucky cart is admitted, paid and settled as one; the buy answers with the codes, and its Draws finish once ORAO fills the request", async () => {
   const w = world({ mode: { lucky: 1 }, real: true, guest: true, autoFill: false })
   const r = await w.run(Effect.gen(function*() {
     yield* withEmail("alice@example.com", w.alice.id)
     const sql = yield* SqlClient.SqlClient
-    const buying = yield* Effect.forkChild(w.cart(keys(15)))
-    yield* until(Effect.map(sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step = 'drawing'`, ([x]) => x!.n === 15), "every card drawing")
+    // ORAO hasn't filled the request yet: the buy still answers, every card delivered with its code, its Draw pending.
+    const placed = yield* w.cart(keys(15))
     const [co] = yield* sql<{ step: string; address: string }>`SELECT step, address FROM checkouts`
     const rounds = (yield* sql<{ round: number }>`SELECT round FROM purchases`).map((x) => x.round)
     const before = w.draws().length
     w.sw.fill(new PublicKey(co!.address), 0, RANDOMNESS)
-    const placed = yield* Fiber.join(buying)
+    yield* until(Effect.map(sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step = 'settled'`, ([x]) => x!.n === 15), "every Draw finished")
     const rows = yield* sql<{ step: string; draw: { cashback: string; round: number } }>`SELECT step, draw FROM purchases ORDER BY position`
     return { co: co!, rounds, before, placed, rows }
   }))
+  assert.deepEqual(r.placed.map((p) => [p.status, !!p.redemption, !!p.draw]), Array(15).fill(["delivered", true, false]), "answered with the codes, before the Draws")
   assert.equal(r.co.step, "draw", "settled, the checkout waits on its Draws")
   assert.deepEqual(r.rounds, Array(15).fill(0), "one request for every card")
   assert.equal(r.before, 0, "no Draw before ORAO filled it")
@@ -637,7 +638,9 @@ test("a request ORAO hasn't filled after an hour is asked again, and its Draw fi
     yield* until(Effect.sync(() => w.checkout(address)?.rounds === 2), "a second request")
     const moved = w.checkout(address)!.cards[0]!.round
     w.sw.fill(address, 1, RANDOMNESS)
+    // The buy answered once the card was delivered; its Draw finishes after.
     const p = yield* Fiber.join(buying)
+    yield* stepIs("settled")
     const [row] = yield* sql<{ step: string; draw: { round: number; request: string } }>`SELECT step, draw FROM purchases`
     return { address, moved, p, row: row! }
   }))
@@ -673,7 +676,10 @@ test("a Draw someone else finished first is recorded from their transaction, wit
         program: program.id
       }, { round: 0 })
     ], [])
-    const p = yield* Fiber.join(buying)
+    const answered = yield* Fiber.join(buying)
+    yield* stepIs("settled")
+    // The buy answered before the Draw; the customer's page reads it again.
+    const p = yield* Effect.flatMap(Purchases, (s) => s.get(w.alice.id, answered.id))
     const [row] = yield* sql<{ step: string; draw: { finish: string } }>`SELECT step, draw FROM purchases`
     return { address, finish, p, row: row! }
   }))

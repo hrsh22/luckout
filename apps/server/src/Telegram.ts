@@ -324,7 +324,9 @@ export const purchaseLines = (p: Purchase, web: string): Array<string> => {
   const lines = [
     `${p.voucherName} ${p.value} is yours.`,
     !p.draw
-      ? `You paid ${usdUp(paid)}.`
+      ? typeof p.mode === "object"
+        ? `You paid ${usdUp(p.maxPrice ?? paid)}. Your Draw is running on Solana; I'll message you its result in about half a minute.`
+        : `You paid ${usdUp(paid)}.`
       : p.draw.cashback === 0
       ? `No cashback this time: you paid ${usdUp(paid)}.`
       : `${paid === 0 ? "100% off!" : `${usd(p.draw.cashback)} cashback!`} You paid ${usdUp(paid)}${diff < 0 ? `, ${usd(-diff)} less than the price` : diff > 0 ? `, ${usd(diff)} above the price` : ", exactly the price"}.`,

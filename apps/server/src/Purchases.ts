@@ -15,7 +15,7 @@ import {
 } from "@luckout/api"
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token"
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js"
-import { Cause, Config, Context, Effect, Fiber, FiberSet, Layer, Option, Schedule, Semaphore } from "effect"
+import { Cause, Config, Context, Deferred, Effect, Fiber, FiberSet, Layer, Option, Schedule, Semaphore } from "effect"
 import { SqlClient } from "effect/sql"
 import { createHmac, randomUUID } from "node:crypto"
 import { Alerts } from "./Alerts.ts"
@@ -1129,8 +1129,11 @@ export class Purchases extends Context.Service<Purchases, {
       /** One card's line in a message about how it ended; undefined while it's still on its way. */
       const ended = (row: Row) => {
         const what = `${row.voucher_name} ${row.package_value}`
+        const cashback = row.draw ? Number(row.draw.cashback ?? 0) : undefined
         return row.step === "settled"
-          ? `Your ${what} is ready.`
+          ? cashback === undefined
+            ? `Your ${what} is ready.`
+            : `Your ${what}'s Draw: ${cashback > 0 ? `${usd(cashback)} cashback, in your Luckout balance now.` : "no cashback this time."}`
           : row.step === "failed"
           ? row.refund_pending && !row.refund_paid_at
             ? `Your ${what} couldn't be delivered. ${refundWords(row).replace("your balance", "your Luckout balance")} We'll tell you when it lands.`
@@ -1162,7 +1165,12 @@ export class Purchases extends Context.Service<Purchases, {
       /** Keeps why a try failed on the checkout, so giving up can say it (giveUp). Not a step: updated_at stays. */
       const lastFailure = (id: string, message: string) =>
         sql`UPDATE checkouts SET error = ${message} WHERE id = ${id}`.pipe(Effect.asVoid, Effect.catchCause(() => Effect.void))
-      const advance = (id: string, resumed: boolean, notifyAfter = resumed) =>
+      /**
+       * Runs checkout `id`'s steps until it waits or is done. `delivered`, if given, is completed once every card is
+       * delivered or refunded (the checkout reaches its Draws or is done), so a buy can answer while ORAO's randomness,
+       * about half a minute, is still on its way.
+       */
+      const advance = (id: string, resumed: boolean, notifyAfter = resumed, delivered?: Deferred.Deferred<void>) =>
         Effect.suspend(() => {
           // Another run has this checkout: leave it, and leave its guard alone. Only the run that set the
           // guard clears it; a caller turned away here once cleared it, and the next one started a second run.
@@ -1170,7 +1178,10 @@ export class Purchases extends Context.Service<Purchases, {
           running.add(id)
           return Effect.gen(function*() {
             let first = true
-            while (yield* Effect.flatMap(loadCheckout(id), (co) => step(co, resumed && first))) first = false
+            const reached = (co: CheckoutRow) =>
+              delivered && (co.step === "draw" || co.step === "done") ? Deferred.succeed(delivered, undefined) : Effect.void
+            while (yield* Effect.flatMap(loadCheckout(id), (co) => Effect.andThen(reached(co), step(co, resumed && first)))) first = false
+            if (delivered) yield* Effect.flatMap(loadCheckout(id), reached)
             if (notifyAfter) yield* notify(id)
           }).pipe(
             Effect.catch((e: Unknown) => Effect.andThen(Effect.logWarning(`checkout ${id} paused: ${e.message}`), lastFailure(id, e.message))),
@@ -1550,14 +1561,19 @@ export class Purchases extends Context.Service<Purchases, {
       })
 
       /**
-       * Starts a checkout's run. A guest checkout can take over a minute (the payment, then Bitrefill), and Cloudflare
-       * drops a request at 100 s: stop waiting at requestWait and answer "pending". The run carries on; the web follows
-       * it, and Telegram hears when it ends.
+       * Starts a checkout's run and answers once its cards are delivered (or refunded): a Lucky card's Draw waits for
+       * ORAO's randomness, about half a minute, and the web shows the code meanwhile and follows the Draw. A guest checkout
+       * can take over a minute (the payment, then Bitrefill), and Cloudflare drops a request at 100 s: stop waiting at
+       * requestWait and answer "pending". The run carries on; the web follows it, and Telegram hears when it ends.
        */
       const run = (checkoutId: string) =>
         Effect.gen(function*() {
-          const fiber = yield* FiberSet.run(workflows, advance(checkoutId, false))
-          if (Option.isNone(yield* Fiber.join(fiber).pipe(Effect.timeoutOption(requestWait)))) {
+          const delivered = yield* Deferred.make<void>()
+          const fiber = yield* FiberSet.run(workflows, advance(checkoutId, false, false, delivered))
+          const answered = Effect.raceFirst(Fiber.join(fiber), Deferred.await(delivered))
+          const timedOut = Option.isNone(yield* answered.pipe(Effect.timeoutOption(requestWait)))
+          // Still running once we answer (its Draws, or a slow guest card): tell Telegram how it ended.
+          if (timedOut || fiber.pollUnsafe() === undefined) {
             yield* FiberSet.run(workflows, Effect.andThen(Fiber.await(fiber), notify(checkoutId)).pipe(Effect.ignore))
           }
         })
