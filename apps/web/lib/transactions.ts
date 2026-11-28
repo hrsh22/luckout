@@ -31,7 +31,7 @@ export function useSubmitPrepared() {
   const { signTransaction } = useSignTransaction()
   return useCallback(async (prepared: Pick<PreparedTransaction, "transaction" | "token">, signer = accountId) => {
     const wallet = wallets.find((w) => w.address === signer)
-    if (!wallet) throw new Error(signer === accountId ? "Your Luckout wallet is still loading. Try again in a moment." : `Connect the wallet ${signer} first.`)
+    if (!wallet) throw new Error(signer === accountId ? "Your wallet is still loading. Try again." : `Connect the wallet ${signer} first.`)
     const { signedTransaction } = await signTransaction({
       transaction: fromBase64(prepared.transaction),
       wallet,

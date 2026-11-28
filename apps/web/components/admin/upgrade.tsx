@@ -58,7 +58,7 @@ export function UpgradeSheet({ open, onClose, owner }: { open: boolean; onClose:
       open={open}
       onOpenChange={(o) => !o && onClose()}
       title="Upgrade the program"
-      description="Paste the buffer holding the new build. Before signing, check its hash against the one in CI's program-build summary for the release commit, and pause first so pending Draws can finish."
+      description="Pause first. Check the hash against CI's program-build summary before signing."
     >
       <div className="flex flex-col gap-5">
         <label className="flex flex-col gap-1.5">
@@ -73,9 +73,9 @@ export function UpgradeSheet({ open, onClose, owner }: { open: boolean; onClose:
             <dt className="text-muted">Running now</dt>
             <dd className="font-mono break-all text-muted">{b.program.hash}</dd>
             <dt className="text-muted">Size</dt>
-            <dd>{b.size.toLocaleString()} bytes, of {b.program.room.toLocaleString()} the program has room for</dd>
+            <dd>{b.size.toLocaleString()} of {b.program.room.toLocaleString()} bytes</dd>
             <dt className="text-muted">Signs</dt>
-            <dd>{b.program.upgradeAuthority ? shortAccount(b.program.upgradeAuthority) : "nobody"}, the upgrade authority</dd>
+            <dd>{b.program.upgradeAuthority ? shortAccount(b.program.upgradeAuthority) : "nobody"} (upgrade authority)</dd>
           </dl>
         )}
         {!b

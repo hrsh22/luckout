@@ -197,7 +197,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       // Only a sign-in someone tapped gets an answer; Privy's quiet page-load check stays quiet.
       if (!pending.current) return
       const closed = code === "exited_auth_flow"
-      finish({ message: closed ? "You closed the sign-in window. Nothing was shared." : `Sign-in didn't finish (${code}). Try again.`, cancelled: closed })
+      finish({ message: closed ? "Sign-in cancelled." : `Sign-in didn't finish (${code}). Try again.`, cancelled: closed })
     }
   })
 

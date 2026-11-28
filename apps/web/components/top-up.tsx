@@ -40,7 +40,7 @@ const PLACEHOLDERS: Record<string, string> = { eth: "0x…", arb: "0x…", base:
 export const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
 
 export const copy = (text: string, what: string) =>
-  navigator.clipboard.writeText(text).then(() => toast.success(`${what} copied`), () => toast.error("Couldn't copy. Select it and copy it instead."))
+  navigator.clipboard.writeText(text).then(() => toast.success(`${what} copied`), () => toast.error("Couldn't copy. Select and copy it."))
 
 /** An address to copy, or to scan from a phone wallet or an exchange app. `qr` is what the code holds, if not the address. */
 export function AddressBox({ address, qr = address, memo, label, size = 136 }: {
@@ -94,8 +94,7 @@ function Preview({ q, stale, error }: { q: TopUpQuote | undefined; stale: boolea
         <span>You send <b>≈ {tokenAmount(q.amountInFormatted, q.symbol, "up")} {q.symbol}</b> on {chain}</span>
       </p>
       <p className="text-sm text-muted">
-        In your balance about {Math.max(1, Math.ceil(q.timeEstimateSeconds / 60))} min after it arrives · {chain} network fee:{" "}
-        {FEES[q.chain] ?? "set by your wallet or exchange"}, paid by the sender
+        ~{Math.max(1, Math.ceil(q.timeEstimateSeconds / 60))} min · {chain} fee {FEES[q.chain] ?? "set by your wallet"}, paid by you
       </p>
     </div>
   )
@@ -105,7 +104,7 @@ function Preview({ q, stale, error }: { q: TopUpQuote | undefined; stale: boolea
 const stepOf = (status: string) => (status === "PROCESSING" ? 1 : status === "SUCCESS" ? 3 : 0)
 
 function Steps({ at, minutes }: { at: number; minutes: number }) {
-  const steps = ["Your transfer arrives", `Converted to USDC, usually in about ${minutes} min`, "In your balance a minute later"]
+  const steps = ["Transfer arrives", `Converted to USDC (~${minutes} min)`, "In your balance"]
   return (
     <ol className="flex flex-col gap-1.5" aria-label="Top-up progress">
       {steps.map((s, i) => (
@@ -172,7 +171,7 @@ export function TopUp({ need, onContinue }: { need?: number | undefined; onConti
   return (
     <div className="flex flex-col gap-4">
       {cluster !== "mainnet" && (
-        <p role="note" className="rounded-2xl bg-warn-soft p-3 text-sm text-warn">This is {cluster}: prices work, but deposit addresses are given out on mainnet only.</p>
+        <p role="note" className="rounded-2xl bg-warn-soft p-3 text-sm text-warn">{cluster}: prices only, deposit addresses on mainnet.</p>
       )}
       <AmountField label="USDC to receive" value={amount} onChange={setAmount} picks={topUpPicks(need)} />
       <div className="flex flex-col gap-2">
@@ -185,7 +184,7 @@ export function TopUp({ need, onContinue }: { need?: number | undefined; onConti
       </div>
       {asset && (
         <div className="flex flex-col gap-2">
-          <label htmlFor="refund-to" className="text-sm font-semibold text-muted">Your address on {chain}, for refunds</label>
+          <label htmlFor="refund-to" className="text-sm font-semibold text-muted">Refund address on {chain}</label>
           <input
             id="refund-to"
             className="field font-mono text-sm"
@@ -196,15 +195,12 @@ export function TopUp({ need, onContinue }: { need?: number | undefined; onConti
             autoComplete="off"
             autoCapitalize="off"
           />
-          <p className="text-sm text-muted">
-            If the swap can't finish (too little arrives, or too late), 1Click sends the money back to this address, not to whoever sent it. So
-            you can pay from an exchange, but give an address you control on {chain}.
-          </p>
+          <p className="text-sm text-muted">If the swap fails, money returns here, not to the sender. Use an address you control.</p>
         </div>
       )}
       {micro >= 1_000_000 && asset && refundTo.trim() && <Preview q={dataOf(preview.result)} stale={preview.result.waiting} error={failure(preview.result)} />}
       <Button size="lg" loading={busy} disabled={busy || !asset || !(micro >= 1_000_000) || !refundTo.trim()} onClick={getAddress}>
-        Get the deposit address
+        Get deposit address
       </Button>
       {error && <p role="alert" className="text-sm font-medium text-bad">{error}</p>}
     </div>
@@ -233,29 +229,29 @@ function Quoted({ quote, asset, onAgain, onContinue }: { quote: TopUpQuote; asse
   return (
     <div className="flex flex-col gap-4 rounded-[1.5rem] bg-soft p-5 text-sm">
       <p className="text-base">
-        Send <b>{send} {quote.symbol}</b> on <b>{chain}</b> to this address before <b>{by}</b>, and get about <b>{usd(quote.usdcOut)}</b> in your balance.
+        Send <b>{send} {quote.symbol}</b> on <b>{chain}</b> before <b>{by}</b> for about <b>{usd(quote.usdcOut)}</b>.
       </p>
       <AddressBox address={quote.depositAddress} memo={quote.depositMemo} label={`QR code of 1Click's deposit address on ${chain}`} />
       <Button variant="light" size="sm" className="self-start" onClick={() => copy(send, "Amount")}><Copy />Copy amount</Button>
       <ul className="flex list-disc flex-col gap-1.5 pl-5 text-ink-soft">
-        <li>Only {quote.symbol} on {chain}. Another token or network can't be swapped.</li>
-        <li>More is fine: everything that arrives is swapped and lands in your balance, so add a little for an exchange's withdrawal fee.</li>
-        {min && <li>At least {tokenAmount(min, quote.symbol, "up")} {quote.symbol} must arrive. Less waits for the rest until {by}, then goes back to your refund address.</li>}
-        <li>Refunds go to <span className="font-mono break-all">{quote.refundTo}</span> on {chain}.</li>
+        <li>Only {quote.symbol} on {chain}. Anything else can't be swapped.</li>
+        <li>More is fine: all of it is swapped. Add a little for exchange fees.</li>
+        {min && <li>At least {tokenAmount(min, quote.symbol, "up")} {quote.symbol} by {by}, or it's refunded.</li>}
+        <li>Refunds to <span className="font-mono break-all">{quote.refundTo}</span></li>
       </ul>
       {status === "REFUNDED" || status === "FAILED"
-        ? <p className="font-medium text-warn">It didn't go through: 1Click sent it back to your refund address on {chain}.</p>
+        ? <p className="font-medium text-warn">Didn't go through: refunded to your {chain} address.</p>
         : status === "INCOMPLETE_DEPOSIT"
-        ? <p className="font-medium text-warn">1Click got part of it. Send the rest to the same address before {by}, or what arrived goes back to your refund address.</p>
+        ? <p className="font-medium text-warn">Only part arrived. Send the rest before {by}, or it's refunded.</p>
         : <Steps at={stepOf(status)} minutes={Math.max(1, Math.ceil(quote.timeEstimateSeconds / 60))} />}
       {!done && (
         <div className="flex flex-col gap-2 rounded-2xl bg-white p-3">
-          <p>No need to wait here: once 1Click has it, it lands in your balance by itself. Wallet shows where it is.</p>
+          <p>No need to wait: it lands by itself. Track it in Wallet.</p>
           {onContinue && <Button size="sm" className="self-start" onClick={onContinue}>Continue</Button>}
         </div>
       )}
       <Button variant={done ? "primary" : "ghost"} size="sm" className="self-start" onClick={onAgain}>
-        {done ? "Top up again" : "Start a different Top-Up"}
+        {done ? "Top up again" : "New Top-Up"}
       </Button>
     </div>
   )

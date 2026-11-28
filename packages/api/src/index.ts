@@ -853,10 +853,26 @@ export class AdminPurchase extends Schema.Class<AdminPurchase>("AdminPurchase")(
   updatedAt: Schema.String
 }) {}
 
+/** Something a customer linked in Privy: a way they sign in (email, google, telegram, an outside wallet like Phantom…). */
+export class AdminLogin extends Schema.Class<AdminLogin>("AdminLogin")({
+  /** Privy's type without "_oauth": email, google, apple, telegram, twitter, discord, phone, wallet… */
+  kind: Schema.String,
+  /** The address, @username, phone number or wallet address. */
+  value: Schema.String,
+  /** A name, or the wallet app (phantom). */
+  detail: Schema.optional(Schema.String)
+}) {}
+
 /** One customer as the admin's Users page lists it. `balance` is missing when the chain didn't answer. */
 export class AdminUser extends Schema.Class<AdminUser>("AdminUser")({
   accountId: Schema.String,
   firstSeen: Schema.String,
+  /** From their latest sign-in: their Privy user, what they've linked, and what they signed up with (known only for
+   * people whose Privy account was new when they first signed in here). */
+  privyId: Schema.optional(Schema.String),
+  logins: Schema.Array(AdminLogin),
+  createdWith: Schema.optional(AdminLogin),
+  lastSignIn: Schema.optional(Schema.String),
   balance: Schema.optional(MicroUsdc),
   perPurchaseLimit: Schema.optional(Schema.String),
   dailyLimit: Schema.optional(Schema.String),

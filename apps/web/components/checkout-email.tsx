@@ -51,8 +51,7 @@ export function CheckoutEmailForm({ label = "Save", onSaved, titled = false }: {
         ? <p role="alert" className="text-sm font-medium text-bad">{errorMessage(failure(save.result))}</p>
         : (
           <p className="text-sm text-muted">
-            Each card and its receipt are emailed here too. A throwaway address is fine.{" "}
-            <HelpLink href="/docs/sign-in#your-email-for-cards">Why we ask</HelpLink>
+            Cards are emailed here too. <HelpLink href="/docs/sign-in#your-email-for-cards">Why we ask</HelpLink>
           </p>
         )}
     </form>
@@ -78,13 +77,13 @@ export function BitrefillAccount() {
     finishing.current = true
     window.history.replaceState(null, "", window.location.pathname)
     if (outcome !== "finish") {
-      toast.error("Couldn't connect Bitrefill", { description: "Nothing changed. Try again in a moment." })
+      toast.error("Couldn't connect Bitrefill", { description: "Try again in a moment." })
       return
     }
     setBusy(true)
     mutate({ checkoutEmail: [] }, (c) => c.purchases.finishBitrefill({ payload: { code: q.get("code") ?? "", state: q.get("state") ?? "" } }), token).then(
       () => {
-        toast.success("Bitrefill connected", { description: "Your cards are now bought on your Bitrefill account." })
+        toast.success("Bitrefill connected")
       },
       (e) => toast.error("Couldn't connect Bitrefill", { description: errorMessage(e) })
     ).finally(() => setBusy(false))
@@ -115,11 +114,9 @@ export function BitrefillAccount() {
     <div className="card flex flex-col gap-4 p-6 sm:flex-row sm:items-center">
       <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-gold-soft text-gold-ink"><KeyRound /></span>
       <div className="min-w-0 flex-1">
-        <p className="font-display text-xl font-extrabold">{connected ? "Connected" : "Connect Bitrefill to raise your limits"}</p>
+        <p className="font-display text-xl font-extrabold">{connected ? "Connected" : "Raise your limits"}</p>
         <p className="text-[15px] text-ink-soft">
-          {connected
-            ? "Cards are bought on your Bitrefill account, under its limits. We still pay for every card."
-            : "Buy under your own Bitrefill account's higher limits. We still pay for every card."}{" "}
+          {connected ? "Cards are bought on your Bitrefill account." : "Buy under your Bitrefill account's limits."}{" "}
           <HelpLink href="/docs/limits#connect-bitrefill">How it works</HelpLink>
         </p>
       </div>
@@ -161,7 +158,6 @@ export function BitrefillLimits() {
       <div className="card flex flex-col gap-5 p-6">
         <div>
           <p className="font-display text-xl font-extrabold">Bitrefill's limits for your email</p>
-          <p className="text-[15px] text-ink-soft">A card that would go over is stopped before you pay.</p>
         </div>
         <div className="grid gap-5 sm:grid-cols-3">
           <Meter label="Cards, last 24 hours" used={used.orders} of={GUEST_LIMITS.orders} text={`${used.orders} of ${GUEST_LIMITS.orders}`} />
@@ -169,21 +165,20 @@ export function BitrefillLimits() {
           <Meter label="Spent, last 30 days" used={used.month} of={GUEST_LIMITS.monthly} text={`${usd(used.month)} of ${whole(GUEST_LIMITS.monthly)}`} />
         </div>
         <p className="text-sm text-muted">
-          Cards you buy on Bitrefill itself with this email count too. <HelpLink href="/docs/limits#bitrefills-limits">About these limits</HelpLink>
+          <HelpLink href="/docs/limits#bitrefills-limits">About these limits</HelpLink>
         </p>
       </div>
     )
   }
   if (!checkout?.bitrefill) return null
   const levels = [
-    { name: "Basic account", note: "Until you verify your identity", ...BITREFILL_ACCOUNT_LIMITS.basic },
-    { name: "Verified account", note: "After Bitrefill checks your ID", ...BITREFILL_ACCOUNT_LIMITS.verified }
+    { name: "Basic", note: "Unverified", ...BITREFILL_ACCOUNT_LIMITS.basic },
+    { name: "Verified", note: "ID checked", ...BITREFILL_ACCOUNT_LIMITS.verified }
   ]
   return (
     <div className="card flex flex-col gap-5 p-6">
       <div>
         <p className="font-display text-xl font-extrabold">Your Bitrefill account's limits</p>
-        <p className="text-[15px] text-ink-soft">Bitrefill doesn't share your account's level, so both are shown.</p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {levels.map((l) => (
@@ -200,7 +195,7 @@ export function BitrefillLimits() {
         ))}
       </div>
       <p className="text-sm text-muted">
-        <a className="underline underline-offset-2" href="https://www.bitrefill.com/account/verification" target="_blank" rel="noreferrer">Verify your account</a> on Bitrefill to move up.
+        <a className="underline underline-offset-2" href="https://www.bitrefill.com/account/verification" target="_blank" rel="noreferrer">Verify on Bitrefill</a> to move up.
       </p>
     </div>
   )

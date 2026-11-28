@@ -71,7 +71,7 @@ export function OddsGrid() {
             <Spacers used={outcomes.length} />
           </ul>
           <p className="rounded-2xl p-4 text-[15px]" style={{ background: pal.soft, color: pal.ink }}>
-            Each pays {m.premiumBps / 100}% extra up front, and every one of them gets the card. All modes average 105.6% of the price.
+            All pay +{m.premiumBps / 100}% up front. All get the card.
           </p>
         </div>
       </figure>

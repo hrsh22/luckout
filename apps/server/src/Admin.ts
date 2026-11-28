@@ -2,6 +2,7 @@ import {
   ADMIN_LIST_LIMIT,
   AdminBuffer,
   AdminInvalid,
+  AdminLogin,
   AdminOverview,
   AdminPurchase,
   AdminUser,
@@ -16,7 +17,7 @@ import {
 } from "@luckout/api"
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token"
 import { PublicKey, SYSVAR_CLOCK_PUBKEY, SYSVAR_RENT_PUBKEY, TransactionInstruction } from "@solana/web3.js"
-import { Config, Context, Effect, Layer } from "effect"
+import { Config, Context, Effect, Layer, Option } from "effect"
 import { createHash } from "node:crypto"
 import { SqlClient } from "effect/sql"
 import { Alerts } from "./Alerts.ts"
@@ -24,6 +25,7 @@ import { Bitrefill } from "./Bitrefill.ts"
 import { LOW_LINES } from "./Monitor.ts"
 import { GUEST_COUNTED_AT, OPEN_STEPS, PAYING_LIMITS, payingUse, retryPurchase, retryStep } from "./Purchases.ts"
 import { Sales } from "./Sales.ts"
+import { SealKey, unsealWith } from "./Seal.ts"
 import { isSignature, maxCashback } from "./Program.ts"
 import { type RawAccount, Solana } from "./Solana.ts"
 
@@ -98,6 +100,16 @@ export class Admin extends Context.Service<Admin, {
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
       const solana = yield* Solana
+      const sealKey = yield* SealKey
+      /** A sealed login list (Auth.ts); nothing if it's missing or can't be opened. */
+      const unsealed = <A>(aad: string, sealed: string | null): A | undefined => {
+        if (!sealed || Option.isNone(sealKey)) return undefined
+        try {
+          return unsealWith(sealKey.value, aad, sealed) as A
+        } catch {
+          return undefined
+        }
+      }
       const sales = yield* Sales
       const alerts = yield* Alerts
       const bitrefill = yield* Bitrefill
@@ -333,8 +345,12 @@ export class Admin extends Context.Service<Admin, {
           last_purchase_at: Date | string | null
           checkout_email: boolean
           bitrefill_connected: boolean
+          privy_id: string | null
+          logins: string | null
+          created_with: string | null
+          last_sign_in: Date | string | null
         }>`
-          SELECT k.account_id, k.first_seen, t.telegram_name, (e.account_id IS NOT NULL) AS checkout_email,
+          SELECT k.account_id, k.first_seen, k.privy_id, k.logins, k.created_with, k.last_sign_in, t.telegram_name, (e.account_id IS NOT NULL) AS checkout_email,
                  (b.account_id IS NOT NULL) AS bitrefill_connected,
                  count(p.id)::int AS purchases,
                  count(p.id) FILTER (WHERE p.step = 'settled')::int AS delivered,
@@ -347,7 +363,7 @@ export class Admin extends Context.Service<Admin, {
           LEFT JOIN telegram_links t ON t.account_id = k.account_id
           LEFT JOIN checkout_emails e ON e.account_id = k.account_id
           LEFT JOIN bitrefill_connections b ON b.account_id = k.account_id
-          GROUP BY k.account_id, k.first_seen, k.onchain, t.telegram_name, e.account_id, b.account_id
+          GROUP BY k.account_id, t.telegram_name, e.account_id, b.account_id
           -- Buyers first, then accounts the contract knows, then the newest sign-ups: signing in is free, so
           -- sign-ups that never deposited can't crowd the rest out.
           ORDER BY max(p.created_at) DESC NULLS LAST, k.onchain DESC, k.first_seen DESC
@@ -359,9 +375,14 @@ export class Admin extends Context.Service<Admin, {
           ), { concurrency: 8 })
         return rows.map((r, i) => {
           const a = accounts[i]
+          const createdWith = unsealed<AdminLogin>(`created-with:${r.account_id}`, r.created_with)
           return new AdminUser({
             accountId: r.account_id,
             firstSeen: new Date(r.first_seen).toISOString(),
+            ...(r.privy_id ? { privyId: r.privy_id } : {}),
+            logins: (unsealed<ReadonlyArray<AdminLogin>>(`logins:${r.account_id}`, r.logins) ?? []).map((l) => new AdminLogin(l)),
+            ...(createdWith ? { createdWith: new AdminLogin(createdWith) } : {}),
+            ...(r.last_sign_in ? { lastSignIn: new Date(r.last_sign_in).toISOString() } : {}),
             // null from the contract: never deposited, so nothing held.
             ...(a === null ? { balance: 0 } : a ? { balance: Number(a.balance), perPurchaseLimit: a.per_purchase_limit, dailyLimit: a.daily_limit } : {}),
             ...(r.telegram_name ? { telegram: r.telegram_name } : {}),

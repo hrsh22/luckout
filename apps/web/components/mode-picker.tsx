@@ -83,7 +83,7 @@ export function ModePicker({ value, onChange, price, savedDefault, saving, compa
               {m.premiumBps === 0
                 ? price ? `Pay ${usdUp(example)}, exactly the price` : "Exactly the price, no Draw"
                 : usedUp
-                ? "No cashback right now: the Cashback Reserve is used up."
+                ? "No cashback right now: reserve used up"
                 : price && quote ? `Pay ${usdUp(quote.maxPrice)} now, ${extra}` : `${extra} up front`}
             </span>
             <span className={`mt-auto ${compact ? "pt-2" : "pt-4"}`}>

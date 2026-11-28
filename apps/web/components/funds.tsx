@@ -32,7 +32,7 @@ export function AddFundsSheet({ open, onOpenChange, need, tab = "solana" }: {
       open={open}
       onOpenChange={onOpenChange}
       title="Add funds"
-      description={need ? `You need ${usdUp(need)} more for this card.` : "Your balance pays for cards. Withdraw what you don't spend any time."}
+      description={need ? `You need ${usdUp(need)} more for this card.` : undefined}
     >
       <AddFundsPanel key={`${need ?? 0}-${tab}`} need={need} tab={tab} onDone={(ok) => ok && onOpenChange(false)} onContinue={() => onOpenChange(false)} />
     </Sheet>
@@ -88,9 +88,7 @@ export function AddFundsPanel({ need, onDone, onContinue, tab: first = "solana" 
         </div>
       )}
       {approved && tab === "chain" ? <TopUp need={need} onContinue={onContinue} /> : <DepositPanel need={need} onContinue={onContinue} />}
-      <p className="text-sm text-muted">
-        <HelpLink href="/docs/add-funds">Every way to add funds</HelpLink>, with what each costs.
-      </p>
+      <p className="text-sm text-muted"><HelpLink href="/docs/add-funds">All ways to add funds</HelpLink></p>
     </div>
   )
 }
@@ -143,21 +141,14 @@ export function DepositPanel({ need, onContinue }: { need?: number | undefined; 
       <div className="flex flex-col gap-4">
         {account
           ? (
-            <p>
-              Your Deposit Address lost its approval for Luckout: another app replaced it. Until you approve again, what you send there waits
-              at the address, still yours.
-            </p>
+            <p>Another app replaced your Deposit Address's approval. Until you approve again, deposits wait there, still yours.</p>
           )
           : (
-            <>
-              <p>
-                One tap sets up your <b>Deposit Address</b>: your own Solana address, where USDC from any exchange or wallet moves into your
-                balance by itself. The program lets it go into your balance and nowhere else.
-              </p>
-              <p className="text-sm text-muted">It also opens your Luckout account, on {modeName(mode)} as your default mode. No fee: Luckout pays it.</p>
-            </>
+            <p>
+              One tap sets up your <b>Deposit Address</b>, your own Solana address. Default mode: {modeName(mode)}. No fee.
+            </p>
           )}
-        {d.waiting > 0 && <p className="text-sm font-medium">{usd(d.waiting)} USDC is at the address already: it moves into your balance once you approve.</p>}
+        {d.waiting > 0 && <p className="text-sm font-medium">{usd(d.waiting)} USDC is waiting there: it moves in once you approve.</p>}
         <Button size="lg" className="self-start" loading={busy === "approve"} disabled={!!busy} onClick={() => void approve()}>
           {account ? "Approve it again" : "Set up deposits"}
         </Button>
@@ -169,39 +160,37 @@ export function DepositPanel({ need, onContinue }: { need?: number | undefined; 
   return (
     <div className="flex flex-col gap-4">
       <p>
-        Send USDC or USDT <b>on Solana</b> to your Deposit Address, from any exchange or wallet.
-        {need ? <> This card needs at least <b>{usdUp(Math.max(need, 1_000_000))}</b>.</> : null}
+        Send USDC or USDT <b>on Solana</b>.
+        {need ? <> At least <b>{usdUp(Math.max(need, 1_000_000))}</b> for this card.</> : null}
       </p>
       <AddressBox address={d.address} qr={usdcMint ? solanaPayUri(d.address, usdcMint) : d.address} label="QR code of your Deposit Address" />
       <ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm text-ink-soft">
-        <li>USDC lands in your balance by itself, in a minute or two. Less than 1 USDC waits here until more arrives.</li>
-        <li>USDT takes one tap here once it arrives{assets.some((a) => a.swap && a.symbol === "ORE") ? ", and so does ORE" : ""}.</li>
-        <li>On an exchange, pick the Solana network. USDC on another network doesn't arrive here: use From another chain.</li>
-        <li>A wallet app that scans the code opens a USDC transfer; on an exchange, paste the address.</li>
+        <li>USDC lands by itself in a minute or two. Minimum 1 USDC.</li>
+        <li>USDT{assets.some((a) => a.swap && a.symbol === "ORE") ? " or ORE" : ""} needs one tap here once it arrives.</li>
+        <li>Solana network only. Other networks: use From another chain.</li>
       </ul>
 
       {d.waiting >= 1_000_000
         ? (
           <p className="flex items-center gap-2 rounded-2xl bg-soft p-3 text-sm font-medium" aria-live="polite">
             <LoaderCircle size={16} className="shrink-0 animate-spin" aria-hidden="true" />
-            {usd(d.waiting)} USDC has arrived and is moving into your balance.
+            {usd(d.waiting)} USDC arrived, moving into your balance.
           </p>
         )
         : d.waiting > 0 && (
           <p className="rounded-2xl bg-soft p-3 text-sm" aria-live="polite">
-            {usd(d.waiting)} USDC is here, under the 1 USDC minimum: it moves into your balance once more arrives.
+            {usd(d.waiting)} USDC is here, under the 1 USDC minimum. It moves in once more arrives.
           </p>
         )}
 
       {taps.map((t) => (
         <div key={t.held.assetId} className="flex flex-col gap-2 rounded-2xl bg-gold-soft p-4 text-gold-ink">
           <p>
-            <b>{t.amount} {t.held.symbol}</b> is at your Deposit Address{t.usd !== undefined ? `, worth about ${usd(Math.floor(t.usd * 1e6))}` : ""}.
+            <b>{t.amount} {t.held.symbol}</b> arrived{t.usd !== undefined ? ` (about ${usd(Math.floor(t.usd * 1e6))})` : ""}.
           </p>
           {t.enough
             ? (
               <>
-                <p className="text-sm">One tap swaps all of it into USDC through Jupiter and puts it in your balance, in one transaction. Luckout pays the fee.</p>
                 <Button
                   size="sm"
                   variant="light"
@@ -210,17 +199,17 @@ export function DepositPanel({ need, onContinue }: { need?: number | undefined; 
                   disabled={!!busy}
                   onClick={() => void after(t.held.assetId, () => actions.swap(t.held))}
                 >
-                  Swap it into my balance
+                  Swap to USDC
                 </Button>
               </>
             )
-            : <p className="text-sm">That's under $1 of {t.held.symbol}, the smallest swap. Send a little more to swap it.</p>}
+            : <p className="text-sm">Under the $1 minimum swap. Send a little more.</p>}
         </div>
       ))}
 
       {onContinue && (
         <div className="flex flex-col gap-2 rounded-2xl bg-soft p-3 text-sm">
-          <p>Sent it, or sending it later? No need to wait here: it lands in your balance by itself.</p>
+          <p>No need to wait: it lands by itself.</p>
           <Button size="sm" className="self-start" onClick={onContinue}>Continue</Button>
         </div>
       )}
@@ -247,7 +236,7 @@ export function WithdrawSheet({ open, onOpenChange }: { open: boolean; onOpenCha
       open={open}
       onOpenChange={onOpenChange}
       title="Withdraw"
-      description="USDC goes to any Solana address: a wallet of yours, or an exchange's USDC deposit address on Solana. Money locked in a purchase in progress stays until it finishes."
+      description="USDC to any Solana address, a wallet or an exchange."
     >
       <div className="flex flex-col gap-4">
         <AmountField
@@ -264,14 +253,14 @@ export function WithdrawSheet({ open, onOpenChange }: { open: boolean; onOpenCha
             value={to}
             onChange={(e) => setTo(e.target.value)}
             aria-invalid={!!problem}
-            placeholder="Your wallet or exchange address on Solana"
+            placeholder="Solana address"
             spellCheck={false}
             autoComplete="off"
             autoCapitalize="off"
           />
           {problem
             ? <p role="alert" className="text-sm font-medium text-bad">{problem}</p>
-            : <p className="text-sm text-muted">Sent as USDC on Solana. Check the address: a transfer can't be undone. No fee: Luckout pays it.</p>}
+            : <p className="text-sm text-muted">Check the address: transfers can't be undone. No fee.</p>}
         </div>
         <Button
           size="lg"

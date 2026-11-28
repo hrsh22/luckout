@@ -10,6 +10,7 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { test } from "node:test"
 import { Auth, AuthorizationLive, dropCookie, sessionToken, startSession } from "./Auth.ts"
+import { unsealWith } from "./Seal.ts"
 import { DbMemory } from "./Db.ts"
 import { edge } from "./Edge.ts"
 import { IDL_PROGRAM_ID } from "./Program.ts"
@@ -29,6 +30,7 @@ process.env.WEB_ORIGIN = "https://luckout.test"
 process.env.CORS_ORIGINS = "https://www.luckout.test"
 process.env.SOLANA_CLUSTER = "localnet"
 process.env.PRIVY_APP_ID = APP
+process.env.REDEMPTION_KEY = "11".repeat(32)
 process.env.PRIVY_JWKS_URL = `http://127.0.0.1:${(jwks.address() as AddressInfo).port}/jwks.json`
 
 const layer = Auth.layer.pipe(Layer.provideMerge(DbMemory))
@@ -43,9 +45,9 @@ const jwt = (claims: object, o: { key?: KeyObject; kid?: string; alg?: string } 
 const claims = (sub: string, extra: object = {}) => ({ iss: "privy.io", aud: APP, sub, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 3600, ...extra })
 const solanaWallet = (address: string) => ({ type: "wallet", address, chain_type: "solana", wallet_client_type: "privy" })
 /** Both tokens for a customer whose Privy wallet is `wallet`, with whatever else they linked. */
-const tokens = (wallet: string, linked: ReadonlyArray<object> = [], sub = `did:privy:${wallet}`) => ({
+const tokens = (wallet: string, linked: ReadonlyArray<object> = [], sub = `did:privy:${wallet}`, extra: object = {}) => ({
   accessToken: jwt(claims(sub)),
-  identityToken: jwt(claims(sub, { linked_accounts: JSON.stringify([solanaWallet(wallet), ...linked]) }))
+  identityToken: jwt(claims(sub, { linked_accounts: JSON.stringify([solanaWallet(wallet), ...linked]), ...extra }))
 })
 
 const ALICE = "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV"
@@ -69,6 +71,39 @@ test("Privy's tokens sign the customer in as their Privy Solana wallet", () =>
     assert.equal((yield* auth.privy(tokens(ALICE, [phantom]))).accountId, ALICE)
     // Google's email stands in when there's no email login.
     assert.equal((yield* auth.privy(tokens(ALICE, [{ type: "google_oauth", email: "a@gmail.com" }]))).linked.email, "a@gmail.com")
+  })))
+
+test("a sign-in keeps what the customer linked in Privy, sealed, and what a new Privy user signed up with", () =>
+  run(Effect.gen(function*() {
+    const auth = yield* Auth
+    const sql = yield* SqlClient.SqlClient
+    const now = Math.floor(Date.now() / 1000)
+    const key = Buffer.from(process.env.REDEMPTION_KEY!, "hex")
+    const row = (account: string) =>
+      sql<{ privy_id: string | null; logins: string | null; created_with: string | null }>`
+        SELECT privy_id, logins, created_with FROM known_accounts WHERE account_id = ${account}`.pipe(Effect.map(([r]) => r!))
+    const google = { type: "google_oauth", email: "a@gmail.com", name: "Alice", subject: "g1", lv: now }
+    const tg = { type: "telegram", telegram_user_id: "42", username: "alice_tg", first_name: "Alice", lv: now - 60 }
+    const phantom = { type: "wallet", address: DAVE, chain_type: "solana", wallet_client_type: "phantom", lv: now - 120 }
+    // A Privy user made just now: the login they used (the newest) is what they signed up with.
+    yield* auth.privy(tokens(ALICE, [tg, phantom, google], undefined, { cr: String(now) }))
+    let r = yield* row(ALICE)
+    assert.equal(r.privy_id, `did:privy:${ALICE}`)
+    assert.ok(!r.logins!.includes("gmail"), "sealed: no email in the clear")
+    assert.deepEqual(unsealWith(key, `logins:${ALICE}`, r.logins!), [
+      { kind: "google", value: "a@gmail.com", detail: "Alice" },
+      { kind: "telegram", value: "@alice_tg", detail: "Alice" },
+      { kind: "wallet", value: DAVE, detail: "phantom" }
+    ])
+    assert.deepEqual(unsealWith(key, `created-with:${ALICE}`, r.created_with!), { kind: "google", value: "a@gmail.com", detail: "Alice" })
+    // Later sign-ins update the list but never what they signed up with.
+    yield* auth.privy(tokens(ALICE, [{ ...tg, lv: now + 5 }, google], undefined, { cr: String(now) }))
+    r = yield* row(ALICE)
+    assert.equal((unsealWith(key, `logins:${ALICE}`, r.logins!) as Array<{ kind: string }>)[0]?.kind, "telegram")
+    assert.equal((unsealWith(key, `created-with:${ALICE}`, r.created_with!) as { kind: string }).kind, "google")
+    // A Privy user made a day ago, seen here for the first time: what they signed up with isn't known.
+    yield* auth.privy(tokens(DAVE, [{ type: "email", address: "dave@example.com", lv: now }], undefined, { cr: String(now - 86_400) }))
+    assert.equal((yield* row(DAVE)).created_with, null)
   })))
 
 test("a token Privy didn't sign, for another app, expired or about someone else is refused", () =>

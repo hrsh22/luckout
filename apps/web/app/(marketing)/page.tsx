@@ -14,44 +14,20 @@ export const revalidate = 60
 const EXAMPLE = 20_000_000
 
 const STEPS = [
-  { title: "Add USDC", body: "Send USDC or USDT on Solana to your own deposit address, from an exchange or any wallet, or pay from another chain. Withdraw what you don't spend.", bg: "#E2F4FF" },
-  { title: "Pick a card and a mode", body: "Pay exactly the price, or a little more up front for a chance at cashback. You see every outcome before you buy.", bg: "#EEE8FF" },
-  { title: "Get the code, then the Draw", body: "We buy the card from Bitrefill, our supplier, and the code usually arrives within a minute. Then the Draw runs on Solana and any cashback lands in your balance.", bg: "#FFF3CF" }
+  { title: "Add USDC", body: "From any wallet or exchange. Withdraw anytime.", bg: "#E2F4FF" },
+  { title: "Pick a card and a mode", body: "Pay the price, or a little more for a shot at cashback.", bg: "#EEE8FF" },
+  { title: "Get the code, then the Draw", body: "Code in about a minute. Cashback lands in your balance.", bg: "#FFF3CF" }
 ]
 
 // Each answer ends in a link to the docs page with the rest (`more`).
 const FAQ = [
-  {
-    q: "Do I always get the card?",
-    a: "Yes. The Draw only decides how much cashback you get. If Bitrefill can't deliver, the whole amount returns to your balance and there's no Draw.",
-    more: "/docs/refunds"
-  },
-  { q: "Is Luckout part of Bitrefill?", a: "No. Bitrefill is only where we source the gift cards. Luckout isn't affiliated with Bitrefill.", more: "/docs#where-the-cards-come-from" },
-  {
-    q: "How does Luckout make money?",
-    a: "Every lucky mode is built so that, across many purchases, buyers pay 105.6% of the price on average. That 5.6% is our only revenue. Normal purchases cost exactly the price.",
-    more: "/docs/fairness"
-  },
-  {
-    more: "/docs/balance",
-    q: "Where is my money while it's in Luckout?",
-    a: "In the Luckout program on Solana, credited to your account, not in a company wallet. You can withdraw anything not locked in a purchase at any time. If we ever neither deliver nor cancel a purchase, you can take the full amount back yourself after 24 hours."
-  },
-  {
-    more: "/docs/draw",
-    q: "How random is the Draw?",
-    a: "Once your card's delivery is confirmed, the program asks MagicBlock's verifiable random function for a value, which arrives about a second later with a proof the program checks on Solana. Neither we nor you choose it, and once it's in, the result is fixed: anyone can finish the Draw, and only once. Each card gets its own value, so cards bought together are independent. Only MagicBlock could force a new value, by never answering, and the Cashback Cap limits what any one Draw can pay."
-  },
-  {
-    q: "Can the Telegram bot spend my money?",
-    a: "Only when you tap its Buy button, and never above the per-purchase and daily limits you set. The program enforces those limits on every purchase, whoever submits it.",
-    more: "/docs/telegram/safety"
-  },
-  {
-    q: "Which wallets work?",
-    a: "You don't need one. Sign in with email, Google, Telegram or a Solana wallet like Phantom, and Privy gives you a Solana wallet of your own. You can export its key whenever you like. Luckout pays the network fee for your deposits, withdrawals and settings, so you never need SOL.",
-    more: "/docs/sign-in"
-  }
+  { q: "Do I always get the card?", a: "Yes. The Draw only sets your cashback. If a card can't be delivered, you get it all back.", more: "/docs/refunds" },
+  { q: "Is Luckout part of Bitrefill?", a: "No. We source cards from Bitrefill, but Luckout isn't affiliated with Bitrefill.", more: "/docs#where-the-cards-come-from" },
+  { q: "How does Luckout make money?", a: "Lucky modes average 105.6% of the price. That 5.6% is our only revenue.", more: "/docs/fairness" },
+  { q: "Where is my money?", a: "In the Luckout program on Solana, under your account. Withdraw anytime.", more: "/docs/balance" },
+  { q: "How random is the Draw?", a: "MagicBlock's verifiable randomness, checked on Solana after delivery. Nobody can pick or retry it, us included.", more: "/docs/draw" },
+  { q: "Can the Telegram bot spend my money?", a: "Only when you tap Buy, and never above your limits.", more: "/docs/telegram/safety" },
+  { q: "Do I need a wallet?", a: "No. Sign in with email, Google, Telegram or Phantom and you get one. We pay the network fees.", more: "/docs/sign-in" }
 ]
 
 export default async function Home() {
@@ -69,8 +45,7 @@ export default async function Home() {
         <div>
           <h1 className="font-display text-[56px] leading-[0.93] font-extrabold tracking-[-0.03em] sm:text-[80px] lg:text-[88px]">Checkout, but lucky.</h1>
           <p className="mt-7 max-w-[44ch] text-lg text-ink-soft">
-            Gift cards from thousands of brands around the world, paid in USDC. Pay the price, or add a little for a fair chance at
-            cashback, sometimes all of it. Either way, the card is yours.
+            Gift cards from thousands of brands, paid in USDC. Add a little for a shot at cashback. You always get the card.
           </p>
           <div className="mt-9 flex flex-wrap gap-3">
             <Link href="/shop" className={buttonVariants({ size: "lg" })}>Open the shop</Link>
@@ -99,10 +74,7 @@ export default async function Home() {
 
       <section id="modes" className="relative mx-auto max-w-[1240px] scroll-mt-28 px-6 pt-24 sm:px-10">
         <h2 className="font-display text-5xl font-extrabold tracking-[-0.03em] sm:text-[56px]">Four ways to pay</h2>
-        <p className="mt-3 max-w-[60ch] text-lg text-ink-soft">
-          For a $20 card. Lucky modes cost more up front and pay cashback in fixed slabs. Any cashback leaves you below the price, but the
-          most likely result is no cashback.
-        </p>
+        <p className="mt-3 max-w-[60ch] text-lg text-ink-soft">A $20 card in each mode. Most lucky buys get no cashback.</p>
         <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {MODES.map((m) => {
             const p = modePalette(m.mode)
@@ -120,7 +92,7 @@ export default async function Home() {
                 <p className="opacity-75">{m.premiumBps ? `up front, +${m.premiumBps / 100}%` : "exactly the price"}</p>
                 <div className="mt-auto pt-6 text-[15px]">
                   {m.premiumBps === 0
-                    ? <p className="opacity-80">No Draw, no cashback. The card at its price.</p>
+                    ? <p className="opacity-80">No Draw. Just the price.</p>
                     : (
                       <>
                         <p><b>{cashbackChanceBps(m) / 100}%</b> get cashback</p>
@@ -145,9 +117,7 @@ export default async function Home() {
           <div className="relative grid gap-12 lg:grid-cols-[1fr_1.2fr]">
             <div>
               <h2 className="font-display text-5xl leading-none font-extrabold tracking-[-0.03em] sm:text-[56px]">Built to be checked, not trusted.</h2>
-              <p className="mt-4 max-w-[44ch] text-lg text-white/70">
-                Your balance, your limits and every Draw live in a program on Solana. This is what lucky buyers have actually paid so far.
-              </p>
+              <p className="mt-4 max-w-[44ch] text-lg text-white/70">What lucky buyers have actually paid, live from Solana.</p>
               <p className="font-display mt-8 text-7xl font-extrabold text-gold">{avg === undefined ? "105.6%" : `${avg.toFixed(1)}%`}</p>
               <p className="text-white/70">
                 {avg === undefined ? "promised average, for every mode" : `of the price, on average, over ${stats!.luckySettled} Draws. Promised: 105.6%.`}
@@ -156,7 +126,7 @@ export default async function Home() {
             </div>
             <ul className="grid gap-4 sm:grid-cols-2">
               <Point icon={ShieldCheck} title="Every Draw is public">
-                The program records each Draw's randomness and roll. Anyone can recompute a Draw in their browser.
+                Recompute any Draw in your browser.
                 {EXAMPLE_DRAW_HREF && (
                   <>
                     {" "}
@@ -164,11 +134,9 @@ export default async function Home() {
                   </>
                 )}
               </Point>
-              <Point icon={Repeat2} title="Nobody can retry a Draw">
-                Delivery is confirmed first. Then MagicBlock supplies the randomness, with a proof checked on Solana, and once it's in, the result is fixed, even for us.
-              </Point>
-              <Point icon={Lock} title="Cashback is covered first">Each lucky purchase locks what its biggest possible cashback would cost, so the money is there whatever the result.</Point>
-              <Point icon={SlidersHorizontal} title="Limits you set">The program caps every purchase at your per-purchase and daily limits, including the ones the Telegram bot makes.</Point>
+              <Point icon={Repeat2} title="Nobody can retry a Draw">Randomness comes after delivery, and the result is final, even for us.</Point>
+              <Point icon={Lock} title="Cashback is covered first">Each lucky buy locks its biggest possible cashback up front.</Point>
+              <Point icon={SlidersHorizontal} title="Limits you set">Every purchase stays within your limits, the bot's too.</Point>
             </ul>
           </div>
         </div>
@@ -177,16 +145,13 @@ export default async function Home() {
       <section className="relative mx-auto grid max-w-[1240px] items-center gap-12 px-6 pt-24 sm:px-10 lg:grid-cols-2">
         <div>
           <h2 className="font-display text-5xl font-extrabold tracking-[-0.03em] sm:text-[56px]">Or just ask in Telegram.</h2>
-          <p className="mt-4 max-w-[46ch] text-lg text-ink-soft">
-            Connect Telegram from your wallet page and the Luckout bot can search, quote and prepare purchases for you. Nothing is bought
-            until you tap the button, and codes arrive in your private chat.
-          </p>
+          <p className="mt-4 max-w-[46ch] text-lg text-ink-soft">The bot finds and quotes cards. Nothing is bought until you tap Buy.</p>
           <Link href="/wallet" className={`${buttonVariants({ variant: "light", size: "lg" })} mt-7`}>Connect Telegram</Link>
         </div>
         <div className="flex flex-col gap-3 rounded-[2.25rem] bg-sky-soft p-6 text-[15px] sm:p-8" aria-label="Example chat with the Luckout bot">
           <p className="self-end rounded-3xl rounded-br-md bg-ink px-4 py-2.5 text-white">A $10 Steam card, Classic</p>
           <div className="flex max-w-[88%] flex-col gap-3 rounded-3xl rounded-bl-md bg-white px-4 py-3 shadow-card">
-            <p>Steam $10: price $10.00. On Classic you pay $12.00 now, and 40% of the time you get cashback, from 20% to all of it.</p>
+            <p>Steam $10 on Classic: $12.00 now, 40% chance of cashback, up to all of it.</p>
             <div className="grid grid-cols-2 gap-2 text-sm font-semibold">
               <span className="rounded-full bg-soft px-3 py-2 text-center">Buy for $12.00</span>
               <span className="rounded-full bg-soft px-3 py-2 text-center">Cancel</span>
@@ -220,7 +185,7 @@ export default async function Home() {
           <div className="blob -top-24 -right-10 size-80 bg-white opacity-50" aria-hidden="true" />
           <div className="relative text-gold-ink">
             <h2 className="max-w-[14em] font-display text-5xl leading-none font-extrabold tracking-[-0.03em] sm:text-[60px]">Your next card could be 100% off.</h2>
-            <p className="mt-4 text-lg opacity-80">Sign in with email, Google, Telegram or a Solana wallet, and choose how you like to pay. It takes a minute.</p>
+            <p className="mt-4 text-lg opacity-80">Email, Google, Telegram or a wallet. It takes a minute.</p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Link href="/welcome" className={buttonVariants({ size: "lg" })}>Create your account</Link>
               <Link href="/shop" className={buttonVariants({ size: "lg", variant: "onColor" })}>Browse cards first</Link>

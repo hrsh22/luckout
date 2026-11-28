@@ -201,7 +201,7 @@ function SignOutEverywhere({ open, onOpenChange }: { open: boolean; onOpenChange
       open={open}
       onOpenChange={onOpenChange}
       title="Sign out everywhere?"
-      description="Every device signed in to this account is signed out, this one included. Your balance and purchases stay as they are."
+      description="Including this one. Your balance and purchases stay."
     >
       <div className="flex flex-col gap-2">
         <Button size="lg" variant="danger" loading={busy} onClick={async () => {
@@ -230,8 +230,8 @@ const landed = (t: Transfer, toWallet: () => void) => {
   const amount = usd(t.usdc)
   const look = { id: t.depositAddress, action: { label: "Wallet", onClick: toWallet } }
   // Delivered to their Deposit Address, from where the server moves it into the Balance within a couple of minutes.
-  if (t.phase === "done") toast.success(`Your ${amount} top-up arrived`, { id: t.depositAddress, description: "It moves into your balance in a minute or two." })
-  else if (t.phase === "refunded") toast.error(`Your ${amount} top-up didn't go through`, { ...look, description: "1Click sent it back. Wallet shows where it is." })
+  if (t.phase === "done") toast.success(`Your ${amount} top-up arrived`, { id: t.depositAddress, description: "In your balance in a minute or two." })
+  else if (t.phase === "refunded") toast.error(`Your ${amount} top-up didn't go through`, { ...look, description: "Refunded to your refund address." })
 }
 
 /** "+$2.50" while a top-up is on its way into the balance, so it never looks like it vanished. */

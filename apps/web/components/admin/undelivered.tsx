@@ -64,13 +64,13 @@ export function UndeliveredList({ cards }: { cards: ReadonlyArray<UndeliveredCar
       <div>
         <p className="font-semibold">Paid, not delivered</p>
         <p className="mt-1 text-sm text-muted">
-          Invoices we paid where Bitrefill didn't deliver a card. The server watches the Pay Wallet for each refund and marks it when it arrives. None after {REFUND_DUE_DAYS} days? Ask Bitrefill support (<a href={RUNBOOK} target="_blank" rel="noreferrer" className="underline underline-offset-2">how</a>).
+          Refunds are marked when they reach the Pay Wallet. None after {REFUND_DUE_DAYS} days? Ask Bitrefill (<a href={RUNBOOK} target="_blank" rel="noreferrer" className="underline underline-offset-2">how</a>).
         </p>
       </div>
       {invoices.length === 0
         ? (
           <p className="flex items-center gap-3 rounded-[1.5rem] bg-good-soft p-5 font-medium text-good">
-            <Check size={20} aria-hidden="true" />Bitrefill delivered every card we paid for.
+            <Check size={20} aria-hidden="true" />Every paid card was delivered.
           </p>
         )
         : (
@@ -120,7 +120,7 @@ export function UndeliveredList({ cards }: { cards: ReadonlyArray<UndeliveredCar
         open={!!marking}
         onClose={() => setMarking(undefined)}
         title="Bitrefill's refund received"
-        description={`Paste the transaction that brought Bitrefill's refund for invoice ${marking?.invoiceId ?? ""} to the Pay Wallet. This only records it: no money moves.`}
+        description={`The transaction that brought invoice ${marking?.invoiceId ?? ""}'s refund to the Pay Wallet. Only records it; no money moves.`}
         label="Transaction signature"
         save={() => "Mark it received"}
         onSave={async (tx) => {

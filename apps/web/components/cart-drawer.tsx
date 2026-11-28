@@ -47,7 +47,7 @@ export function CartDrawer() {
           {lines.length === 0
             ? (
               <div className="flex flex-col items-start gap-4 px-6 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-                <p className="text-ink-soft">Nothing here yet. Pick a card and an amount, then Add to cart.</p>
+                <p className="text-ink-soft">Nothing here yet.</p>
                 <Link href="/shop" onClick={closeCart} className={buttonVariants({ size: "lg" })}>Find a card</Link>
               </div>
             )
@@ -80,7 +80,7 @@ export function CartDrawer() {
                     <span className="text-ink-soft">You pay</span>
                     <span className="font-display text-3xl font-extrabold">{quotes ? <Money micro={totals(quotes).pay} up /> : <span className="skeleton inline-block h-8 w-24 rounded-full align-middle" />}</span>
                   </div>
-                  {room === 0 && <p className="text-sm text-muted">That's a full cart: 15 cards is the most one checkout holds.</p>}
+                  {room === 0 && <p className="text-sm text-muted">Cart full: 15 cards at most.</p>}
                   <Link href="/cart" onClick={closeCart} className={buttonVariants({ size: "lg" })}>Checkout</Link>
                   <Dialog.Close className={buttonVariants({ variant: "ghost" })}>Keep shopping</Dialog.Close>
                 </div>

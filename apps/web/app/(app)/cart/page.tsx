@@ -13,7 +13,6 @@ import { pricedLines, totals } from "@/lib/checkout-terms"
 import { cartCents, usdCents, usdUp } from "@/lib/format"
 import { MODES, modeSlug } from "@/lib/modes"
 import { modePalette } from "@/lib/palette"
-import { MAX_CART } from "@luckout/api"
 import { ArrowLeft, ShieldCheck, Trash2 } from "lucide-react"
 import Link from "next/link"
 import { useRef } from "react"
@@ -47,16 +46,12 @@ export default function Cart() {
         </Link>
         {count > 0 && <ClearCart disabled={checkout.result.waiting} />}
       </div>
-      <div>
-        <h1 className="font-display text-5xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">Your cart</h1>
-        <p className="mt-3 text-lg text-ink-soft">{count > 0 ? `${cards(count)}, bought in one go.` : `Up to ${MAX_CART} cards, bought in one go.`}</p>
-      </div>
+      <h1 className="font-display text-5xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">Your cart</h1>
 
       {lines.length === 0
         ? (
           <div className="card flex flex-col items-start gap-4 p-8 sm:p-10">
             <p className="font-display text-3xl font-extrabold">Your cart is empty</p>
-            <p className="max-w-md text-ink-soft">Pick a card, an amount and how many, then Add to cart.</p>
             <Link href="/shop" className={buttonVariants({ size: "lg" })}>Find a card</Link>
           </div>
         )
@@ -123,7 +118,7 @@ export default function Cart() {
                 </div>
                 {q && t.extra > 0 && (
                   <div className="flex justify-between gap-3">
-                    <dt className="text-ink-soft">For a chance at cashback</dt>
+                    <dt className="text-ink-soft">Chance at cashback</dt>
                     <dd className="tabular-nums">+{usdCents(extraCents!)}</dd>
                   </div>
                 )}
@@ -151,8 +146,7 @@ export default function Cart() {
                   />
                 )}
               <ul className="flex flex-col gap-2 text-sm text-muted">
-                <li className="flex gap-2"><ShieldCheck size={16} className="mt-0.5 shrink-0" />One payment from your balance. Every card is its own purchase{t.extra > 0 ? ", each Lucky one with its own Draw" : ""}.</li>
-                <li className="flex gap-2"><ShieldCheck size={16} className="mt-0.5 shrink-0" />A card that can't be delivered goes back to your balance in full.</li>
+                <li className="flex gap-2"><ShieldCheck size={16} className="mt-0.5 shrink-0" />A card that isn't delivered is refunded in full.</li>
               </ul>
             </aside>
           </div>
