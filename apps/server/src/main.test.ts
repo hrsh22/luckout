@@ -1,6 +1,6 @@
 import { NodeHttpServer } from "@effect/platform-node"
 import { BitrefillUnavailable, CatalogApi, DrawProof, ProgramInfo, SystemApi } from "@luckout/api"
-import { verifyCard } from "@luckout/api/draw"
+import { sha256, unhex, verifyCard } from "@luckout/api/draw"
 import { Cause, Effect, Layer, Schema } from "effect"
 import { SqlClient } from "effect/sql"
 import { MODES } from "../../web/lib/modes.ts"
@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url"
 import { Keypair, PublicKey } from "@solana/web3.js"
 import { Bitrefill, NO_SUCH_VOUCHER } from "./Bitrefill.ts"
 import { CatalogHandlers, readProgram, SystemHandlers } from "./main.ts"
-import { base58, lucky, ORAO_NETWORK_STATE, ORAO_VRF, oraoRequest, oraoTreasury } from "./Program.ts"
+import { base58, lucky, VRF_ORACLE } from "./Program.ts"
 import { Purchases } from "./Purchases.ts"
 import { Sales } from "./Sales.ts"
 import { Chain, checkKeys, SolanaUnavailable } from "./Solana.ts"
@@ -135,7 +135,7 @@ test("the program's public state: its Game Versions are the web app's mode table
   assert.equal(p.reserve.locked, 0)
   const { fixed, reserveBps } = p.reserve.cashbackCap
   assert.equal(p.reserve.maxCashback, Math.min(fixed ?? Infinity, Math.floor(p.reserve.free * reserveBps / 10_000)))
-  assert.equal(p.minLuckyCheckout, 2_500_000)
+  assert.equal(p.minLuckyCheckout, 500_000, "any Lucky card can be bought")
   assert.deepEqual(p.stats, { luckySettled: 0, luckyAmountTotal: 0, luckyPaidTotal: 0 })
 })
 
@@ -169,9 +169,10 @@ test("/program needs no sign-in, and every visitor shares one read for 30 second
   }
 })
 
-// A Draw Proof from the real program on LiteSVM: two Classic cards admitted, delivered, settled, filled and finished.
+// A Draw Proof from the real program on LiteSVM: two Classic cards admitted, delivered, settled, answered and finished.
 const USDC = 1_000_000n
-const RANDOMNESS = Buffer.from(Array.from({ length: 64 }, (_, i) => (i * 37 + 11) % 256))
+/** The VRF output MagicBlock's oracle answers with. */
+const OUTPUT = Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 37 + 11) % 256))
 
 const finishedDraw = () => {
   const world = solanaWorld()
@@ -185,8 +186,7 @@ const finishedDraw = () => {
   world.send([
     p.instruction("admit", { operator: world.operator.publicKey, payer: world.feePayer.publicKey, config: p.config, customer, checkout }, { number: 0n, cards: [card, card] })
   ], [world.operator])
-  const state = Effect.runSync(world.chain.accounts([ORAO_NETWORK_STATE]))[0]!
-  const request = oraoRequest(checkout, 0)
+  const request = p.randomness(checkout, 0)
   const settle = world.send([
     p.instruction("settle", {
       operator: world.operator.publicKey,
@@ -198,39 +198,36 @@ const finishedDraw = () => {
       vault_authority: p.vaultAuthority,
       pay_wallet: world.payWalletUsdc,
       checkout_payer: world.feePayer.publicKey,
-      vrf: ORAO_VRF,
-      network_state: ORAO_NETWORK_STATE,
-      treasury: oraoTreasury(state.data),
-      request
+      ...p.vrfAccounts(checkout, 0)
     }, { delivered: Buffer.from([0, 1]), failed: Buffer.alloc(0) })
   ], [world.operator])
-  world.fill(checkout, 0, RANDOMNESS)
+  const input = Buffer.from(Effect.runSync(world.chain.accounts([request]))[0]!.data.subarray(42, 74))
+  const { signature: answer, value } = world.answer(checkout, 0, OUTPUT)
   const finish = world.send([
     p.instruction("finish_draw", {
       config: p.config,
       customer,
       checkout,
       randomness: request,
+      randomness_payer: world.feePayer.publicKey,
       checkout_payer: world.feePayer.publicKey,
       event_authority: p.eventAuthority,
       program: p.id
     }, { round: 0 })
   ], [])
-  return { world, checkout, request, settle, finish, customer: alice.wallet.publicKey }
+  return { world, checkout, request, input, settle, answer, value, finish, customer: alice.wallet.publicKey }
 }
 
-test("/draws/:signature gives a finished Draw's proof, ORAO's request with the transactions that asked for and filled it, and keeps it", async () => {
-  const { world, checkout, request, settle, finish, customer } = finishedDraw()
-  // LiteSVM's oracles write the filled request in place: the transaction ORAO's would have sent is added here, with a
-  // failed one and another program's, which aren't ORAO's fill.
+test("/draws/:signature gives a finished Draw's proof, with our request and MagicBlock's answer, and keeps it", async () => {
+  const { world, checkout, request, input, settle, answer, value, finish, customer } = finishedDraw()
+  // Others touch the Randomness account too: a failed transaction, and another MagicBlock answer, for another input.
   const sig = (n: number) => base58.encode(Buffer.alloc(64, n))
-  const [fill, failed, other] = [sig(1), sig(2), sig(3)]
-  const orao = `Program ${ORAO_VRF.toBase58()} invoke [1]`
-  const ran = { inner: [], returnData: undefined, units: 0 }
+  const [failed, other] = [sig(2), sig(3)]
+  const theirs = world.chain.landed(answer).pipe(Effect.runSync)!
+  const forInput = (i: Buffer) => theirs.outer!.map((ix) => ({ ...ix, data: Buffer.concat([ix.data.subarray(0, 8), i, ix.data.subarray(40)]) }))
   const fakes = new Map([
-    [fill, { ...ran, error: undefined, logs: [orao, "Program log: Instruction: FulfillV2", `Program ${ORAO_VRF.toBase58()} success`] }],
-    [failed, { ...ran, error: { text: "failed" }, logs: [orao] }],
-    [other, { ...ran, error: undefined, logs: [`Program ${PublicKey.default.toBase58()} invoke [1]`] }]
+    [failed, { ...theirs, error: { text: "failed" } }],
+    [other, { ...theirs, outer: forInput(Buffer.alloc(32, 7)) }]
   ])
   let reads = 0
   let down = false
@@ -243,7 +240,7 @@ test("/draws/:signature gives a finished Draw's proof, ORAO's request with the t
         return fakes.has(s) ? Effect.succeed(fakes.get(s)) : world.chain.landed(s)
       }),
     signatures: (key, limit) =>
-      Effect.map(world.chain.signatures(key, limit), (all) => (key.equals(request) ? [all[0]!, other, fill, failed, ...all.slice(1)] : all))
+      Effect.map(world.chain.signatures(key, limit), (all) => (key.equals(request) ? [all[0]!, other, failed, ...all.slice(1)] : all))
   })
   const { handler, dispose } = HttpRouter.toWebHandler(
     HttpApiBuilder.layer(HttpApi.make("luckout").add(SystemApi)).pipe(
@@ -272,8 +269,21 @@ test("/draws/:signature gives a finished Draw's proof, ORAO's request with the t
       assert.equal(d.checkout, checkout.toBase58())
       assert.equal(d.customer, customer.toBase58())
       assert.equal(d.round, 0)
-      assert.equal(d.randomness, RANDOMNESS.toString("hex"))
-      assert.deepEqual(d.request, { address: request.toBase58(), value: RANDOMNESS.toString("hex"), requestedBy: settle, filledBy: [fill] })
+      assert.equal(d.randomness, value.toString("hex"), "the value the callback stored")
+      assert.deepEqual(d.request, {
+        address: request.toBase58(),
+        input: input.toString("hex"),
+        requestedBy: settle,
+        answer: {
+          signature: answer,
+          oracle: VRF_ORACLE.toBase58(),
+          input: input.toString("hex"),
+          output: OUTPUT.toString("hex"),
+          proof: { commitmentBase: "00".repeat(32), commitmentHash: "00".repeat(32), scalar: "00".repeat(32) }
+        }
+      })
+      // What the page checks in the browser: MagicBlock's value is sha256 of the output its answer carried.
+      assert.equal(await sha256(unhex(d.request.answer!.output)), d.randomness)
       assert.equal(d.version.name, "Classic")
       assert.equal(d.maxPrice - d.cashback, d.finalPrice)
       // What the page recomputes in the browser, from exactly this answer.

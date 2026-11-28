@@ -36,7 +36,7 @@ The pre-build checks were answered from primary docs and mainnet reads. What's l
 | Does a Phantom sign-in get a Privy wallet, and can customers export their key? | Yes, with `createOnLogin: 'all-users'`, in Privy's own window only. Export is on by default. | — |
 | What does Privy cost? | Free up to 499 monthly users and 50,000 signatures a month. Then $299 a month up to 2,499 users, and $499 up to 9,999. | — |
 | Can the server make a Privy user from a Telegram account? | Yes, but we won't. The approval still needs the customer's wallet to sign in the app, so the bot sends new customers there to sign in once. | — |
-| What does ORAO cost, and is it on devnet? | It's the same program on devnet and mainnet. The fee is 0.0005 SOL, and each request account keeps 0.0013 SOL of rent for good (read from mainnet). About $0.13 a Draw, filled in 4–20 s. | A Draw on devnet (Phase 1) |
+| What does ORAO cost, and is it on devnet? | It's the same program on devnet and mainnet. The fee is 0.0005 SOL, and each request account keeps 0.0013 SOL of rent for good (read from mainnet). About $0.13 a Draw. The request holds 0.0045 SOL of rent until the last fill, which returns 0.0031 SOL of it. Filled 21–31 s after the request on mainnet (staging's first live Draw, 2026-11-28). **Replaced by MagicBlock's VRF** (ADR-0017): 0.0005 SOL a Draw, answered in about a second. | A Draw on devnet (Phase 1) |
 | Where does 1Click refund when the sender is an exchange? | To the `refundTo` address we give it, not the sender. `FLEX_INPUT` swaps whatever arrives above the quote's minimum. | Tron and Base Top-Ups (Phase 4) |
 | Does a 15-card Checkout fit one transaction? | Yes, measured at the first build: admit is 731 bytes and settle with ORAO's request 735, of 1,232. Finishing 13 Draws takes about 150k compute units of 1.4M. `quote_many`'s answer is 439 of 1,024 bytes. | — |
 | Can a fresh wallet pay Bitrefill, and where do failed cards' refunds go? | Guest invoices take `usdc_solana`. A failed card's refund isn't sent back by itself; we claim it, as today. | The first small card from each Pay Wallet (Phase 4) |
@@ -210,6 +210,12 @@ The pre-build checks were answered from primary docs and mainnet reads. What's l
 - **Records:** each paid invoice Bitrefill didn't deliver, with the customer's refund, is listed in the Admin panel until an admin marks Bitrefill's refund received, with its transaction.
 - **Rollout:** extend the staging program, upgrade it (paused), then merge, so CI deploys the server ([deploy/README.md](../deploy/README.md#the-advances-release-adr-0016)). The old server runs fine on the new program in between.
 
+**Draws from MagicBlock, 2026-11-29** (ADR-0017, branch `magicblock-vrf` → `staging`), since ORAO cost $0.13 and half a minute a Draw on staging:
+- **Program:** `settle` asks MagicBlock's VRF and opens the round's Randomness account, which keeps the request's VRF input. MagicBlock's program checks the proof and calls `store_randomness`, which only stores the value and can't fail for a round that was asked for. `finish_draw` reads it and closes the account. `request_again` works once MagicBlock's queue has dropped an unanswered request, about two minutes on. The Draw Proof event is now `Drawn`. The smallest Lucky Checkout starts at 0.5 USDC. The build grows about 11 KB. The tests run MagicBlock's real program and mainnet queue, with a test oracle answering with real proofs.
+- **Server:** a buy answers once its Draws are finished, at most 10 s after delivery (`PURCHASE_DRAW_WAIT_MS`), so the code and the result come together; past that, the Draw follows. The reconciler asks again after two minutes, with one alert per request. `/draws/:signature` names our request and MagicBlock's answer, with its input, output and proof.
+- **Web and docs:** the Draw Proof page checks MagicBlock's answer against our request and the stored value against its output, then recomputes the Cashback. The customer docs on the Draw and fairness describe MagicBlock.
+- **Rollout:** pause until no Checkout is open, stop the server, extend and upgrade the program, deploy the server from the same commit, resume ([deploy/README.md](../deploy/README.md#the-magicblock-release-adr-0017)).
+
 ## Phase 5: cutover
 
 1. **Production program:** deploy it with the owner key, then fund the Cashback Reserve and the float. The production Pay Wallet's first card is a small one.
@@ -247,7 +253,7 @@ The pre-build checks were answered from primary docs and mainnet reads. What's l
 3. **Key export:** customers can always export their Privy key.
 4. **Outside review:** not now.
 5. **NEAR funds:** moved by script at cutover, since only our team used it.
-6. **Smallest Lucky Checkout:** 2.5 USDC to start, the point where the margin covers one Draw. It's an owner setting, moved as SOL's price moves.
+6. **Smallest Lucky Checkout:** 2.5 USDC to start, the point where the margin covers one Draw. It's an owner setting, moved as SOL's price moves. Lowered to 0.5 USDC on staging on 2026-11-28, and the default with MagicBlock (ADR-0017), so any Lucky card can be bought.
 
 ## What only you can provide
 

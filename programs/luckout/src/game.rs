@@ -79,14 +79,14 @@ pub fn validate_game_version(v: &GameVersion) -> Result<()> {
     Ok(())
 }
 
-/// The seed of a Checkout's `round`th randomness request. Neither we nor the customer choose it, and no two
-/// requests share one, so a request can never be made again for the same Draw.
+/// The caller seed of a Checkout's `round`th randomness request. Neither we nor the customer choose it. MagicBlock mixes
+/// it with the slot, its hash, the time and the request's place in the queue into the VRF input.
 pub fn draw_seed(checkout: &Pubkey, round: u8) -> [u8; 32] {
     hashv(&[b"luckout-draw", checkout.as_ref(), &[round]]).to_bytes()
 }
 
-/// A card's random value: sha256(ORAO's value ‖ card index), so cards drawn from one value stay independent.
-pub fn card_random(value: &[u8; 64], card: u8) -> [u8; 32] {
+/// A card's random value: sha256(MagicBlock's value ‖ card index), so cards drawn from one value stay independent.
+pub fn card_random(value: &[u8; 32], card: u8) -> [u8; 32] {
     hashv(&[value, &[card]]).to_bytes()
 }
 
@@ -278,7 +278,7 @@ mod tests {
 
     #[test]
     fn cards_drawn_together_get_independent_rolls_and_seeds_never_repeat() {
-        let value = [7u8; 64];
+        let value = [7u8; 32];
         let rolls: Vec<u32> = (0..15).map(|c| roll_from_random(&card_random(&value, c))).collect();
         let mut unique = rolls.clone();
         unique.sort();

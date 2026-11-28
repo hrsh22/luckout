@@ -2,9 +2,10 @@ import { address, getTransactionDecoder, lamports as kitLamports } from "@solana
 import { ComputeBudgetProgram, Keypair, PublicKey, Transaction, TransactionInstruction, VersionedTransaction } from "@solana/web3.js"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { FailedTransactionMetadata, LiteSVM, type TransactionMetadata } from "litesvm"
+import { createHash, randomBytes } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { Bitrefill } from "./Bitrefill.ts"
-import { base58, IDL_PROGRAM_ID, type Mode, ORAO_NETWORK_STATE, ORAO_VRF, oraoRequest, oraoTreasury, type Program, programAt } from "./Program.ts"
+import { base58, IDL_PROGRAM_ID, type Mode, type Program, programAt, VRF_ORACLE, VRF_PROGRAM, VRF_QUEUE } from "./Program.ts"
 import { Chain, type Ran, Refused, Solana, type TxError } from "./Solana.ts"
 
 // Fakes for tests: everything a test doesn't override dies loudly if it's called.
@@ -56,9 +57,9 @@ export const fakeBitrefillOAuth = (firstExpiresIn = 6 * 3600) => {
 }
 
 // ---------- Solana on LiteSVM (ADR-0015) ----------
-// The real program (programs/target/deploy/luckout.so, from `anchor build`) and ORAO's real VRF program and network
-// state (programs/fixtures.sh), in-process. Only ORAO's oracles are faked: `fill` writes the filled request where
-// ORAO keeps it. Each test makes its own world.
+// The real program (programs/target/deploy/luckout.so, from `anchor build`) and MagicBlock's real VRF program and queue
+// (programs/fixtures.sh), in-process. Only MagicBlock's answer is stood in for: `answer` runs our real callback as
+// MagicBlock's program would, after a proof check that programs/luckout/tests runs for real. Each test makes its own world.
 
 export interface SolanaWorld {
   readonly svm: LiteSVM
@@ -80,7 +81,11 @@ export interface SolanaWorld {
   readonly give: (account: PublicKey, amount: bigint) => void
   /** A customer who has made the one-time approval and opened their account; returns their wallet and USDC account. */
   readonly shopper: (mode?: Mode) => { readonly wallet: Keypair; readonly usdc: PublicKey }
-  readonly fill: (checkout: PublicKey, round: number, randomness: Uint8Array) => void
+  /**
+   * MagicBlock answers a Checkout's round: our `store_randomness` runs as their program calls it (signing as our VRF
+   * identity, unchecked here), and the transaction is kept as theirs would land, with the input and `output`.
+   */
+  readonly answer: (checkout: PublicKey, round: number, output?: Uint8Array) => { readonly signature: string; readonly value: Buffer }
   readonly warp: (seconds: number) => void
   /** Moves the chain past every blockhash handed out so far. */
   readonly expire: () => void
@@ -115,6 +120,16 @@ const txError = (e: unknown): TxError => {
   return { ...(typeof code === "number" ? { code } : {}), text: String(e) }
 }
 
+/** What a transaction's own instructions were, from its bytes. */
+const outerOf = (bytes: Uint8Array) => {
+  const m = VersionedTransaction.deserialize(bytes).message
+  return m.compiledInstructions.map((ix) => ({
+    program: m.staticAccountKeys[ix.programIdIndex]!,
+    accounts: ix.accountKeyIndexes.map((i) => m.staticAccountKeys[i]!),
+    data: Buffer.from(ix.data)
+  }))
+}
+
 const ranFrom = (meta: TransactionMetadata, error: TxError | undefined): Ran => ({
   error,
   logs: meta.logs(),
@@ -127,16 +142,18 @@ export const solanaWorld = (): SolanaWorld => {
   const svm = new LiteSVM()
   const program = programAt(IDL_PROGRAM_ID)
   svm.addProgram(address(program.id.toBase58()), readFileSync(new URL("target/deploy/luckout.so", ROOT)))
-  svm.addProgram(address(ORAO_VRF.toBase58()), readFileSync(new URL("luckout/tests/fixtures/orao_vrf.so", ROOT)))
-  const state = JSON.parse(readFileSync(new URL("luckout/tests/fixtures/orao_network_state.json", ROOT), "utf8"))
-  const stateData = Buffer.from(state.account.data[0], "base64")
+  svm.addProgram(address(VRF_PROGRAM.toBase58()), readFileSync(new URL("luckout/tests/fixtures/magicblock_vrf.so", ROOT)))
   const put = (key: PublicKey, owner: PublicKey, data: Uint8Array, lamports = 10_000_000_000n) =>
     svm.setAccount({ address: address(key.toBase58()), data, executable: false, lamports: kitLamports(lamports), programAddress: address(owner.toBase58()), space: BigInt(data.length) })
-  put(ORAO_NETWORK_STATE, ORAO_VRF, stateData)
+  // MagicBlock's queue as on mainnet, emptied of whatever it held when copied.
+  const queue = JSON.parse(readFileSync(new URL("luckout/tests/fixtures/magicblock_queue.json", ROOT), "utf8"))
+  const queueData = Buffer.from(queue.account.data[0], "base64")
+  if (queue.pubkey !== VRF_QUEUE.toBase58()) throw new Error("the fixture isn't MagicBlock's queue")
+  queueData.fill(0, 8, 16)
+  put(VRF_QUEUE, VRF_PROGRAM, queueData, BigInt(queue.account.lamports))
 
   const [owner, operator, feePayer, payWallet] = [Keypair.generate(), Keypair.generate(), Keypair.generate(), Keypair.generate()]
-  for (const k of [owner, operator, feePayer]) svm.airdrop(address(k.publicKey.toBase58()), kitLamports(100_000_000_000n))
-  svm.airdrop(address(oraoTreasury(stateData).toBase58()), kitLamports(1_000_000_000n))
+  for (const k of [owner.publicKey, operator.publicKey, feePayer.publicKey, VRF_ORACLE]) svm.airdrop(address(k.toBase58()), kitLamports(100_000_000_000n))
 
   // LiteSVM deploys with no upgrade authority: make the owner the program's, as `initialize` requires.
   const pd = svm.getAccount(address(program.programData.toBase58()))
@@ -170,7 +187,7 @@ export const solanaWorld = (): SolanaWorld => {
   /** Each account's landed transactions, newest first, as getSignaturesForAddress lists them. */
   const byAccount = new Map<string, Array<string>>()
   const record = (signature: string, bytes: Uint8Array, ran: Ran) => {
-    landed.set(signature, { ...ran, time: Number(svm.getClock().unixTimestamp) })
+    landed.set(signature, { outer: outerOf(bytes), ...ran, time: Number(svm.getClock().unixTimestamp) })
     for (const k of VersionedTransaction.deserialize(bytes).message.staticAccountKeys) {
       byAccount.set(k.toBase58(), [signature, ...(byAccount.get(k.toBase58()) ?? [])])
     }
@@ -267,14 +284,33 @@ export const solanaWorld = (): SolanaWorld => {
     return { wallet, usdc }
   }
 
-  const fill = (checkout: PublicKey, round: number, randomness: Uint8Array) => {
-    const k = oraoRequest(checkout, round)
-    const a = svm.getAccount(address(k.toBase58()))
-    if (!a.exists) throw new Error("ORAO has no such request")
-    const d = Buffer.from(a.data)
-    // RandomnessV2::Fulfilled { client, seed, randomness }: client and seed sit where Pending kept them.
-    const filled = Buffer.concat([d.subarray(0, 8), Uint8Array.of(1), d.subarray(9, 41), d.subarray(41, 73), Buffer.from(randomness)])
-    svm.setAccount({ ...a, data: filled, space: BigInt(filled.length) })
+  const answer = (checkout: PublicKey, round: number, output: Uint8Array = randomBytes(32)) => {
+    const account = program.randomness(checkout, round)
+    const a = svm.getAccount(address(account.toBase58()))
+    if (!a.exists) throw new Error("MagicBlock has no such request")
+    // Randomness { layout, bump, payer, input, value, filled } after its discriminator.
+    const input = Buffer.from(a.data.subarray(42, 74))
+    const value = createHash("sha256").update(output).digest()
+    const identity = PublicKey.findProgramAddressSync([Buffer.from("identity"), program.id.toBuffer()], VRF_PROGRAM)[0]
+    const tx = new Transaction({ feePayer: feePayer.publicKey, blockhash: svm.latestBlockhash(), lastValidBlockHeight: height + 150 }).add(
+      program.instruction("store_randomness", { vrf_identity: identity, randomness: account }, { randomness: value })
+    )
+    tx.partialSign(feePayer)
+    const bytes = tx.serialize({ requireAllSignatures: false, verifySignatures: false })
+    svm.withSigverify(false)
+    const res = svm.sendTransaction(kitTx.decode(bytes))
+    svm.withSigverify(true)
+    if (res instanceof FailedTransactionMetadata) throw new Error(`${res.err()}\n${res.meta().logs().join("\n")}`)
+    const signature = base58.encode(tx.signature!)
+    // As MagicBlock's answer lands: one provide_randomness with the input, output and proof (here zeros), our account last.
+    const oracleData = PublicKey.findProgramAddressSync([Buffer.from("oracle"), VRF_ORACLE.toBuffer()], VRF_PROGRAM)[0]
+    const provide = Buffer.concat([Uint8Array.of(4, 0, 0, 0, 0, 0, 0, 0), input, output, Buffer.alloc(96)])
+    record(signature, bytes, {
+      ...ranFrom(res, undefined),
+      outer: [{ program: VRF_PROGRAM, accounts: [VRF_ORACLE, identity, oracleData, VRF_QUEUE, program.id, account], data: provide }]
+    })
+    svm.expireBlockhash()
+    return { signature, value }
   }
 
   const warp = (seconds: number) => {
@@ -307,7 +343,7 @@ export const solanaWorld = (): SolanaWorld => {
     tokens,
     give,
     shopper,
-    fill,
+    answer,
     warp,
     expire: () => {
       svm.expireBlockhash()

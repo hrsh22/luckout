@@ -15,7 +15,7 @@ import {
 } from "@luckout/api"
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token"
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js"
-import { Cause, Config, Context, Effect, Fiber, FiberSet, Layer, Option, Schedule, Semaphore } from "effect"
+import { Cause, Config, Context, Deferred, Effect, Fiber, FiberSet, Layer, Option, Schedule, Semaphore } from "effect"
 import { SqlClient } from "effect/sql"
 import { createHmac, randomUUID } from "node:crypto"
 import { Alerts } from "./Alerts.ts"
@@ -26,12 +26,8 @@ import {
   type Checkout as ChainCheckout,
   decodeReturn,
   type DrawEvent,
-  filledRandomness,
   type Mode as ProgramMode,
-  ORAO_NETWORK_STATE,
-  ORAO_VRF,
-  oraoRequest,
-  oraoTreasury,
+  purgeQueue,
   type Quote as ChainQuote,
   refundLeft
 } from "./Program.ts"
@@ -49,9 +45,10 @@ import { type Outcome, ProgramRejected, type Signed, type SignerName, Solana, So
 //           "pay": creating one moves no money, so an unknown outcome there is simply ordered again, and the payment is
 //           saved before it's sent, so it's only ever sent again as the same transaction.
 // delivery: each card's code, matched to its order. A card Bitrefill delivers goes to "confirm", one it won't to "fail".
-// settle:   one `settle` for the cards that got that far. It repays the Pay Wallet, and asks ORAO once for the delivered
-//           Lucky cards, which wait as "drawing"; the rest go back to delivery, so a slow card never holds the others.
-// draw:     each Draw is finished once ORAO's randomness is in (by us, though anyone could), or asked again after an hour.
+// settle:   one `settle` for the cards that got that far. It repays the Pay Wallet, and asks MagicBlock once for the
+//           delivered Lucky cards, which wait as "drawing"; the rest go back to delivery, so a slow card never holds the others.
+// draw:     each Draw is finished once MagicBlock's answer is stored, about a second later (by us, though anyone could),
+//           or asked again once MagicBlock's queue has let an unanswered request go, about two minutes on (ADR-0017).
 // Until delivery every card is at its checkout's step; from there each card goes on by itself (confirm/fail → drawing
 // → settled, or failed). Every step is saved before its side effect, so after a crash the reconciler resumes it without
 // buying or charging twice. A checkout bigger than the Pay Wallet's free float is still bought at once: its payment
@@ -63,7 +60,7 @@ import { type Outcome, ProgramRejected, type Signed, type SignerName, Solana, So
 // the Pay Wallet holds the money, else as soon as it does (payRefunds), before anything else the float pays for.
 // "ordering" found by the reconciler on store credit means we may have paid Bitrefill without saving the
 // invoice id; it becomes "stuck" for a human, and the customer can still Reclaim after 24h. The reconciler backs off on
-// each retry and gives up (stuck, with an alert) after MAX_ATTEMPTS, except on a Draw, which only ever waits for ORAO.
+// each retry and gives up (stuck, with an alert) after MAX_ATTEMPTS, except on a Draw, which only ever waits for MagicBlock.
 type Step =
   | "waiting"
   | "admit"
@@ -305,6 +302,8 @@ export const useByOf = (redemption: Readonly<Record<string, unknown>>) => {
 const EMAIL = /^(?!\.)(?!.*\.\.)([A-Za-z0-9_'+\-.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/
 /** About six hours of retries with backoff (30s doubling, capped at an hour). */
 const MAX_ATTEMPTS = 12
+/** MagicBlock drops a request it hasn't answered after 120 s; a little more for the chain's clock. */
+const ASK_AGAIN_AFTER_S = 125
 /** Unfinished cards one account may have at once: a full Cart. */
 const MAX_OPEN_PER_ACCOUNT = MAX_CART
 /** Admissions the contract refused that one account may cause in ten minutes: each one cost the operator a fee. */
@@ -337,8 +336,11 @@ const chainDraw = (c: ChainCard) =>
 const toProgramMode = (m: Mode): ProgramMode => (m === "normal" ? { kind: "Normal" } : { kind: "Lucky", fields: [m.lucky] })
 const fromProgramMode = (m: ProgramMode): Mode => (m.kind === "Normal" ? "normal" : { lucky: m.fields[0] })
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex")
-/** A Draw Proof as kept with its card: the program's record, its request, and the transactions that filled and finished it. */
-const proofOf = (d: DrawEvent, finish: string, fill: string | undefined) => ({
+/**
+ * A Draw Proof as kept with its card: the program's record, its request (the Randomness account and the VRF input), and
+ * the transactions that answered (MagicBlock's) and finished it.
+ */
+const proofOf = (d: DrawEvent, finish: string, answer: string | undefined) => ({
   game_version: d.game_version,
   seed: hex(d.seed),
   random: hex(d.random),
@@ -347,10 +349,11 @@ const proofOf = (d: DrawEvent, finish: string, fill: string | undefined) => ({
   final_price: String(d.final_price),
   cashback: String(d.cashback),
   randomness: hex(d.randomness),
+  input: hex(d.input),
   request: d.request.toBase58(),
   round: d.round,
   finish,
-  ...(fill ? { fill } : {})
+  ...(answer ? { answer } : {})
 })
 /** A pending refund shared out over the failed cards it's for, in their order, each at most what it debited. */
 const shareOut = (amount: bigint, failed: ReadonlyArray<Row>) => {
@@ -446,6 +449,8 @@ export class Purchases extends Context.Service<Purchases, {
       const webOrigin = yield* Config.String("WEB_ORIGIN").pipe(Config.withDefault("http://localhost:3000"))
       /** How long a buy request waits for its cards before answering "pending" (under Cloudflare's 100 s). */
       const requestWait = yield* Config.Number("PURCHASE_REQUEST_WAIT_MS").pipe(Config.withDefault(60_000))
+      /** How long a buy waits for its Draws once its cards are delivered, so the code and the result come together. */
+      const drawWait = yield* Config.Number("PURCHASE_DRAW_WAIT_MS").pipe(Config.withDefault(10_000))
 
       // Redemption Data is encrypted at rest (Seal.ts), bound to its purchase id.
       const seal = (id: string, data: unknown) => sealWith(Option.getOrThrow(key), id, data)
@@ -660,8 +665,9 @@ export class Purchases extends Context.Service<Purchases, {
       )
 
       /**
-       * Finishes the Draws of a checkout's cards waiting on randomness: each request ORAO has filled in is finished (by
-       * us, though anyone could), and one still empty an hour after it was made is asked again. True if a card moved.
+       * Finishes the Draws of a checkout's cards waiting on randomness: each round MagicBlock has answered is finished (by
+       * us, though anyone could), and one it never answered is asked again once its queue has let the request go, about
+       * two minutes after it was made (ADR-0017). True if a card moved.
        */
       const finishDraws = (co: CheckoutRow, all: ReadonlyArray<Row>) =>
         Effect.gen(function*() {
@@ -675,10 +681,11 @@ export class Purchases extends Context.Service<Purchases, {
             // Closed: someone else finished the last Draws. Their transactions on the account still hold the proofs.
             for (const signature of yield* solana.signatures(address, 20)) {
               const tx = yield* solana.transaction(signature)
-              for (const e of tx?.events.filter((ev) => ev.name === "Draw") ?? []) {
+              for (const e of tx?.events.filter((ev) => ev.name === "Drawn") ?? []) {
                 const d = e.data as unknown as DrawEvent
                 const c = drawing.find((r) => r.position === d.card)
-                if (c && (yield* cards.move(c, { step: "settled", round: d.round, draw: proofOf(d, signature, undefined) }))) moved = true
+                const answer = c ? (yield* solana.vrfAnswer(d.request, d.input))?.signature : undefined
+                if (c && (yield* cards.move(c, { step: "settled", round: d.round, draw: proofOf(d, signature, answer) }))) moved = true
               }
             }
             return moved
@@ -689,15 +696,17 @@ export class Purchases extends Context.Service<Purchases, {
           }
           const waiting = drawing.filter((c) => onchain.cards[c.position]!.status.kind === "Drawing")
           for (const round of new Set(waiting.map((c) => onchain.cards[c.position]!.round))) {
-            const request = oraoRequest(address, round)
-            const value = filledRandomness((yield* solana.account(request))?.data ?? Buffer.alloc(0))
-            if (value) {
+            // A round with no Randomness account was asked of ORAO, before the switch: the program refuses it.
+            const account = program.randomness(address, round)
+            const request = yield* solana.randomness(account)
+            if (request?.filled) {
               const out = yield* solana.send([
                 program.instruction("finish_draw", {
                   config: program.config,
                   customer: program.customer(wallet),
                   checkout: address,
-                  randomness: request,
+                  randomness: account,
+                  randomness_payer: request.payer,
                   checkout_payer: onchain.payer,
                   event_authority: program.eventAuthority,
                   program: program.id
@@ -705,31 +714,31 @@ export class Purchases extends Context.Service<Purchases, {
               ], [], () => Effect.void).pipe(Effect.catchTag("ProgramRejected", (e) => Effect.succeed(e)))
               // Finished by someone else meanwhile: the next pass reads it from the account.
               if (out instanceof ProgramRejected) continue
-              const settled = new Set(waiting.flatMap((c) => (c.settle_tx ? [c.settle_tx.signature] : [])))
-              const fill = (yield* solana.signatures(request, 5)).find((s) => s !== out.signature && !settled.has(s))
-              for (const e of out.events.filter((ev) => ev.name === "Draw")) {
+              const answer = (yield* solana.vrfAnswer(account, request.input))?.signature
+              for (const e of out.events.filter((ev) => ev.name === "Drawn")) {
                 const d = e.data as unknown as DrawEvent
                 const c = waiting.find((r) => r.position === d.card)
-                if (c && (yield* cards.move(c, { step: "settled", round, draw: proofOf(d, out.signature, fill) }))) moved = true
+                if (c && (yield* cards.move(c, { step: "settled", round, draw: proofOf(d, out.signature, answer) }))) moved = true
               }
-            } else if (Date.now() / 1000 >= Number(onchain.requested_at) + 3600) {
-              const state = yield* solana.account(ORAO_NETWORK_STATE)
-              if (!state) continue
-              yield* solana.send([
+            } else if (request && Date.now() / 1000 >= Number(onchain.requested_at) + ASK_AGAIN_AFTER_S) {
+              // MagicBlock no longer answers it: clear it from their queue, as anyone may, and ask again. Its cards moved
+              // to the new round, which is answered in about a second.
+              const asked = yield* solana.send([
+                purgeQueue(),
                 program.instruction("request_again", {
                   payer: solana.feePayer,
                   checkout: address,
-                  old_request: request,
-                  vrf: ORAO_VRF,
-                  network_state: ORAO_NETWORK_STATE,
-                  treasury: oraoTreasury(state.data),
-                  request: oraoRequest(address, onchain.rounds)
+                  old_randomness: account,
+                  old_payer: request.payer,
+                  ...program.vrfAccounts(address, onchain.rounds)
                 }, { round })
               ], [], () => Effect.void).pipe(
-                // Only once it went through: the chain's clock may lag ours, and this runs every 2 seconds.
-                Effect.andThen(alerts.admin(`checkout ${co.id}: ORAO hadn't filled round ${round} after an hour; asked again`)),
-                Effect.catchTag("ProgramRejected", (e) => Effect.logWarning(`checkout ${co.id}: request_again refused (${e.message})`))
+                // Only once it went through: the chain's clock may lag ours, and this runs every half second.
+                Effect.andThen(alerts.admin(`checkout ${co.id}: MagicBlock never answered round ${round}; asked again`)),
+                Effect.as(true),
+                Effect.catchTag("ProgramRejected", (e) => Effect.as(Effect.logWarning(`checkout ${co.id}: request_again refused (${e.message})`), false))
               )
+              if (asked) moved = true
             }
           }
           return moved
@@ -1019,12 +1028,10 @@ export class Purchases extends Context.Service<Purchases, {
                 co,
                 "settle_tx",
                 Effect.gen(function*() {
-                  const [config, onchain, state] = yield* Effect.all([solana.config, solana.checkout(address), solana.account(ORAO_NETWORK_STATE)])
+                  const [config, onchain] = yield* Effect.all([solana.config, solana.checkout(address)])
                   if (!onchain) return yield* new ProgramRejected({ message: "Its Checkout account has closed" })
-                  // Delivered Lucky cards share one randomness request, under the Checkout's next seed.
-                  const randomness = delivered.some(lucky) && state
-                    ? { vrf: ORAO_VRF, network_state: ORAO_NETWORK_STATE, treasury: oraoTreasury(state.data), request: oraoRequest(address, onchain.rounds) }
-                    : {}
+                  // Delivered Lucky cards share one request to MagicBlock, for the Checkout's next round.
+                  const randomness = delivered.some(lucky) ? program.vrfAccounts(address, onchain.rounds) : {}
                   const ix = program.instruction("settle", {
                     operator: solana.operator,
                     payer: solana.feePayer,
@@ -1107,12 +1114,13 @@ export class Purchases extends Context.Service<Purchases, {
             }
             case "draw": {
               if (!all.some((c) => c.step === "drawing")) return yield* move(co, { step: onward(all.map((c) => c.step)) })
-              // ORAO fills a request in 4-20 s: wait for it here a little, then leave it to the reconciler.
-              for (let i = 0; i < 15; i++) {
+              // MagicBlock answers in about a second: look every half second while a buy may be waiting for it
+              // (drawWait), then leave it to the reconciler, whose passes look once.
+              for (const start = Date.now();;) {
                 if (yield* finishDraws(co, all)) return true
-                yield* Effect.sleep("2 seconds")
+                if (resumed || Date.now() - start >= drawWait) return false
+                yield* Effect.sleep("500 millis")
               }
-              return false
             }
             default:
               return false
@@ -1129,8 +1137,11 @@ export class Purchases extends Context.Service<Purchases, {
       /** One card's line in a message about how it ended; undefined while it's still on its way. */
       const ended = (row: Row) => {
         const what = `${row.voucher_name} ${row.package_value}`
+        const cashback = row.draw ? Number(row.draw.cashback ?? 0) : undefined
         return row.step === "settled"
-          ? `Your ${what} is ready.`
+          ? cashback === undefined
+            ? `Your ${what} is ready.`
+            : `Your ${what}'s Draw: ${cashback > 0 ? `${usd(cashback)} cashback, in your Luckout balance now.` : "no cashback this time."}`
           : row.step === "failed"
           ? row.refund_pending && !row.refund_paid_at
             ? `Your ${what} couldn't be delivered. ${refundWords(row).replace("your balance", "your Luckout balance")} We'll tell you when it lands.`
@@ -1162,7 +1173,11 @@ export class Purchases extends Context.Service<Purchases, {
       /** Keeps why a try failed on the checkout, so giving up can say it (giveUp). Not a step: updated_at stays. */
       const lastFailure = (id: string, message: string) =>
         sql`UPDATE checkouts SET error = ${message} WHERE id = ${id}`.pipe(Effect.asVoid, Effect.catchCause(() => Effect.void))
-      const advance = (id: string, resumed: boolean, notifyAfter = resumed) =>
+      /**
+       * Runs checkout `id`'s steps until it waits or is done. `delivered`, if given, is completed once every card is
+       * delivered or refunded (the checkout reaches its Draws or is done), so a buy can answer even if MagicBlock is slow.
+       */
+      const advance = (id: string, resumed: boolean, notifyAfter = resumed, delivered?: Deferred.Deferred<void>) =>
         Effect.suspend(() => {
           // Another run has this checkout: leave it, and leave its guard alone. Only the run that set the
           // guard clears it; a caller turned away here once cleared it, and the next one started a second run.
@@ -1170,7 +1185,10 @@ export class Purchases extends Context.Service<Purchases, {
           running.add(id)
           return Effect.gen(function*() {
             let first = true
-            while (yield* Effect.flatMap(loadCheckout(id), (co) => step(co, resumed && first))) first = false
+            const reached = (co: CheckoutRow) =>
+              delivered && (co.step === "draw" || co.step === "done") ? Deferred.succeed(delivered, undefined) : Effect.void
+            while (yield* Effect.flatMap(loadCheckout(id), (co) => Effect.andThen(reached(co), step(co, resumed && first)))) first = false
+            if (delivered) yield* Effect.flatMap(loadCheckout(id), reached)
             if (notifyAfter) yield* notify(id)
           }).pipe(
             Effect.catch((e: Unknown) => Effect.andThen(Effect.logWarning(`checkout ${id} paused: ${e.message}`), lastFailure(id, e.message))),
@@ -1550,14 +1568,20 @@ export class Purchases extends Context.Service<Purchases, {
       })
 
       /**
-       * Starts a checkout's run. A guest checkout can take over a minute (the payment, then Bitrefill), and Cloudflare
-       * drops a request at 100 s: stop waiting at requestWait and answer "pending". The run carries on; the web follows
-       * it, and Telegram hears when it ends.
+       * Starts a checkout's run and answers once it ends: its cards delivered (or refunded) and their Draws finished, so
+       * the code and the Draw's result come together. MagicBlock answers in about a second; if a Draw isn't finished
+       * drawWait after delivery, the buy answers with the code and the Draw pending, and the web follows the Draw. A guest
+       * checkout can take over a minute (the payment, then Bitrefill), and Cloudflare drops a request at 100 s: stop
+       * waiting at requestWait and answer "pending". The run carries on; the web follows it, and Telegram hears when it ends.
        */
       const run = (checkoutId: string) =>
         Effect.gen(function*() {
-          const fiber = yield* FiberSet.run(workflows, advance(checkoutId, false))
-          if (Option.isNone(yield* Fiber.join(fiber).pipe(Effect.timeoutOption(requestWait)))) {
+          const delivered = yield* Deferred.make<void>()
+          const fiber = yield* FiberSet.run(workflows, advance(checkoutId, false, false, delivered))
+          const answered = Effect.raceFirst(Fiber.join(fiber), Effect.andThen(Deferred.await(delivered), Effect.sleep(drawWait)))
+          const timedOut = Option.isNone(yield* answered.pipe(Effect.timeoutOption(requestWait)))
+          // Still running once we answer (its Draws, or a slow guest card): tell Telegram how it ended.
+          if (timedOut || fiber.pollUnsafe() === undefined) {
             yield* FiberSet.run(workflows, Effect.andThen(Fiber.await(fiber), notify(checkoutId)).pipe(Effect.ignore))
           }
         })
@@ -1626,7 +1650,7 @@ export class Purchases extends Context.Service<Purchases, {
       const giveUp = (id: string) =>
         Effect.gen(function*() {
           const co = yield* loadCheckout(id)
-          // A Draw needs nothing but ORAO's randomness, which finishing or asking again gets: it's never given up.
+          // A Draw needs nothing but MagicBlock's answer, which finishing or asking again gets: it's never given up.
           if (co.step === "draw") {
             yield* alerts.admin(`checkout ${id}: a Draw is still unfinished after ${MAX_ATTEMPTS} tries`)
             yield* sql`UPDATE checkouts SET attempts = 0 WHERE id = ${id}`.pipe(Effect.orDie)

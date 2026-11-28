@@ -4,7 +4,6 @@
  * program derives. Borsh coding is done here, for the types the IDL uses.
  */
 import { PublicKey, TransactionInstruction } from "@solana/web3.js"
-import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 
 type IdlType = string | { vec: IdlType } | { option: IdlType } | { array: [IdlType, number] } | { defined: { name: string } }
@@ -262,7 +261,16 @@ export interface Quote {
   readonly max_price: bigint
 }
 
-/** A Draw Proof, as the program records it (`emit_cpi!`). */
+/** One randomness request to MagicBlock (ADR-0017): where its answer is stored, and the VRF input it is for. */
+export interface Randomness {
+  readonly layout: number
+  readonly payer: PublicKey
+  readonly input: Buffer
+  readonly value: Buffer
+  readonly filled: boolean
+}
+
+/** A Draw Proof, as the program records it (`emit_cpi!`). `request` is the Randomness account MagicBlock answered into. */
 export interface DrawEvent {
   readonly checkout: PublicKey
   readonly customer: PublicKey
@@ -270,6 +278,7 @@ export interface DrawEvent {
   readonly round: number
   readonly seed: Buffer
   readonly request: PublicKey
+  readonly input: Buffer
   readonly randomness: Buffer
   readonly random: Buffer
   readonly roll: number
@@ -286,7 +295,11 @@ export interface DrawEvent {
 
 /** The program id `anchor build` made the IDL for (devnet and tests). Staging and production name their own. */
 export const IDL_PROGRAM_ID = new PublicKey(idl.address)
-export const ORAO_VRF = new PublicKey("VRFzZoJdhFWL8rkvu87LpKM3RbcVezpMEc6X5GVDr7y")
+/** MagicBlock's VRF program, its oracle, and the queue that oracle answers: the same on devnet and mainnet (ADR-0017). */
+export const VRF_PROGRAM = new PublicKey("Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz")
+export const VRF_ORACLE = new PublicKey("vrfkfM4uoisXZQPrFiS2brY4oMkU9EWjyvmvqaFd5AS")
+export const VRF_QUEUE = PublicKey.findProgramAddressSync([Buffer.from("queue"), VRF_ORACLE.toBuffer(), Uint8Array.of(0)], VRF_PROGRAM)[0]
+const SLOT_HASHES = new PublicKey("SysvarS1otHashes111111111111111111111111111")
 export const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA")
 
 const u64le = (n: bigint) => {
@@ -294,10 +307,6 @@ const u64le = (n: bigint) => {
   b.writeBigUInt64LE(n)
   return b
 }
-export const ORAO_NETWORK_STATE = PublicKey.findProgramAddressSync([Buffer.from("orao-vrf-network-configuration")], ORAO_VRF)[0]
-/** ORAO's request account for a Checkout's `round`th request. */
-export const oraoRequest = (checkout: PublicKey, round: number) =>
-  PublicKey.findProgramAddressSync([Buffer.from("orao-vrf-randomness-request"), drawSeed(checkout, round)], ORAO_VRF)[0]
 
 /** One deployment of the program: its addresses, and instructions addressed to it. */
 export const programAt = (id: PublicKey) => {
@@ -312,28 +321,53 @@ export const programAt = (id: PublicKey) => {
     programData: PublicKey.findProgramAddressSync([id.toBuffer()], new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111"))[0],
     customer: (wallet: PublicKey) => pda(Buffer.from("customer"), wallet.toBuffer()),
     checkout: (wallet: PublicKey, number: bigint) => pda(Buffer.from("checkout"), wallet.toBuffer(), u64le(number)),
+    /** The Randomness account of a Checkout's `round`th request, where MagicBlock's answer is stored. */
+    randomness: (checkout: PublicKey, round: number) => pda(Buffer.from("randomness"), checkout.toBuffer(), Uint8Array.of(round)),
+    /** What `settle` and `request_again` need to ask MagicBlock for a Checkout's next round. */
+    vrfAccounts: (checkout: PublicKey, round: number) => ({
+      vrf: VRF_PROGRAM,
+      program_identity: pda(Buffer.from("identity")),
+      oracle_queue: VRF_QUEUE,
+      slot_hashes: SLOT_HASHES,
+      randomness: pda(Buffer.from("randomness"), checkout.toBuffer(), Uint8Array.of(round))
+    }),
     instruction: (name: string, accounts: Readonly<Record<string, PublicKey | undefined>>, args: Readonly<Record<string, unknown>> = {}) =>
       instruction(id, name, accounts, args)
   }
 }
 export type Program = ReturnType<typeof programAt>
 
-/** The seed of a Checkout's `round`th randomness request, as `game::draw_seed` makes it. */
-export const drawSeed = (checkout: PublicKey, round: number) =>
-  createHash("sha256").update(Buffer.concat([Buffer.from("luckout-draw"), checkout.toBuffer(), Uint8Array.of(round)])).digest()
+/**
+ * Clears MagicBlock's queue of requests over 120 s old, which their oracle no longer answers. Anyone may send it; it
+ * pays their oracle the fees those requests left. Sent before `request_again`, which needs the old request gone.
+ */
+export const purgeQueue = () =>
+  new TransactionInstruction({
+    programId: VRF_PROGRAM,
+    keys: [{ pubkey: VRF_ORACLE, isSigner: false, isWritable: true }, { pubkey: VRF_QUEUE, isSigner: false, isWritable: true }],
+    data: Buffer.from([9, 0, 0, 0, 0, 0, 0, 0, 0])
+  })
 
-/** ORAO's treasury, which `settle` and `request_again` pay the request fee to: bytes 40..72 of its network state. */
-export const oraoTreasury = (networkState: Uint8Array) => new PublicKey(networkState.subarray(40, 72))
+/** What MagicBlock's oracle sent in its answer (`provide_randomness`): the VRF input, its output, and the proof. */
+export interface VrfAnswer {
+  readonly oracle: PublicKey
+  readonly input: Buffer
+  readonly output: Buffer
+  readonly proof: { readonly commitmentBase: Buffer; readonly commitmentHash: Buffer; readonly scalar: Buffer }
+}
 
-/** ORAO's filled-in randomness, if the request account at hand holds it (ORAO's `RandomnessV2`, `Fulfilled`). */
-export const filledRandomness = (request: Uint8Array): Buffer | undefined =>
-  request.length >= 137 && request[8] === 1 ? Buffer.from(request.subarray(73, 137)) : undefined
+/** A `provide_randomness` call to MagicBlock's program, read: tag 4, then the input, output and proof, 32 bytes each. */
+export const vrfAnswerOf = (ix: { readonly program: PublicKey; readonly accounts: ReadonlyArray<PublicKey>; readonly data: Uint8Array }): VrfAnswer | undefined => {
+  if (!ix.program.equals(VRF_PROGRAM) || ix.data.length !== 168 || ix.data[0] !== 4 || !ix.accounts[0]) return undefined
+  const at = (i: number) => Buffer.from(ix.data.subarray(8 + i * 32, 40 + i * 32))
+  return { oracle: ix.accounts[0], input: at(0), output: at(1), proof: { commitmentBase: at(2), commitmentHash: at(3), scalar: at(4) } }
+}
 
 // ---------- instructions, accounts, events, errors ----------
 
 /**
  * One program instruction: accounts by their IDL names (an optional one left out is passed as the program id,
- * which Anchor reads as None; fixed addresses fill themselves in), arguments by theirs.
+ * which Anchor reads as None; other fixed addresses fill themselves in), arguments by theirs.
  */
 const instruction = (
   programId: PublicKey,
@@ -344,9 +378,9 @@ const instruction = (
   const def = idl.instructions.find((i) => i.name === name)
   if (!def) throw new Error(`the program has no instruction ${name}`)
   const keys = def.accounts.map((a) => {
-    const pubkey = accounts[a.name] ?? (a.address ? new PublicKey(a.address) : a.optional ? programId : undefined)
-    if (!pubkey) throw new Error(`${name}: account ${a.name} is missing`)
     const absent = a.optional === true && accounts[a.name] === undefined
+    const pubkey = absent ? programId : accounts[a.name] ?? (a.address ? new PublicKey(a.address) : undefined)
+    if (!pubkey) throw new Error(`${name}: account ${a.name} is missing`)
     return { pubkey, isWritable: !absent && a.writable === true, isSigner: !absent && a.signer === true }
   })
   const out: Array<Uint8Array> = [Uint8Array.from(def.discriminator)]
@@ -356,7 +390,7 @@ const instruction = (
 
 const startsWith = (data: Uint8Array, prefix: ReadonlyArray<number>) => prefix.every((b, i) => data[i] === b)
 
-export const decodeAccount = <T>(name: "Config" | "Customer" | "Checkout", data: Uint8Array): T => {
+export const decodeAccount = <T>(name: "Config" | "Customer" | "Checkout" | "Randomness", data: Uint8Array): T => {
   const def = idl.accounts.find((a) => a.name === name)!
   if (!startsWith(data, def.discriminator)) throw new Error(`not a ${name} account`)
   return decodeWith({ defined: { name } }, data.subarray(8)) as T
@@ -387,7 +421,7 @@ const EVENT_CPI_TAG = [0xe4, 0x45, 0xa5, 0x2e, 0x51, 0xcb, 0x9a, 0x1d]
 export const decodeEvents = (logs: ReadonlyArray<string>, innerData: ReadonlyArray<Uint8Array>): Array<ProgramEvent> => [
   ...logs.filter((l) => l.startsWith("Program data: ")).flatMap((l) => {
     const e = decodeEvent(Buffer.from(l.slice("Program data: ".length), "base64"))
-    return e && e.name !== "Draw" ? [e] : []
+    return e && e.name !== "Drawn" ? [e] : []
   }),
   ...innerData.filter((d) => startsWith(d, EVENT_CPI_TAG)).flatMap((d) => {
     const e = decodeEvent(d.subarray(8))

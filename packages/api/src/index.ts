@@ -284,8 +284,8 @@ export class ChainUnavailable extends Schema.TaggedError<ChainUnavailable>()(
 ) {}
 
 /**
- * One card's Draw, as the program recorded it with `emit_cpi!` (ADR-0015), and what it takes to check it: ORAO's
- * request as Solana has it now, and the Game Version's table. Bytes are hex; addresses and signatures base58.
+ * One card's Draw, as the program recorded it with `emit_cpi!` (ADR-0017), and what it takes to check it: its request to
+ * MagicBlock, MagicBlock's answer, and the Game Version's table. Bytes are hex; addresses and signatures base58.
  */
 export const CardDrawProof = Schema.Struct({
   checkout: Schema.String,
@@ -294,7 +294,9 @@ export const CardDrawProof = Schema.Struct({
   card: Schema.Int,
   /** Which of the Checkout's randomness requests it read: 0 at settle, one more for each request made again. */
   round: Schema.Int,
+  /** Our seed for the request, from the Checkout and round, which MagicBlock mixed into the VRF input. */
   seed: Schema.String,
+  /** MagicBlock's value, as its program handed it to ours: sha256 of the VRF output. */
   randomness: Schema.String,
   random: Schema.String,
   roll: Schema.Int,
@@ -306,13 +308,23 @@ export const CardDrawProof = Schema.Struct({
   finalPrice: MicroUsdc,
   cashback: MicroUsdc,
   request: Schema.Struct({
+    /** The account MagicBlock's answer was stored in, until the Draw finished. */
     address: Schema.String,
-    /** What ORAO's request account holds now: the 64-byte value its oracles filled in, or null. */
-    value: Schema.NullOr(Schema.String),
-    /** The transaction that asked for it: the settle that confirmed delivery, or a later request_again. */
+    /** The VRF input: MagicBlock's id for the request, which our program read from MagicBlock's queue when it asked. */
+    input: Schema.String,
+    /** The transaction that asked: the settle that confirmed delivery, or a later request_again. */
     requestedBy: Schema.optional(Schema.String),
-    /** ORAO's oracles' transactions that filled it in, oldest first: the last one completed it. */
-    filledBy: Schema.Array(Schema.String)
+    /** MagicBlock's transaction that answered: its VRF program checked the proof there, then handed ours the value. */
+    answer: Schema.optional(Schema.Struct({
+      signature: Schema.String,
+      /** The oracle that answered. */
+      oracle: Schema.String,
+      /** The VRF input it answered, and its output for it. */
+      input: Schema.String,
+      output: Schema.String,
+      /** The proof that the output is the oracle key's VRF of the input (RFC 9381, Ristretto). */
+      proof: Schema.Struct({ commitmentBase: Schema.String, commitmentHash: Schema.String, scalar: Schema.String })
+    }))
   }),
   version: GameVersionTable
 })

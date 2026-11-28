@@ -112,7 +112,7 @@ test("verify_draw recomputes each card's Draw from the program's record, and say
       return text
     }
   }
-  const outcome = (events: Array<Record<string, unknown>>): Outcome => ({ signature: SIG, events: events.map((data) => ({ name: "Draw", data })), returnData: undefined, units: 0 })
+  const outcome = (events: Array<Record<string, unknown>>): Outcome => ({ signature: SIG, events: events.map((data) => ({ name: "Drawn", data })), returnData: undefined, units: 0 })
   try {
     assert.match(String(await verify({ tx_hash: "not-a-signature" })), /must be a Solana transaction signature/)
     assert.equal(await verify({ tx_hash: SIG }), "Solana has no record of that transaction, or it failed.")

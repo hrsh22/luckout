@@ -195,7 +195,7 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
     {
       name: "verify_draw",
       description:
-        "Recompute a Luckout Draw from its Solana transaction: random value = sha256(ORAO's randomness ‖ card), then the roll, the outcome and the Cashback, each compared with what the program recorded.",
+        "Recompute a Luckout Draw from its Solana transaction: random value = sha256(MagicBlock's VRF value ‖ card), then the roll, the outcome and the Cashback, each compared with what the program recorded.",
       inputSchema: {
         type: "object",
         properties: {
@@ -212,7 +212,7 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
         const out = await run(solana.transaction(tx))
         if (!out) throw new ToolError("Solana has no record of that transaction, or it failed.")
         const card = Number.isSafeInteger(args.card) ? Number(args.card) : undefined
-        const draw = out.events.filter((e) => e.name === "Draw").map((e) => e.data as unknown as DrawEvent).find((d) => card === undefined || d.card === card)
+        const draw = out.events.filter((e) => e.name === "Drawn").map((e) => e.data as unknown as DrawEvent).find((d) => card === undefined || d.card === card)
         if (!draw) throw new ToolError("That transaction has no Luckout Draw.")
         const version = (await run(solana.config)).versions[draw.game_version]
         if (!version) throw new ToolError(`Unknown Game Version ${draw.game_version}`)

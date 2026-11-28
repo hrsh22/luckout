@@ -5,13 +5,13 @@ import type { CardDrawProof } from "@luckout/api"
 import { useEffect, useState } from "react"
 
 /** Recomputes every step of one card's Draw in this browser, from the Checkout's address to the Cashback. */
-export function BrowserCheck({ draw }: { draw: CardDrawProof }) {
+export function BrowserCheck({ draw, programId }: { draw: CardDrawProof; programId: string }) {
   const [checks, setChecks] = useState<Array<Check>>()
   const [error, setError] = useState<string>()
 
   useEffect(() => {
-    proofChecks(draw).then(setChecks, (e) => setError(String(e?.message ?? e)))
-  }, [draw])
+    proofChecks(draw, programId).then(setChecks, (e) => setError(String(e?.message ?? e)))
+  }, [draw, programId])
 
   if (error) return <p role="alert" className="font-medium text-bad">Couldn't recompute this Draw: {error}</p>
   if (!checks) return <p className="skeleton rounded-2xl p-4 text-ink-soft" aria-live="polite">Recomputing it in your browser…</p>

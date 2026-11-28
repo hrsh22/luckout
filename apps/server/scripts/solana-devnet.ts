@@ -1,5 +1,5 @@
 // Phase 1's last check (docs/solana-migration.md): a 15-card Lucky Checkout on devnet, settled and drawn from
-// ORAO's devnet oracles. Uses the program deployed at the IDL's address and a test USDC mint of our own.
+// MagicBlock's VRF on devnet (ADR-0017). Uses the program deployed at the IDL's address and a test USDC mint of our own.
 // Keys and state live in ~/.luckout (solana-devnet-*.json), never in the repo. Run after `anchor build`:
 //   node apps/server/scripts/solana-devnet.ts
 import {
@@ -19,13 +19,14 @@ import {
   getOrCreateAssociatedTokenAccount,
   mintTo
 } from "@solana/spl-token"
-import { createHash } from "node:crypto"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 
 const idl = JSON.parse(readFileSync(new URL("../../../programs/target/idl/luckout.json", import.meta.url), "utf8"))
 const PROGRAM = new PublicKey(idl.address)
-const VRF = new PublicKey("VRFzZoJdhFWL8rkvu87LpKM3RbcVezpMEc6X5GVDr7y")
+const VRF = new PublicKey("Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz")
+const QUEUE = new PublicKey("Cuj97ggrhhidhbu39TijNVqE74xvKJ69gDervRUXAxGh")
+const SLOT_HASHES = new PublicKey("SysvarS1otHashes111111111111111111111111111")
 const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111")
 const USDC = 1_000_000n
 const conn = new Connection(process.env.RPC_URL ?? "https://api.devnet.solana.com", "confirmed")
@@ -54,7 +55,7 @@ const mode = (m: Mode) => (m === "normal" ? u8(0) : Buffer.concat([u8(1), u32(m.
 function ix(name: string, accounts: Record<string, PublicKey | undefined>, args: Buffer = Buffer.alloc(0)): TransactionInstruction {
   const def = idl.instructions.find((i: { name: string }) => i.name === name)
   const keys = def.accounts.map((a: { name: string; writable?: boolean; signer?: boolean; optional?: boolean; address?: string }) => {
-    const pubkey = accounts[a.name] ?? (a.address ? new PublicKey(a.address) : a.optional ? PROGRAM : undefined)
+    const pubkey = a.optional && !accounts[a.name] ? PROGRAM : accounts[a.name] ?? (a.address ? new PublicKey(a.address) : undefined)
     if (!pubkey) throw new Error(`${name}: no ${a.name}`)
     return { pubkey, isWritable: !!a.writable && !pubkey.equals(PROGRAM), isSigner: !!a.signer }
   })
@@ -84,7 +85,6 @@ const config = pda(Buffer.from("config"))
 const vaultAuthority = pda(Buffer.from("vault"))
 const vault = pda(Buffer.from("vault-usdc"))
 const customer = pda(Buffer.from("customer"), shopper.publicKey.toBuffer())
-const networkState = PublicKey.findProgramAddressSync([Buffer.from("orao-vrf-network-configuration")], VRF)[0]
 
 console.log(`program ${PROGRAM.toBase58()}, owner ${owner.publicKey.toBase58()} (${(await conn.getBalance(owner.publicKey)) / 1e9} SOL)`)
 if (!(await conn.getAccountInfo(PROGRAM))?.executable) throw new Error("Deploy the program first")
@@ -125,28 +125,26 @@ const checkout = pda(Buffer.from("checkout"), shopper.publicKey.toBuffer(), u64(
 const cards = Array.from({ length: 15 }, () => Buffer.concat([u64(6n * USDC), option(), u64(2n ** 64n - 1n), option()]))
 await send([ix("admit", { operator: operator.publicKey, payer: owner.publicKey, config, customer, checkout }, Buffer.concat([u64(number), vec(cards)]))], [owner, operator], "admit 15 cards")
 
-const seed = createHash("sha256").update(Buffer.concat([Buffer.from("luckout-draw"), checkout.toBuffer(), u8(0)])).digest()
-const request = PublicKey.findProgramAddressSync([Buffer.from("orao-vrf-randomness-request"), seed], VRF)[0]
-const treasury = new PublicKey((await conn.getAccountInfo(networkState))!.data.subarray(40, 72))
+const randomness = pda(Buffer.from("randomness"), checkout.toBuffer(), u8(0))
 const all = Buffer.from([...Array(15).keys()])
 const settled = Date.now()
 await send(
-  [ix("settle", { operator: operator.publicKey, payer: owner.publicKey, config, customer, checkout, vault, vault_authority: vaultAuthority, pay_wallet: payWallet, checkout_payer: owner.publicKey, vrf: VRF, network_state: networkState, treasury, request }, Buffer.concat([vec([...all].map(u8)), vec([])]))],
+  [ix("settle", { operator: operator.publicKey, payer: owner.publicKey, config, customer, checkout, vault, vault_authority: vaultAuthority, pay_wallet: payWallet, checkout_payer: owner.publicKey, vrf: VRF, program_identity: pda(Buffer.from("identity")), oracle_queue: QUEUE, slot_hashes: SLOT_HASHES, randomness }, Buffer.concat([vec([...all].map(u8)), vec([])]))],
   [owner, operator],
-  "settle (15 delivered, ORAO request)"
+  "settle (15 delivered, MagicBlock request)"
 )
 console.log(`Pay Wallet now holds ${(await getAccount(conn, payWallet)).amount / USDC} USDC`)
 
-// ORAO's oracles fill the request in by themselves; anyone then finishes the Draw.
+// MagicBlock's oracle answers by itself, into the Randomness account (filled: its byte 106); anyone then finishes the Draw.
 for (;;) {
-  const d = (await conn.getAccountInfo(request))?.data
-  if (d && d[8] === 1) break
-  if (Date.now() - settled > 120_000) throw new Error("ORAO didn't fill the request in 2 minutes")
-  await new Promise((r) => setTimeout(r, 1_000))
+  const d = (await conn.getAccountInfo(randomness))?.data
+  if (d && d[106] === 1) break
+  if (Date.now() - settled > 120_000) throw new Error("MagicBlock didn't answer in 2 minutes")
+  await new Promise((r) => setTimeout(r, 250))
 }
-console.log(`ORAO filled the request in ${((Date.now() - settled) / 1000).toFixed(1)} s`)
+console.log(`MagicBlock answered in ${((Date.now() - settled) / 1000).toFixed(1)} s`)
 await send(
-  [ix("finish_draw", { config, customer, checkout, randomness: request, checkout_payer: owner.publicKey, event_authority: pda(Buffer.from("__event_authority")), program: PROGRAM }, u8(0))],
+  [ix("finish_draw", { config, customer, checkout, randomness, randomness_payer: owner.publicKey, checkout_payer: owner.publicKey, event_authority: pda(Buffer.from("__event_authority")), program: PROGRAM }, u8(0))],
   [owner],
   "finish 15 Draws"
 )

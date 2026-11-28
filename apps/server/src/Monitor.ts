@@ -13,7 +13,7 @@ const SOL = 1_000_000_000n
  */
 const PERCENT = BigInt(process.env.GAS_ALERT_PERCENT || 100)
 export const LOW_LINES = {
-  /** The fee payer pays every fee and rent (Customer and Checkout accounts, ORAO's requests): about a week of it. */
+  /** The fee payer pays every fee and rent (Customer, Checkout and Randomness accounts, MagicBlock's fees): about a week of it. */
   feePayer: SOL * PERCENT / 100n,
   /** The Pay Wallet's float pays Bitrefill until `settle` repays it, and advances cover what it lacks: about a busy hour of cards. */
   float: 100_000_000n * PERCENT / 100n
@@ -150,7 +150,8 @@ export const Monitor = Layer.effectDiscard(
       }
     })
 
-    // A Draw waits only for ORAO (4-20 s); one still unfinished after ten minutes needs a look.
+    // A Draw waits only for MagicBlock (about a second, or a new request after two minutes); one still unfinished after
+    // ten minutes needs a look.
     const draws = Effect.gen(function*() {
       const [r] = yield* sql<{ n: number }>`SELECT count(*)::int AS n FROM checkouts WHERE step = 'draw' AND updated_at < now() - interval '10 minutes'`.pipe(Effect.orDie)
       if (r && r.n > 0) yield* alerts.admin(`${r.n} checkout(s) have a Draw still unfinished after 10 minutes`)

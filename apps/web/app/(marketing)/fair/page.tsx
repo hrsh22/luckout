@@ -77,7 +77,7 @@ export default async function Fair() {
         <ul className="grid gap-3 sm:grid-cols-2">
           {[
             "Every Game Version is immutable, and the program refuses any table that doesn't average exactly 105.6%, or whose cashback could leave you above the price.",
-            "Delivery is confirmed before the Draw asks ORAO's oracles for randomness. Once they fill it in, the result is fixed: nobody, including us, can retry it or cancel a purchase after seeing it.",
+            "Delivery is confirmed before the Draw asks MagicBlock for randomness, which comes with a proof the chain checks. Once it's in, the result is fixed: nobody, including us, can retry it or cancel a purchase after seeing it.",
             <>Your per-purchase and daily limits apply to every purchase, whoever submits it. The daily limit resets every day at <DailyReset />.</>,
             "A purchase we neither deliver nor cancel can be reclaimed in full after 24 hours."
           ].map((t, i) => <li key={i} className="card p-6 text-ink-soft">{t}</li>)}

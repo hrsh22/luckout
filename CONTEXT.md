@@ -145,7 +145,7 @@ The difference between a Lucky Buy's Maximum Price and its Reference Price; it i
 _Avoid_: Entry fee, wager
 
 **Draw**:
-The random event, run by the contract in the receipt right after the one that confirms delivery, that determines a Lucky Buy's Cashback; it never changes the selected Voucher or whether the customer receives it, and nothing can undo the confirmation once the Draw is scheduled.
+The random event that determines a Lucky Buy's Cashback. The step that confirms delivery asks MagicBlock's VRF for a value, which arrives about a second later with a proof MagicBlock's program checks on Solana; the program stores it and the Draw reads it once (ADR-0017). It never changes the selected Voucher or whether the customer receives it, and nothing can undo the confirmation once the value is asked for.
 _Avoid_: Bet result, spin result, reveal animation
 
 **Cashback**:
@@ -193,7 +193,7 @@ The part of a Lucky Buy's Reference Price that its Game Version applies to: the 
 _Avoid_: Stake, bet size
 
 **Draw Proof**:
-The public record of one Draw: its transaction, random seed, purchase ID, and Game Version, from which anyone can recompute the Cashback in their browser.
+The public record of one Draw: the transaction that finished it, our request to MagicBlock and its VRF input, MagicBlock's answering transaction with the output and proof its program checked, the stored value, the card and its Game Version. From it anyone can recompute the Cashback in their browser.
 _Avoid_: Receipt, audit log
 
 **Live Average**:

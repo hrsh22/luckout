@@ -8,8 +8,8 @@ export const SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{86,88}$/
 export class NotOnChain extends Error {}
 
 /**
- * The Draws a `finish_draw` transaction recorded, with ORAO's request and each Game Version's table (ADR-0005,
- * ADR-0015). Our server reads them from Solana, so no RPC key reaches the browser, and keeps them, since a landed
+ * The Draws a `finish_draw` transaction recorded, with each one's request to MagicBlock, MagicBlock's answer, and each
+ * Game Version's table (ADR-0005, ADR-0017). Our server reads them from Solana, so no RPC key reaches the browser, and keeps them, since a landed
  * transaction never changes. The browser recomputes every step itself (proofChecks in lib/draw.ts).
  */
 export const loadProof = (signature: string): Promise<DrawProof> =>

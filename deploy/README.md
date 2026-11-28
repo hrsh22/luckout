@@ -71,9 +71,9 @@ Once per environment. Needs the Solana CLI (Agave 4.4.1) and `solana-verify` on 
      OPERATOR=B6iF2cR8KUeQNS3Gqd6CskP48UZaqbtFa5eHe6KxfuEc PAY_WALLET=9vQpDTkUwS8C4o3jpfS1FjdMoyvpbcyfx4UXgNRYq1RP \
      GUARDIAN=BcyJnVFpEX3ufMdqWEAuuNJte4TJM7p5q3Ao4Kd5SwVE node apps/server/scripts/solana-init.ts          # then again with --send
    ```
-   The program starts unpaused, with a $500 daily repay cap (shared by `settle`'s repayments and advances), a 2.5 USDC smallest Lucky Checkout, a Cashback Cap of the lower of $50 and 20% of the free reserve, and an empty reserve.
+   The program starts unpaused, with a $500 daily repay cap (shared by `settle`'s repayments and advances), a 0.5 USDC smallest Lucky Checkout (any Lucky card plays, ADR-0017), a Cashback Cap of the lower of $50 and 20% of the free reserve, and an empty reserve.
 6. **Money in place:**
-   - the fee payer: about 0.1 SOL for staging (each new customer's account costs about 0.0017 SOL of rent, and each Draw 0.0018 SOL for ORAO's request);
+   - the fee payer: about 0.1 SOL for staging (each new customer's account costs about 0.0017 SOL of rent; each Lucky settle 0.0005 SOL for MagicBlock's fee, plus 0.0016 SOL of rent for the round's account, returned when its Draws finish a second later);
    - the Pay Wallet: USDC for the checkouts on their way at once (its float). A bigger checkout is still bought at once: its payment advances the rest from its own money, within the daily repay cap (ADR-0016). The fee payer pays its fees;
    - the reserve, from the owner's USDC, in the Admin panel (Fund);
    - the guardian: about 0.01 SOL.
@@ -167,6 +167,19 @@ It adds `advance` and `pay_refund`, and changes the Config and Checkout layouts 
 4. **Resume**, and prove it with small money: a checkout bigger than the Pay Wallet's float (it shows one `advance` in the payment), and the Admin panel's advance and refund figures.
 
 Going back after this release works while no Checkout has an advance or a pending refund (the Admin panel shows both as $0): an older build refuses only the Checkouts that advanced. With either outstanding, fix forward.
+
+### The MagicBlock release (ADR-0017)
+
+Draws take their randomness from MagicBlock's VRF instead of ORAO's. Config, Customer and Checkout layouts don't change, so every live account loads as it is. Each round's value sits in a new, short-lived Randomness account. This build can't finish a round asked of ORAO, and the new server can't settle on the old program, so they go out together, with no Checkout open:
+
+1. **Pause** (Admin → Pause the program), and wait until no Checkout is open. Those already admitted settle and draw from ORAO as before, usually within minutes. On the VM, `psql "$DATABASE_URL" -c "SELECT step, count(*) FROM checkouts WHERE step NOT IN ('done', 'rejected') GROUP BY step"` must come back empty.
+2. **Stop the server** (`pm2 stop luckout-staging-api`), so nothing settles on the old rules mid-upgrade.
+3. **Extend** the program: this build is about 11 KB bigger (482,520 bytes against 471,440 with `cargo build-sbf --features staging`; take the exact figure from CI's build), about 0.056 SOL of rent.
+4. **Upgrade** as above. The smallest Lucky Checkout is already 0.5 USDC on staging.
+5. **Deploy the server** from the same commit (`bash deploy/remote-deploy.sh staging <commit>`, or merge into `staging` with `DEPLOY_STAGING` on), then **Resume**.
+6. **Prove it** with small money: a Lucky card answers with its code and its result together; its Draw Proof names MagicBlock's answer and checks; and the fee payer spent about 0.0005 SOL on the Draw beyond the transactions' fees. Note how long MagicBlock took (the settle's and the answer's slots, on Solana Explorer).
+
+Going back means the ORAO build again, after another pause with no Checkout open: a round asked of MagicBlock can't be finished by it.
 
 ## Pausing in an emergency
 

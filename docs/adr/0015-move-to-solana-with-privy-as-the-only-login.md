@@ -7,7 +7,7 @@ So Luckout moves to **Solana**, and **Privy** becomes the only login:
 - **The shuttle goes.** Bitrefill takes USDC and USDT on Solana, so the program's money pays invoices on its own chain.
 - **No Relayer.** Solana lets us pay any transaction's fee, so customers need no SOL.
 - **The contract stays in Rust**, rewritten with Anchor.
-- **The cost:** a randomness provider for the Draw (about $0.13 a Checkout) and rent for every account, most of it refundable.
+- **The cost:** a randomness provider for the Draw (about $0.13 a Checkout with ORAO; about $0.035 with MagicBlock, ADR-0017) and rent for every account, most of it refundable.
 
 ## The program keeps today's rules
 
@@ -34,15 +34,17 @@ Balance, Spending Limits, Default Mode, Game Versions, Lucky Amount, Cashback Ca
 
 ## The Draw can't be re-rolled
 
+**ADR-0017 moved the Draw's randomness from ORAO to MagicBlock's VRF.** It supersedes the ORAO parts below (marked), and keeps the rest.
+
 - **Delivery is confirmed first.** As today, nothing that sees an outcome can undo a confirmation (ADR-0001, amended).
 - **`settle` asks for randomness once.** In the same instruction, it requests one value from ORAO's VRF for the cards it confirmed. The seed comes from the Checkout's address and how many times it has been settled. Neither we nor the customer choose it.
 - **Anyone can finish the Draw.** Once ORAO's oracles have filled in the request, the program reads the stored value. Each card's random value is `sha256(value ‖ card)`, so cards drawn together stay independent (ADR-0013).
 - **Finishing again only re-reads.** It reads the same value again. No retry asks for a new value, and there is no callback that can go missing.
-- **ORAO over MagicBlock.** ORAO stores the result for the program to read. MagicBlock calls the program back, and a failed callback would need a retry path.
-- **The program checks the randomness account.** It must belong to ORAO's program, sit at the address our seed gives, and be filled. Otherwise anyone finishing a Draw could hand it a forged value.
-- **A request that's never filled can be replaced.** If ORAO hasn't filled it after an hour, anyone may request again under the next seed, and the card uses its latest request. So a card's lock is never held forever. Only ORAO could re-roll a Draw by withholding a value, and it is trusted already. The Cashback Cap's fixed amount stays on to limit that.
-- **The Draw Proof is checkable.** It is the request, ORAO's filled-in value and its signatures, the card and its Game Version. It is recorded with Anchor's `emit_cpi!`, so long transaction logs can't cut it off. Anyone can check the value against ORAO's oracle keys and recompute the Cashback (ADR-0005). The server also keeps each proof in Postgres, with ORAO's filling transaction and its oracle keys at the time, so a proof never depends on an archival RPC. This replaces NEAR's block seed, which the block producer could predict.
-- **One request per settle, not per card.** A request costs about 0.0019 SOL (about $0.13): ORAO's 0.0005 SOL fee, plus 0.0013 SOL of rent that its request account keeps for good (read from mainnet on 2026-11-27). The 5.6% margin covers that from about $2.40 of Lucky Amount. So a Checkout's Lucky Amounts must add up to the smallest Lucky Checkout, an owner setting that starts at 2.5 USDC and moves with SOL's price. A slow card settled later costs a second request, which a small Checkout's margin doesn't cover. That's accepted.
+- **ORAO over MagicBlock.** ORAO stores the result for the program to read. MagicBlock calls the program back, and a failed callback would need a retry path. **Reversed by ADR-0017:** the callback only stores the value and can't fail for a round that was asked for.
+- **The program checks the randomness account.** It must belong to ORAO's program, sit at the address our seed gives, and be filled. Otherwise anyone finishing a Draw could hand it a forged value. **Superseded by ADR-0017:** the value sits in our own account for the round, written only by MagicBlock's checked callback.
+- **A request that's never filled can be replaced.** If ORAO hasn't filled it after an hour, anyone may request again under the next seed, and the card uses its latest request. **ADR-0017:** once MagicBlock's queue has dropped the request unanswered, about two minutes on. So a card's lock is never held forever. Only ORAO could re-roll a Draw by withholding a value, and it is trusted already. The Cashback Cap's fixed amount stays on to limit that.
+- **The Draw Proof is checkable.** It is the request, ORAO's filled-in value and its signatures, the card and its Game Version (with MagicBlock, its answer's input, output and proof: ADR-0017). It is recorded with Anchor's `emit_cpi!`, so long transaction logs can't cut it off. Anyone can check the value against ORAO's oracle keys and recompute the Cashback (ADR-0005). The server also keeps each proof in Postgres, with ORAO's filling transaction and its oracle keys at the time, so a proof never depends on an archival RPC. This replaces NEAR's block seed, which the block producer could predict.
+- **One request per settle, not per card.** (Still so with MagicBlock; its cost and the smallest Lucky Checkout of 0.5 USDC are in ADR-0017.) A request costs about 0.0019 SOL (about $0.13): ORAO's 0.0005 SOL fee, plus 0.0013 SOL of rent that its request account keeps for good (read from mainnet on 2026-11-27). The 5.6% margin covers that from about $2.40 of Lucky Amount. So a Checkout's Lucky Amounts must add up to the smallest Lucky Checkout, an owner setting that starts at 2.5 USDC and moves with SOL's price (staging runs 0.5 USDC since 2026-11-28, so any Lucky card can be bought, at a loss of up to about $0.10 on the smallest). A slow card settled later costs a second request, which a small Checkout's margin doesn't cover. That's accepted.
 
 ## Paying Bitrefill
 
@@ -115,8 +117,8 @@ Balance, Spending Limits, Default Mode, Game Versions, Lucky Amount, Cashback Ca
 
 This replaces ADR-0010's testnet.
 
-- **Tests and development:** a local validator, with ORAO's program and a filled randomness account loaded into it. The program has no test-only path.
-- **Devnet:** only for trying the program against ORAO's devnet. Nothing runs there long-term, and it has no 1Click, Jupiter or Bitrefill.
+- **Tests and development:** a local validator, with ORAO's program and a filled randomness account loaded into it (MagicBlock's since ADR-0017). The program has no test-only path.
+- **Devnet:** only for trying the program against ORAO's devnet (MagicBlock's, the same program and queue as mainnet, since ADR-0017). Nothing runs there long-term, and it has no 1Click, Jupiter or Bitrefill.
 - **Staging and production:** mainnet, each with its own program and its own Privy app.
 - **Rent:** a program locks 5.08 SOL per MB (read from mainnet on 2026-11-26), and an upgrade borrows the same again until it finishes. The build CI makes for deploys is 477 KB, about 2.43 SOL, so both programs and an upgrade's buffer need about 7.5 SOL.
 
@@ -131,7 +133,7 @@ This replaces ADR-0010's testnet.
 - **New alerts:**
   - the Pay Wallet's float is low
   - the fee payer's SOL is low
-  - a Draw is still unfinished minutes after its request
+  - a Draw is still unfinished minutes after its request, and (ADR-0017) a request asked again
   - a deposit failed, or a Deposit Address lost its approval
 - **Review:** no outside security review for now. It gets decided again before real customer volume.
 

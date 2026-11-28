@@ -432,8 +432,8 @@
     {
       "name": "finish_draw",
       "docs": [
-        "Finishes the Draws of the cards waiting on `round`'s randomness, once ORAO has filled it in. Anyone may",
-        "call it; it only reads the stored value, so calling again can't change a result."
+        "Finishes the Draws of the cards waiting on `round`'s randomness, once MagicBlock has answered. Anyone may call",
+        "it; it only reads the stored value, and closes its account, so it runs once."
       ],
       "discriminator": [
         206,
@@ -523,7 +523,12 @@
           }
         },
         {
-          "name": "randomness"
+          "name": "randomness",
+          "writable": true
+        },
+        {
+          "name": "randomness_payer",
+          "writable": true
         },
         {
           "name": "checkout_payer",
@@ -1185,8 +1190,10 @@
     {
       "name": "request_again",
       "docs": [
-        "Replaces a request ORAO hasn't filled an hour after it was made: its cards move to a new request under",
-        "the next seed. A filled request can't be replaced, so this never re-rolls a Draw."
+        "Replaces a request MagicBlock never answered, once it has left their queue: their program removes a request",
+        "only when it answers it (which fills its account in the same transaction) or when anyone purges it, 120 s after it",
+        "was made. So an unfilled account and no request in the queue mean nobody can answer it any more. Its cards move to",
+        "a new request, and its account closes. A filled request can't be replaced, so this never re-rolls a Draw."
       ],
       "discriminator": [
         102,
@@ -1236,23 +1243,52 @@
           }
         },
         {
-          "name": "old_request"
+          "name": "old_randomness",
+          "docs": [
+            "The unanswered request being replaced."
+          ],
+          "writable": true
+        },
+        {
+          "name": "old_payer",
+          "writable": true
+        },
+        {
+          "name": "randomness",
+          "writable": true
         },
         {
           "name": "vrf",
-          "address": "VRFzZoJdhFWL8rkvu87LpKM3RbcVezpMEc6X5GVDr7y"
+          "address": "Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz"
         },
         {
-          "name": "network_state",
-          "writable": true
+          "name": "program_identity",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  105,
+                  100,
+                  101,
+                  110,
+                  116,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
         },
         {
-          "name": "treasury",
-          "writable": true
+          "name": "oracle_queue",
+          "writable": true,
+          "address": "Cuj97ggrhhidhbu39TijNVqE74xvKJ69gDervRUXAxGh"
         },
         {
-          "name": "request",
-          "writable": true
+          "name": "slot_hashes",
+          "address": "SysvarS1otHashes111111111111111111111111111"
         },
         {
           "name": "system_program",
@@ -1901,20 +1937,42 @@
         {
           "name": "vrf",
           "optional": true,
-          "address": "VRFzZoJdhFWL8rkvu87LpKM3RbcVezpMEc6X5GVDr7y"
+          "address": "Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz"
         },
         {
-          "name": "network_state",
+          "name": "program_identity",
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  105,
+                  100,
+                  101,
+                  110,
+                  116,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "oracle_queue",
           "writable": true,
-          "optional": true
+          "optional": true,
+          "address": "Cuj97ggrhhidhbu39TijNVqE74xvKJ69gDervRUXAxGh"
         },
         {
-          "name": "treasury",
-          "writable": true,
-          "optional": true
+          "name": "slot_hashes",
+          "optional": true,
+          "address": "SysvarS1otHashes111111111111111111111111111"
         },
         {
-          "name": "request",
+          "name": "randomness",
           "writable": true,
           "optional": true
         }
@@ -1927,6 +1985,47 @@
         {
           "name": "failed",
           "type": "bytes"
+        }
+      ]
+    },
+    {
+      "name": "store_randomness",
+      "docs": [
+        "MagicBlock's answer: its VRF program calls this, signing as our scoped identity, once it has checked the proof",
+        "for the request's input. It only stores the value. It can't fail for a request we made: the account was opened",
+        "with the request and only `finish_draw` (once filled) or `request_again` (once the request is gone) closes it, and",
+        "nothing here depends on anything else. A failed answer would show the value without keeping it."
+      ],
+      "discriminator": [
+        192,
+        138,
+        22,
+        170,
+        8,
+        83,
+        30,
+        183
+      ],
+      "accounts": [
+        {
+          "name": "vrf_identity",
+          "signer": true,
+          "address": "4rW5LzD8uYwXfkuZrUffuXG5Aa4tMMeJ6FwSH1tMYBMb"
+        },
+        {
+          "name": "randomness",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "randomness",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
         }
       ]
     },
@@ -2222,6 +2321,19 @@
         103,
         18
       ]
+    },
+    {
+      "name": "Randomness",
+      "discriminator": [
+        188,
+        96,
+        216,
+        248,
+        93,
+        94,
+        49,
+        112
+      ]
     }
   ],
   "events": [
@@ -2265,19 +2377,6 @@
       ]
     },
     {
-      "name": "Draw",
-      "discriminator": [
-        119,
-        113,
-        119,
-        167,
-        100,
-        168,
-        83,
-        142
-      ]
-    },
-    {
       "name": "DrawRequested",
       "discriminator": [
         59,
@@ -2288,6 +2387,19 @@
         94,
         93,
         75
+      ]
+    },
+    {
+      "name": "Drawn",
+      "discriminator": [
+        87,
+        120,
+        94,
+        189,
+        167,
+        148,
+        44,
+        221
       ]
     },
     {
@@ -2500,12 +2612,12 @@
     {
       "code": 6028,
       "name": "MissingRandomnessAccounts",
-      "msg": "The randomness accounts are missing"
+      "msg": "Pass the randomness accounts when, and only when, a Lucky card is delivered"
     },
     {
       "code": 6029,
-      "name": "WrongRandomnessAccount",
-      "msg": "Not this Checkout's randomness account"
+      "name": "NotVrf",
+      "msg": "Only MagicBlock's VRF answers a randomness request"
     },
     {
       "code": 6030,
@@ -2524,8 +2636,8 @@
     },
     {
       "code": 6033,
-      "name": "TooEarlyToRequestAgain",
-      "msg": "A request can be replaced an hour after it was made"
+      "name": "StillQueued",
+      "msg": "MagicBlock may still answer this request: ask again once it has left their queue"
     },
     {
       "code": 6034,
@@ -2571,6 +2683,11 @@
       "code": 6042,
       "name": "BadRefund",
       "msg": "A refund payment is more than 0 and at most what is pending"
+    },
+    {
+      "code": 6043,
+      "name": "NotQueued",
+      "msg": "MagicBlock's queue doesn't hold the request just made"
     }
   ],
   "types": [
@@ -2777,7 +2894,7 @@
           {
             "name": "rounds",
             "docs": [
-              "Randomness requests made so far; the next request's seed uses this number."
+              "Randomness requests made so far; the next request's seed and Randomness account use this number."
             ],
             "type": "u8"
           },
@@ -3068,9 +3185,53 @@
       }
     },
     {
-      "name": "Draw",
+      "name": "DrawRequested",
       "docs": [
-        "A Draw Proof: anyone can check `randomness` against ORAO's oracle keys and recompute the rest (ADR-0005)."
+        "A request to MagicBlock: `input` is the VRF input its answer's proof is for, and `randomness` the account the",
+        "answer is stored in."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "checkout",
+            "type": "pubkey"
+          },
+          {
+            "name": "round",
+            "type": "u8"
+          },
+          {
+            "name": "seed",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "randomness",
+            "type": "pubkey"
+          },
+          {
+            "name": "input",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Drawn",
+      "docs": [
+        "A Draw Proof (ADR-0005, ADR-0017): MagicBlock's answer to `input` is the transaction that wrote `randomness` into the",
+        "account `request`, where its VRF program checked the proof; the rest anyone can recompute from it. Named anew with",
+        "MagicBlock (it was `Draw`), so an ORAO-era record, laid out differently, is never read as one."
       ],
       "type": {
         "kind": "struct",
@@ -3105,11 +3266,20 @@
             "type": "pubkey"
           },
           {
+            "name": "input",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
             "name": "randomness",
             "type": {
               "array": [
                 "u8",
-                64
+                32
               ]
             }
           },
@@ -3153,31 +3323,6 @@
           {
             "name": "cashback",
             "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "DrawRequested",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "checkout",
-            "type": "pubkey"
-          },
-          {
-            "name": "round",
-            "type": "u8"
-          },
-          {
-            "name": "seed",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
           }
         ]
       }
@@ -3317,6 +3462,63 @@
             "type": {
               "option": "u64"
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Randomness",
+      "docs": [
+        "One randomness request to MagicBlock's VRF, for one round of a Checkout's Draws (ADR-0017), at",
+        "[RANDOMNESS_SEED, checkout, round]. The `settle` or `request_again` that asks opens it, MagicBlock's callback",
+        "(`store_randomness`) fills it, and `finish_draw` reads it and closes it, returning its rent. The callback writes",
+        "nothing else, so nothing that changes between the request and the answer can make the answer fail."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "layout",
+            "type": "u8"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "payer",
+            "docs": [
+              "Paid its rent, and gets it back when it closes."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "input",
+            "docs": [
+              "MagicBlock's id for the request, read from their queue right after asking: the VRF input its proof is for."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "value",
+            "docs": [
+              "sha256 of the VRF output, as MagicBlock's program hands it over once it has checked the proof."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "filled",
+            "type": "bool"
           }
         ]
       }

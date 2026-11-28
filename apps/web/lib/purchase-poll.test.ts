@@ -14,6 +14,16 @@ test("a purchase is checked until it settles: fast while pending, slower while w
   assert.equal(purchasePollMs(undefined, now), false)
 })
 
+test("a delivered Lucky Buy is checked until its Draw is in; a Normal one isn't", () => {
+  const now = Date.parse("2026-11-28T12:00:00Z")
+  const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString()
+  const lucky = { status: "delivered", mode: { lucky: 1 } } as const
+  assert.equal(purchasePollMs({ ...lucky, createdAt: at(0) }, now), 3000)
+  assert.equal(purchasePollMs({ ...lucky, createdAt: at(16) }, now), 60_000)
+  assert.equal(purchasePollMs({ ...lucky, createdAt: at(0), draw: {} as never }, now), false)
+  assert.equal(purchasePollMs({ status: "delivered", mode: "normal", createdAt: at(0) }, now), false)
+})
+
 test("a failed card whose refund is on its way from the Pay Wallet is checked until the refund lands", () => {
   const now = Date.parse("2026-11-28T12:00:00Z")
   const createdAt = new Date(now - 60 * 60_000).toISOString()

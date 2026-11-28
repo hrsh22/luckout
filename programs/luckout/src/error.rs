@@ -58,18 +58,18 @@ pub enum LuckoutError {
     ExceedsFreeReserve,
     #[msg("Exceeds proceeds")]
     ExceedsProceeds,
-    #[msg("The randomness accounts are missing")]
+    #[msg("Pass the randomness accounts when, and only when, a Lucky card is delivered")]
     MissingRandomnessAccounts,
-    #[msg("Not this Checkout's randomness account")]
-    WrongRandomnessAccount,
+    #[msg("Only MagicBlock's VRF answers a randomness request")]
+    NotVrf,
     #[msg("The randomness hasn't arrived yet")]
     RandomnessNotFilled,
     #[msg("The randomness has arrived: finish the Draw instead")]
     RandomnessFilled,
     #[msg("No card is waiting on this request")]
     NothingToDraw,
-    #[msg("A request can be replaced an hour after it was made")]
-    TooEarlyToRequestAgain,
+    #[msg("MagicBlock may still answer this request: ask again once it has left their queue")]
+    StillQueued,
     #[msg("Too many randomness requests for one Checkout")]
     TooManyRounds,
     #[msg("Wrong token account")]
@@ -88,4 +88,6 @@ pub enum LuckoutError {
     OverRepayCap,
     #[msg("A refund payment is more than 0 and at most what is pending")]
     BadRefund,
+    #[msg("MagicBlock's queue doesn't hold the request just made")]
+    NotQueued,
 }
