@@ -219,7 +219,7 @@ function UserRow({ u }: { u: AdminUser }) {
         <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 p-4 [&::-webkit-details-marker]:hidden">
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate font-semibold">{who ? loginValue(who) : shortAccount(u.accountId)}</span>
-            <span className="truncate text-sm text-muted">{who ? `${kindLabel(who)} · ` : ""}{shortAccount(u.accountId)}</span>
+            <span className="truncate text-sm text-muted">{who ? `${kindLabel(who)} · ${shortAccount(u.accountId)}` : "No sign-in details yet"}</span>
           </span>
           <span className="flex flex-wrap gap-1">
             {u.logins.filter((l) => !(who && l.kind === who.kind && l.value === who.value)).map((l) => (
