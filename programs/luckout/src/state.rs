@@ -27,6 +27,7 @@ pub const VAULT_AUTHORITY_SEED: &[u8] = b"vault";
 pub const VAULT_SEED: &[u8] = b"vault-usdc";
 pub const CUSTOMER_SEED: &[u8] = b"customer";
 pub const CHECKOUT_SEED: &[u8] = b"checkout";
+pub const RANDOMNESS_SEED: &[u8] = b"randomness";
 
 /// Refuses an account written by a newer build, so a rolled-back build never misreads one.
 pub fn fresh(layout: u8) -> Result<()> {
@@ -169,7 +170,7 @@ pub struct Checkout {
     /// Paid the rent, and gets it back when the Checkout closes.
     pub payer: Pubkey,
     pub created_at: i64,
-    /// Randomness requests made so far; the next request's seed uses this number.
+    /// Randomness requests made so far; the next request's seed and Randomness account use this number.
     pub rounds: u8,
     pub requested_at: i64,
     /// Sent to the Pay Wallet ahead of delivery and not yet taken by a delivered card. Never more than the Pending
@@ -200,4 +201,22 @@ impl Checkout {
     pub fn pending_value(&self) -> u64 {
         self.cards.iter().filter(|c| c.status == Status::Pending).map(|c| c.reference_price).sum()
     }
+}
+
+/// One randomness request to MagicBlock's VRF, for one round of a Checkout's Draws (ADR-0017), at
+/// [RANDOMNESS_SEED, checkout, round]. The `settle` or `request_again` that asks opens it, MagicBlock's callback
+/// (`store_randomness`) fills it, and `finish_draw` reads it and closes it, returning its rent. The callback writes
+/// nothing else, so nothing that changes between the request and the answer can make the answer fail.
+#[account]
+#[derive(InitSpace)]
+pub struct Randomness {
+    pub layout: u8,
+    pub bump: u8,
+    /// Paid its rent, and gets it back when it closes.
+    pub payer: Pubkey,
+    /// MagicBlock's id for the request, read from their queue right after asking: the VRF input its proof is for.
+    pub input: [u8; 32],
+    /// sha256 of the VRF output, as MagicBlock's program hands it over once it has checked the proof.
+    pub value: [u8; 32],
+    pub filled: bool,
 }

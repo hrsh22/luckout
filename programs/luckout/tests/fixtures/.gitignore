@@ -1,2 +1,3 @@
-orao_vrf.so
-orao_network_state.json
+magicblock_vrf.so
+magicblock_queue.json
+magicblock_oracle.json

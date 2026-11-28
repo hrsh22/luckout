@@ -1,11 +1,14 @@
 //! Luckout on Solana (ADR-0015): customer Balances in USDC, Spending Limits and Default Mode, Game Versions,
-//! the Cashback Reserve, Checkouts of up to 15 cards, Draws from ORAO's VRF that can't be re-rolled, and advances
-//! of a Checkout's own money to the Pay Wallet when its float is short (ADR-0016).
+//! the Cashback Reserve, Checkouts of up to 15 cards, Draws from MagicBlock's VRF that can't be re-rolled (ADR-0017), and
+//! advances of a Checkout's own money to the Pay Wallet when its float is short (ADR-0016).
 //! See CONTEXT.md for the domain language. All amounts are USDC base units; all rates are basis points.
 
 use anchor_lang::prelude::*;
+use anchor_lang::solana_program::program::invoke_signed;
 use anchor_spl::token::{self, Mint, Token, TokenAccount, Transfer};
-use orao_solana_vrf::state::RandomnessAccountData;
+use ephemeral_vrf_sdk::consts as vrf;
+use ephemeral_vrf_sdk::instructions::{create_request_randomness_ix_const, RequestRandomnessParams};
+use ephemeral_vrf_sdk::types::SerializableAccountMeta;
 
 pub mod error;
 pub mod game;
@@ -30,17 +33,28 @@ declare_id!("GCeZ67ann5G1hzNijYtqFiHyAJ4dJy2mwFA6g2eQfssr");
 #[cfg(any(feature = "staging", feature = "production"))]
 pub const MAINNET_USDC: Pubkey = pubkey!("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
 
+/// MagicBlock's VRF program, and the queue its oracle answers. Both are the same on devnet and mainnet (read
+/// 2026-11-28), so every build uses them. A new queue needs a new build.
+pub const VRF_PROGRAM: Pubkey = Pubkey::new_from_array(vrf::VRF_PROGRAM_ID.to_bytes());
+pub const VRF_QUEUE: Pubkey = Pubkey::new_from_array(vrf::DEFAULT_QUEUE.to_bytes());
+/// Our program's identity PDA, which signs our requests so that only we can ask for a callback into this program.
+const IDENTITY: ([u8; 32], u8) = vrf::program_identity_pda(&ephemeral_vrf_sdk::Pubkey::new_from_array(crate::ID.to_bytes()));
+/// The VRF program's identity for callbacks into this program only: it signs `store_randomness`, and only after
+/// MagicBlock's program has checked the proof. Callbacks into other programs get other identities.
+pub const VRF_IDENTITY: Pubkey =
+    Pubkey::new_from_array(vrf::scoped_vrf_identity_const(&ephemeral_vrf_sdk::Pubkey::new_from_array(crate::ID.to_bytes())).0);
+
+const SLOT_HASHES: Pubkey = pubkey!("SysvarS1otHashes111111111111111111111111111");
+
 pub const DAY: i64 = 86_400;
 pub const RECLAIM_AFTER: i64 = DAY;
-/// An unfilled randomness request can be replaced after this long, so a card's lock is never held forever.
-pub const REQUEST_AGAIN_AFTER: i64 = 3_600;
 /// 1 USDC: what a deposit's fee is worth moving for.
 pub const MIN_DEPOSIT: u64 = 1_000_000;
 pub const DEFAULT_PER_PURCHASE_LIMIT: u64 = 200_000_000;
 pub const DEFAULT_DAILY_LIMIT: u64 = 1_000_000_000;
 pub const DEFAULT_CASHBACK_CAP: CashbackCap = CashbackCap { fixed: Some(50_000_000), reserve_bps: 2_000 };
-/// 2.5 USDC: about where the 5.6% margin pays for one ORAO request (ADR-0015).
-pub const DEFAULT_MIN_LUCKY_CHECKOUT: u64 = 2_500_000;
+/// 0.5 USDC, the smallest card: any Lucky card can be bought (ADR-0017).
+pub const DEFAULT_MIN_LUCKY_CHECKOUT: u64 = 500_000;
 pub const DEFAULT_REPAY_DAILY_CAP: u64 = 500_000_000;
 
 /// One card to admit, as the customer confirmed it. `mode: None` plays their Default Mode.
@@ -118,14 +132,19 @@ pub struct RefundPaid {
     pub amount: u64,
 }
 
+/// A request to MagicBlock: `input` is the VRF input its answer's proof is for, and `randomness` the account the
+/// answer is stored in.
 #[event]
 pub struct DrawRequested {
     pub checkout: Pubkey,
     pub round: u8,
     pub seed: [u8; 32],
+    pub randomness: Pubkey,
+    pub input: [u8; 32],
 }
 
-/// A Draw Proof: anyone can check `randomness` against ORAO's oracle keys and recompute the rest (ADR-0005).
+/// A Draw Proof (ADR-0005, ADR-0017): MagicBlock's answer to `input` is the transaction that wrote `randomness` into the
+/// account `request`, where its VRF program checked the proof; the rest anyone can recompute from it.
 #[event]
 pub struct Draw {
     pub checkout: Pubkey,
@@ -134,7 +153,8 @@ pub struct Draw {
     pub round: u8,
     pub seed: [u8; 32],
     pub request: Pubkey,
-    pub randomness: [u8; 64],
+    pub input: [u8; 32],
+    pub randomness: [u8; 32],
     pub random: [u8; 32],
     pub roll: u32,
     pub game_version: u32,
@@ -292,17 +312,19 @@ pub mod luckout {
         Ok(())
     }
 
-    /// Finishes the Draws of the cards waiting on `round`'s randomness, once ORAO has filled it in. Anyone may
-    /// call it; it only reads the stored value, so calling again can't change a result.
+    /// Finishes the Draws of the cards waiting on `round`'s randomness, once MagicBlock has answered. Anyone may call
+    /// it; it only reads the stored value, and closes its account, so it runs once.
     pub fn finish_draw(ctx: Context<FinishDraw>, round: u8) -> Result<()> {
         let checkout_key = ctx.accounts.checkout.key();
         let seed = draw_seed(&checkout_key, round);
         let request = ctx.accounts.randomness.key();
-        let value = read_randomness(&ctx.accounts.randomness, &seed)?.ok_or(LuckoutError::RandomnessNotFilled)?;
         let a = &mut *ctx.accounts;
         fresh(a.config.layout)?;
         fresh(a.customer.layout)?;
         fresh(a.checkout.layout)?;
+        fresh(a.randomness.layout)?;
+        require!(a.randomness.filled, LuckoutError::RandomnessNotFilled);
+        let (value, input) = (a.randomness.value, a.randomness.input);
         let mut proofs = vec![];
         let customer_wallet = a.checkout.customer;
         for (i, card) in a.checkout.cards.iter_mut().enumerate() {
@@ -336,6 +358,7 @@ pub mod luckout {
                 round,
                 seed,
                 request,
+                input,
                 randomness: value,
                 random,
                 roll,
@@ -349,6 +372,7 @@ pub mod luckout {
             });
         }
         require!(!proofs.is_empty(), LuckoutError::NothingToDraw);
+        a.randomness.close(a.randomness_payer.to_account_info())?;
         close_if_done(&a.checkout, &a.checkout_payer)?;
         for proof in proofs {
             emit_cpi!(proof);
@@ -356,16 +380,16 @@ pub mod luckout {
         Ok(())
     }
 
-    /// Replaces a request ORAO hasn't filled an hour after it was made: its cards move to a new request under
-    /// the next seed. A filled request can't be replaced, so this never re-rolls a Draw.
+    /// Replaces a request MagicBlock never answered, once it has left their queue: their program removes a request
+    /// only when it answers it (which fills its account in the same transaction) or when anyone purges it, 120 s after it
+    /// was made. So an unfilled account and no request in the queue mean nobody can answer it any more. Its cards move to
+    /// a new request, and its account closes. A filled request can't be replaced, so this never re-rolls a Draw.
     pub fn request_again(ctx: Context<RequestAgain>, round: u8) -> Result<()> {
-        let checkout_key = ctx.accounts.checkout.key();
-        let old = read_randomness(&ctx.accounts.old_request, &draw_seed(&checkout_key, round))?;
-        require!(old.is_none(), LuckoutError::RandomnessFilled);
         let a = &mut *ctx.accounts;
         fresh(a.checkout.layout)?;
-        let now = Clock::get()?.unix_timestamp;
-        require!(now >= a.checkout.requested_at + REQUEST_AGAIN_AFTER, LuckoutError::TooEarlyToRequestAgain);
+        fresh(a.old_randomness.layout)?;
+        require!(!a.old_randomness.filled, LuckoutError::RandomnessFilled);
+        require!(queued(&a.oracle_queue, &a.old_randomness.key()).is_none(), LuckoutError::StillQueued);
         let next = a.checkout.rounds;
         let mut moved = 0;
         for card in a.checkout.cards.iter_mut().filter(|c| c.status == Status::Drawing && c.round == round) {
@@ -375,14 +399,28 @@ pub mod luckout {
         require!(moved > 0, LuckoutError::NothingToDraw);
         request_randomness(
             &a.payer,
-            &a.network_state,
-            &a.treasury,
-            &a.request,
+            &a.program_identity,
+            &a.oracle_queue,
+            &a.slot_hashes,
             &a.system_program,
+            &mut a.randomness,
+            ctx.bumps.randomness,
             &mut a.checkout,
-            checkout_key,
-            now,
-        )
+        )?;
+        // After the request: lamports moved before a call into another program must balance among its accounts.
+        a.old_randomness.close(a.old_payer.to_account_info())
+    }
+
+    /// MagicBlock's answer: its VRF program calls this, signing as our scoped identity, once it has checked the proof
+    /// for the request's input. It only stores the value. It can't fail for a request we made: the account was opened
+    /// with the request and only `finish_draw` (once filled) or `request_again` (once the request is gone) closes it, and
+    /// nothing here depends on anything else. A failed answer would show the value without keeping it.
+    pub fn store_randomness(ctx: Context<StoreRandomness>, randomness: [u8; 32]) -> Result<()> {
+        let r = &mut ctx.accounts.randomness;
+        require!(!r.filled, LuckoutError::RandomnessFilled);
+        r.value = randomness;
+        r.filled = true;
+        Ok(())
     }
 
     // ---------- operator ----------
@@ -521,13 +559,15 @@ pub mod luckout {
             refund_pending
         });
 
-        if lucky {
-            let missing = || error!(LuckoutError::MissingRandomnessAccounts);
-            let (Some(ns), Some(tr), Some(req)) = (&a.network_state, &a.treasury, &a.request) else {
-                return Err(missing());
-            };
-            require!(a.vrf.is_some(), LuckoutError::MissingRandomnessAccounts);
-            request_randomness(&a.payer, ns, tr, req, &a.system_program, &mut a.checkout, checkout_key, now)?;
+        // Exactly when a Lucky card is delivered: a Randomness account opened for nothing would block the next one.
+        let accounts = (&a.vrf, &a.program_identity, &a.oracle_queue, &a.slot_hashes, &mut a.randomness);
+        match (lucky, accounts) {
+            (true, (Some(_), Some(identity), Some(queue), Some(hashes), Some(randomness))) => {
+                let bump = ctx.bumps.randomness.ok_or(LuckoutError::MissingRandomnessAccounts)?;
+                request_randomness(&a.payer, identity, queue, hashes, &a.system_program, randomness, bump, &mut a.checkout)?
+            }
+            (false, (None, None, None, None, None)) => {}
+            _ => return err!(LuckoutError::MissingRandomnessAccounts),
         }
         close_if_done(&a.checkout, &a.checkout_payer)
     }
@@ -803,50 +843,101 @@ fn close_if_done<'info>(checkout: &Account<'info, Checkout>, payer: &UncheckedAc
     Ok(())
 }
 
-/// Reads a randomness account that must be ORAO's request for `seed`: `Some` once filled. Anything else
-/// (another owner, another address) is refused, so nobody can hand a Draw a value of their own.
-fn read_randomness(account: &UncheckedAccount, seed: &[u8; 32]) -> Result<Option<[u8; 64]>> {
-    require_keys_eq!(*account.owner, orao_solana_vrf::ID, LuckoutError::WrongRandomnessAccount);
-    require_keys_eq!(
-        account.key(),
-        orao_solana_vrf::randomness_account_address(&orao_solana_vrf::ID, seed),
-        LuckoutError::WrongRandomnessAccount
-    );
-    let data = RandomnessAccountData::try_deserialize(&mut &account.data.borrow()[..])?;
-    Ok(data.fulfilled_randomness().copied())
+/// MagicBlock's id for the request that names `account`, while it waits in their queue. Read straight from the queue's
+/// layout (`QueueAccount` in solana-vrf's api/src/state/queue.rs, at commit 692f989): an 8-byte discriminator (3), a
+/// 12-byte header (item count, cursor, index, paused, padding), then items from byte 16 of what follows the
+/// discriminator, to the cursor. Each item is 96 bytes (slot, id, callback program, offsets and lengths, flags), then
+/// its callback discriminator, its accounts (33 bytes each) and its arguments, padded to 8 bytes. The accounts' offset is
+/// from the same place. An account that isn't the queue holds no request.
+fn queued(queue: &AccountInfo, account: &Pubkey) -> Option<[u8; 32]> {
+    if *queue.owner != VRF_PROGRAM {
+        return None;
+    }
+    queued_in(&queue.try_borrow_data().ok()?, account)
 }
 
-/// Asks ORAO for one value under the Checkout's next seed, paid by our fee payer.
+/// `queued` on the queue's data.
+pub fn queued_in(data: &[u8], account: &Pubkey) -> Option<[u8; 32]> {
+    if data.len() < 20 || data[..8] != [3, 0, 0, 0, 0, 0, 0, 0] {
+        return None;
+    }
+    let body = &data[8..];
+    let u16_at = |at: usize| u16::from_le_bytes([body[at], body[at + 1]]) as usize;
+    let u32_at = |at: usize| u32::from_le_bytes(body[at..at + 4].try_into().unwrap()) as usize;
+    let end = match u32_at(4) {
+        0 => 16,
+        cursor => cursor.min(body.len()),
+    };
+    let mut at = 16;
+    while at + 96 <= end {
+        let item = &body[at..at + 96];
+        let (metas_at, metas) = (u32_at(at + 76), u16_at(at + 86));
+        let ours = item[91] == 1 && item[40..72] == crate::ID.to_bytes() && metas > 0 && metas_at + 32 <= body.len();
+        if ours && body[metas_at..metas_at + 32] == account.to_bytes() {
+            return Some(item[8..40].try_into().unwrap());
+        }
+        let len = 96 + u16_at(at + 84) + metas * 33 + u16_at(at + 88);
+        at = (at + len + 7) & !7;
+    }
+    None
+}
+
+/// Asks MagicBlock for one value for the Checkout's next round, paid by our fee payer, with its answer to be stored in
+/// `randomness` (just opened at that round's address), and keeps the request's id from their queue.
 #[allow(clippy::too_many_arguments)]
 fn request_randomness<'info>(
     payer: &Signer<'info>,
-    network_state: &UncheckedAccount<'info>,
-    treasury: &UncheckedAccount<'info>,
-    request: &UncheckedAccount<'info>,
+    identity: &UncheckedAccount<'info>,
+    queue: &UncheckedAccount<'info>,
+    slot_hashes: &UncheckedAccount<'info>,
     system_program: &Program<'info, System>,
+    randomness: &mut Account<'info, Randomness>,
+    bump: u8,
     checkout: &mut Account<'info, Checkout>,
-    checkout_key: Pubkey,
-    now: i64,
 ) -> Result<()> {
     let round = checkout.rounds;
     require!(round < u8::MAX, LuckoutError::TooManyRounds);
+    let checkout_key = checkout.key();
     let seed = draw_seed(&checkout_key, round);
-    orao_solana_vrf::cpi::request_v2(
-        CpiContext::new(
-            orao_solana_vrf::ID,
-            orao_solana_vrf::cpi::accounts::RequestV2 {
-                payer: payer.to_account_info(),
-                network_state: network_state.to_account_info(),
-                treasury: treasury.to_account_info(),
-                request: request.to_account_info(),
-                system_program: system_program.to_account_info(),
-            },
-        ),
-        seed,
+    let ix = create_request_randomness_ix_const(
+        RequestRandomnessParams {
+            payer: payer.key().to_bytes().into(),
+            oracle_queue: vrf::DEFAULT_QUEUE,
+            callback_program_id: crate::ID.to_bytes().into(),
+            callback_discriminator: instruction::StoreRandomness::DISCRIMINATOR.to_vec(),
+            caller_seed: seed,
+            accounts_metas: Some(vec![SerializableAccountMeta {
+                pubkey: randomness.key().to_bytes().into(),
+                is_signer: false,
+                is_writable: true,
+            }]),
+            callback_args: None,
+        },
+        IDENTITY.0.into(),
+    );
+    invoke_signed(
+        &ix,
+        &[
+            payer.to_account_info(),
+            identity.to_account_info(),
+            queue.to_account_info(),
+            system_program.to_account_info(),
+            slot_hashes.to_account_info(),
+        ],
+        &[&[vrf::IDENTITY, &[IDENTITY.1]]],
     )?;
+    let input = queued(queue, &randomness.key()).ok_or(LuckoutError::NotQueued)?;
+    randomness.set_inner(Randomness {
+        layout: LAYOUT,
+        bump,
+        payer: payer.key(),
+        input,
+        value: [0; 32],
+        filled: false,
+    });
     checkout.rounds += 1;
-    checkout.requested_at = now;
-    emit!(DrawRequested { checkout: checkout_key, round, seed });
+    checkout.requested_at = Clock::get()?.unix_timestamp;
+    emit!(DrawRequested { checkout: checkout_key, round, seed, randomness: randomness.key(), input });
     Ok(())
 }
 
@@ -966,6 +1057,7 @@ pub struct DepositFor<'info> {
 
 #[event_cpi]
 #[derive(Accounts)]
+#[instruction(round: u8)]
 pub struct FinishDraw<'info> {
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
     pub config: Account<'info, Config>,
@@ -977,14 +1069,18 @@ pub struct FinishDraw<'info> {
         bump = checkout.bump,
     )]
     pub checkout: Account<'info, Checkout>,
-    /// CHECK: ORAO's request for this Checkout and round, checked in `read_randomness`.
-    pub randomness: UncheckedAccount<'info>,
+    #[account(mut, seeds = [RANDOMNESS_SEED, checkout.key().as_ref(), &[round]], bump = randomness.bump)]
+    pub randomness: Account<'info, Randomness>,
+    /// CHECK: gets the Randomness account's rent back.
+    #[account(mut, address = randomness.payer)]
+    pub randomness_payer: UncheckedAccount<'info>,
     /// CHECK: gets the Checkout's rent back when it closes.
     #[account(mut, address = checkout.payer)]
     pub checkout_payer: UncheckedAccount<'info>,
 }
 
 #[derive(Accounts)]
+#[instruction(round: u8)]
 pub struct RequestAgain<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
@@ -994,21 +1090,41 @@ pub struct RequestAgain<'info> {
         bump = checkout.bump,
     )]
     pub checkout: Account<'info, Checkout>,
-    /// CHECK: the unfilled request being replaced, checked in `read_randomness`.
-    pub old_request: UncheckedAccount<'info>,
-    /// CHECK: ORAO's program.
-    #[account(address = orao_solana_vrf::ID)]
+    /// The unanswered request being replaced.
+    #[account(mut, seeds = [RANDOMNESS_SEED, checkout.key().as_ref(), &[round]], bump = old_randomness.bump)]
+    pub old_randomness: Account<'info, Randomness>,
+    /// CHECK: gets the old Randomness account's rent back.
+    #[account(mut, address = old_randomness.payer)]
+    pub old_payer: UncheckedAccount<'info>,
+    #[account(
+        init,
+        payer = payer,
+        space = 8 + Randomness::INIT_SPACE,
+        seeds = [RANDOMNESS_SEED, checkout.key().as_ref(), &[checkout.rounds]],
+        bump,
+    )]
+    pub randomness: Account<'info, Randomness>,
+    /// CHECK: MagicBlock's VRF program.
+    #[account(address = VRF_PROGRAM)]
     pub vrf: UncheckedAccount<'info>,
-    /// CHECK: checked by ORAO.
-    #[account(mut)]
-    pub network_state: UncheckedAccount<'info>,
-    /// CHECK: checked by ORAO.
-    #[account(mut)]
-    pub treasury: UncheckedAccount<'info>,
-    /// CHECK: created by ORAO at our seed's address.
-    #[account(mut)]
-    pub request: UncheckedAccount<'info>,
+    /// CHECK: our identity PDA, which signs the request.
+    #[account(seeds = [vrf::IDENTITY], bump)]
+    pub program_identity: UncheckedAccount<'info>,
+    /// CHECK: MagicBlock's queue; checked by their program, and read by `queued`.
+    #[account(mut, address = VRF_QUEUE)]
+    pub oracle_queue: UncheckedAccount<'info>,
+    /// CHECK: the SlotHashes sysvar, which MagicBlock mixes into the input.
+    #[account(address = SLOT_HASHES)]
+    pub slot_hashes: UncheckedAccount<'info>,
     pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct StoreRandomness<'info> {
+    #[account(address = VRF_IDENTITY @ LuckoutError::NotVrf)]
+    pub vrf_identity: Signer<'info>,
+    #[account(mut)]
+    pub randomness: Account<'info, Randomness>,
 }
 
 #[derive(Accounts)]
@@ -1061,18 +1177,27 @@ pub struct Settle<'info> {
     pub checkout_payer: UncheckedAccount<'info>,
     pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
-    /// CHECK: ORAO's program; needed only when a Lucky card is delivered.
-    #[account(address = orao_solana_vrf::ID)]
+    // The rest only when a Lucky card is delivered: MagicBlock's accounts, and the Randomness account for the round.
+    /// CHECK: MagicBlock's VRF program.
+    #[account(address = VRF_PROGRAM)]
     pub vrf: Option<UncheckedAccount<'info>>,
-    /// CHECK: checked by ORAO.
-    #[account(mut)]
-    pub network_state: Option<UncheckedAccount<'info>>,
-    /// CHECK: checked by ORAO.
-    #[account(mut)]
-    pub treasury: Option<UncheckedAccount<'info>>,
-    /// CHECK: created by ORAO at our seed's address.
-    #[account(mut)]
-    pub request: Option<UncheckedAccount<'info>>,
+    /// CHECK: our identity PDA, which signs the request.
+    #[account(seeds = [vrf::IDENTITY], bump)]
+    pub program_identity: Option<UncheckedAccount<'info>>,
+    /// CHECK: MagicBlock's queue; checked by their program, and read by `queued`.
+    #[account(mut, address = VRF_QUEUE)]
+    pub oracle_queue: Option<UncheckedAccount<'info>>,
+    /// CHECK: the SlotHashes sysvar, which MagicBlock mixes into the input.
+    #[account(address = SLOT_HASHES)]
+    pub slot_hashes: Option<UncheckedAccount<'info>>,
+    #[account(
+        init,
+        payer = payer,
+        space = 8 + Randomness::INIT_SPACE,
+        seeds = [RANDOMNESS_SEED, checkout.key().as_ref(), &[checkout.rounds]],
+        bump,
+    )]
+    pub randomness: Option<Account<'info, Randomness>>,
 }
 
 #[derive(Accounts)]

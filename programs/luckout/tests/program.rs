@@ -1,5 +1,7 @@
-//! The program on LiteSVM, with ORAO's real VRF program and network state copied from mainnet (`../fixtures.sh`).
-//! The only thing faked is ORAO's oracles: a test writes a filled randomness account where ORAO's would be.
+//! The program on LiteSVM, with MagicBlock's real VRF program, queue and oracle account copied from mainnet
+//! (`../fixtures.sh`). The only thing faked is MagicBlock's oracle: the test holds a VRF key of its own, writes it into
+//! the oracle's account, and answers requests with real proofs, which MagicBlock's program checks. It can't sign as the
+//! oracle, so its answers alone are sent without signature checks.
 //! Run `anchor build` first, so `target/deploy/luckout.so` is current.
 
 use anchor_lang::{
@@ -8,10 +10,11 @@ use anchor_lang::{
     AccountDeserialize, AccountSerialize, AnchorDeserialize, AnchorSerialize, Discriminator, InstructionData, ToAccountMetas,
 };
 use anchor_spl::token::TokenAccount;
+use curve25519_dalek::{constants::RISTRETTO_BASEPOINT_POINT as G, ristretto::CompressedRistretto, scalar::Scalar};
 use litesvm::LiteSVM;
 use luckout::{error::LuckoutError, game::Quote, state::*, CardOrder, QuoteItem};
-use orao_solana_vrf::state::{FulfilledRequest, RandomnessV2, RequestAccount};
 use solana_account::Account;
+use solana_sha256_hasher::hashv;
 use solana_keypair::Keypair;
 use solana_message::{Message, VersionedMessage};
 use solana_signer::Signer;
@@ -19,7 +22,13 @@ use solana_transaction::versioned::VersionedTransaction;
 
 const USDC: u64 = 1_000_000;
 const TOKEN: Pubkey = anchor_spl::token::ID;
-const VRF: Pubkey = orao_solana_vrf::ID;
+const VRF: Pubkey = luckout::VRF_PROGRAM;
+/// MagicBlock's oracle on mainnet, whose queue `luckout::VRF_QUEUE` is.
+const ORACLE: Pubkey = anchor_lang::pubkey!("vrfkfM4uoisXZQPrFiS2brY4oMkU9EWjyvmvqaFd5AS");
+const SLOT_HASHES: Pubkey = anchor_lang::pubkey!("SysvarS1otHashes111111111111111111111111111");
+/// MagicBlock's errors: a request not in the queue, and a proof that doesn't check.
+const REQUEST_NOT_FOUND: u32 = 1;
+const INVALID_PROOF: u32 = 2;
 const COMPUTE_BUDGET: Pubkey = anchor_lang::pubkey!("ComputeBudget111111111111111111111111111111");
 
 fn pda(seeds: &[&[u8]]) -> Pubkey {
@@ -36,7 +45,8 @@ struct Env {
     pay_wallet: Pubkey,
     pay_key: Keypair,
     owner_usdc: Pubkey,
-    treasury: Pubkey,
+    /// The test oracle's VRF key, in place of MagicBlock's.
+    vrf_key: Scalar,
 }
 
 struct Shopper {
@@ -102,20 +112,31 @@ impl Env {
     fn new() -> Self {
         let mut svm = LiteSVM::new();
         svm.add_program(luckout::ID, include_bytes!("../../target/deploy/luckout.so")).unwrap();
-        svm.add_program(VRF, include_bytes!("fixtures/orao_vrf.so")).unwrap();
-        let state: serde_json::Value =
-            serde_json::from_str(include_str!("fixtures/orao_network_state.json")).unwrap();
-        let data = base64_decode(state["account"]["data"][0].as_str().unwrap());
-        let treasury = Pubkey::try_from(&data[40..72]).unwrap();
-        let network_state = Pubkey::find_program_address(&[orao_solana_vrf::CONFIG_ACCOUNT_SEED], &VRF).0;
-        svm.set_account(network_state, Account { lamports: 10_000_000_000, data, owner: VRF, executable: false, rent_epoch: 0 })
-            .unwrap();
+        svm.add_program(VRF, include_bytes!("fixtures/magicblock_vrf.so")).unwrap();
+        let account = |json: &str| -> (Pubkey, Account) {
+            let v: serde_json::Value = serde_json::from_str(json).unwrap();
+            let a = &v["account"];
+            let data = base64_decode(a["data"][0].as_str().unwrap());
+            let owner = a["owner"].as_str().unwrap().parse().unwrap();
+            let lamports = a["lamports"].as_u64().unwrap();
+            (v["pubkey"].as_str().unwrap().parse().unwrap(), Account { lamports, data, owner, executable: false, rent_epoch: 0 })
+        };
+        // The queue as on mainnet, emptied of whatever it held when copied.
+        let (queue, mut q) = account(include_str!("fixtures/magicblock_queue.json"));
+        assert_eq!((queue, q.owner), (luckout::VRF_QUEUE, VRF), "the program's queue is MagicBlock's oracle's");
+        q.data[8..16].fill(0);
+        svm.set_account(queue, q).unwrap();
+        // The oracle's account, with the test's VRF key in place of MagicBlock's.
+        let vrf_key = Scalar::from_bytes_mod_order(hashv(&[b"luckout test oracle"]).to_bytes());
+        let (oracle_data, mut o) = account(include_str!("fixtures/magicblock_oracle.json"));
+        assert_eq!(oracle_data, Pubkey::find_program_address(&[b"oracle", ORACLE.as_ref()], &VRF).0);
+        o.data[8..40].copy_from_slice((vrf_key * G).compress().as_bytes());
+        svm.set_account(oracle_data, o).unwrap();
 
         let (owner, operator, fee_payer) = (Keypair::new(), Keypair::new(), Keypair::new());
-        for k in [&owner, &operator, &fee_payer] {
-            svm.airdrop(&k.pubkey(), 100_000_000_000).unwrap();
+        for k in [&owner.pubkey(), &operator.pubkey(), &fee_payer.pubkey(), &ORACLE] {
+            svm.airdrop(k, 100_000_000_000).unwrap();
         }
-        svm.airdrop(&treasury, 1_000_000_000).unwrap();
 
         // LiteSVM deploys with no upgrade authority: make the owner the program's upgrade authority.
         let programdata = Pubkey::find_program_address(&[luckout::ID.as_ref()], &anchor_lang::solana_program::bpf_loader_upgradeable::ID).0;
@@ -128,7 +149,7 @@ impl Env {
         svm.set_account(mint, Account { lamports: 1_461_600, data: mint_data(&owner.pubkey()), owner: TOKEN, executable: false, rent_epoch: 0 })
             .unwrap();
         let pay_key = Keypair::new();
-        let mut env = Env { svm, owner, operator, fee_payer, mint, pay_wallet: Pubkey::default(), pay_key, owner_usdc: Pubkey::default(), treasury };
+        let mut env = Env { svm, owner, operator, fee_payer, mint, pay_wallet: Pubkey::default(), pay_key, owner_usdc: Pubkey::default(), vrf_key };
         env.pay_wallet = env.token_account(&env.pay_key.pubkey(), 0);
         env.owner_usdc = env.token_account(&env.owner.pubkey(), 10_000 * USDC);
 
@@ -299,10 +320,6 @@ impl Env {
         self.send(&[budget(), ix], &[&op])
     }
 
-    fn request_address(&self, checkout: &Pubkey, round: u8) -> Pubkey {
-        orao_solana_vrf::randomness_account_address(&VRF, &luckout::game::draw_seed(checkout, round))
-    }
-
     fn settle_ix(&self, s: &Shopper, number: u64, delivered: Vec<u8>, failed: Vec<u8>, with_vrf: bool) -> Instruction {
         let checkout = s.checkout(number);
         let round = self.svm.get_account(&checkout).map(|_| self.read::<Checkout>(&checkout).rounds).unwrap_or(0);
@@ -322,44 +339,78 @@ impl Env {
                 token_program: TOKEN,
                 system_program: system_program::ID,
                 vrf: vrf(VRF),
-                network_state: vrf(Pubkey::find_program_address(&[orao_solana_vrf::CONFIG_ACCOUNT_SEED], &VRF).0),
-                treasury: vrf(self.treasury),
-                request: vrf(self.request_address(&checkout, round)),
+                program_identity: vrf(pda(&[b"identity"])),
+                oracle_queue: vrf(luckout::VRF_QUEUE),
+                slot_hashes: vrf(SLOT_HASHES),
+                randomness: vrf(randomness(&checkout, round)),
             }
             .to_account_metas(None),
             data: luckout::instruction::Settle { delivered, failed }.data(),
         }
     }
 
+    /// Settles as the server does: with the randomness accounts when a Lucky card is delivered.
     fn settle(&mut self, s: &Shopper, number: u64, delivered: Vec<u8>, failed: Vec<u8>) -> Sent {
-        let ix = self.settle_ix(s, number, delivered, failed, true);
+        let open = self.svm.get_account(&s.checkout(number)).filter(|a| !a.data.is_empty());
+        let cards = open.map(|a| Checkout::try_deserialize(&mut &a.data[..]).unwrap().cards).unwrap_or_default();
+        let lucky = delivered.iter().any(|&i| cards.get(i as usize).is_some_and(|c| matches!(c.mode, Mode::Lucky(_))));
+        let ix = self.settle_ix(s, number, delivered, failed, lucky);
         let op = self.operator.insecure_clone();
         self.send(&[budget(), ix], &[&op])
     }
 
-    /// Stands in for ORAO's oracles: writes the filled request where ORAO keeps it.
-    fn fill(&mut self, checkout: &Pubkey, round: u8, randomness: [u8; 64]) {
-        let k = self.request_address(checkout, round);
-        let mut a = self.svm.get_account(&k).expect("the request exists");
-        let pending: RandomnessV2 = RandomnessV2::try_deserialize(&mut &a.data[..]).unwrap();
-        let p = pending.pending().unwrap();
-        let filled = RandomnessV2 {
-            request: RequestAccount::Fulfilled(FulfilledRequest { client: p.client, seed: p.seed, randomness }),
-        };
-        let mut data = vec![];
-        filled.try_serialize(&mut data).unwrap();
-        a.data = data;
-        self.svm.set_account(k, a).unwrap();
+    fn randomness(&self, checkout: &Pubkey, round: u8) -> Option<Randomness> {
+        self.svm.get_account(&randomness(checkout, round)).filter(|a| !a.data.is_empty()).map(|a| Randomness::try_deserialize(&mut &a.data[..]).unwrap())
     }
 
-    fn finish_ix(&self, s: &Shopper, number: u64, round: u8, randomness: Pubkey) -> Instruction {
+    /// MagicBlock's oracle answering the request for a Checkout's round, as theirs does: one `provide_randomness` to their
+    /// program, with the proof for the input their queue holds, signed by the oracle (here, unchecked) and paid by it.
+    /// `forge` sends another output with the same proof. Returns the transaction, and the VRF output it carried.
+    fn answer_with(&mut self, checkout: &Pubkey, round: u8, forge: bool) -> (Sent, [u8; 32]) {
+        let account = randomness(checkout, round);
+        let queue = self.svm.get_account(&luckout::VRF_QUEUE).unwrap();
+        let input = luckout::queued_in(&queue.data, &account).unwrap_or([0; 32]);
+        let [mut output, base, hash, s] = prove(self.vrf_key, &input);
+        if forge {
+            output = (Scalar::from(2u8) * CompressedRistretto(output).decompress().unwrap()).compress().to_bytes();
+        }
+        let ix = Instruction {
+            program_id: VRF,
+            accounts: vec![
+                AccountMeta::new(ORACLE, true),
+                AccountMeta::new_readonly(luckout::VRF_IDENTITY, false),
+                AccountMeta::new_readonly(Pubkey::find_program_address(&[b"oracle", ORACLE.as_ref()], &VRF).0, false),
+                AccountMeta::new(luckout::VRF_QUEUE, false),
+                AccountMeta::new_readonly(luckout::ID, false),
+                AccountMeta::new(account, false),
+            ],
+            data: [&[4u8, 0, 0, 0, 0, 0, 0, 0][..], &input, &output, &base, &hash, &s].concat(),
+        };
+        // An answer comes in a later slot than its request.
+        self.warp(0);
+        let limit = Instruction { program_id: COMPUTE_BUDGET, accounts: vec![], data: [&[2u8][..], &300_000u32.to_le_bytes()].concat() };
+        let msg = Message::new_with_blockhash(&[limit, ix], Some(&ORACLE), &self.svm.latest_blockhash());
+        let tx = VersionedTransaction { signatures: vec![Default::default()], message: VersionedMessage::Legacy(msg) };
+        self.svm = std::mem::take(&mut self.svm).with_sigverify(false);
+        let res = self.svm.send_transaction(tx);
+        self.svm = std::mem::take(&mut self.svm).with_sigverify(true);
+        self.svm.expire_blockhash();
+        (res, output)
+    }
+
+    fn answer(&mut self, checkout: &Pubkey, round: u8) -> litesvm::types::TransactionMetadata {
+        ok(self.answer_with(checkout, round, false).0)
+    }
+
+    fn finish_ix(&self, s: &Shopper, number: u64, round: u8, account: Pubkey) -> Instruction {
         Instruction {
             program_id: luckout::ID,
             accounts: luckout::accounts::FinishDraw {
                 config: pda(&[CONFIG_SEED]),
                 customer: s.account(),
                 checkout: s.checkout(number),
-                randomness,
+                randomness: account,
+                randomness_payer: self.fee_payer.pubkey(),
                 checkout_payer: self.fee_payer.pubkey(),
                 event_authority: pda(&[b"__event_authority"]),
                 program: luckout::ID,
@@ -370,8 +421,18 @@ impl Env {
     }
 
     fn finish(&mut self, s: &Shopper, number: u64, round: u8) -> Sent {
-        let ix = self.finish_ix(s, number, round, self.request_address(&s.checkout(number), round));
+        let ix = self.finish_ix(s, number, round, randomness(&s.checkout(number), round));
         self.send(&[budget(), ix], &[])
+    }
+
+    /// Anyone may clear MagicBlock's queue of requests over 120 s old.
+    fn purge(&mut self) -> Sent {
+        let ix = Instruction {
+            program_id: VRF,
+            accounts: vec![AccountMeta::new(ORACLE, false), AccountMeta::new(luckout::VRF_QUEUE, false)],
+            data: vec![9, 0, 0, 0, 0, 0, 0, 0, 0],
+        };
+        self.send(&[ix], &[])
     }
 
     fn request_again(&mut self, s: &Shopper, number: u64, round: u8) -> Sent {
@@ -382,17 +443,19 @@ impl Env {
             accounts: luckout::accounts::RequestAgain {
                 payer: self.fee_payer.pubkey(),
                 checkout,
-                old_request: self.request_address(&checkout, round),
+                old_randomness: randomness(&checkout, round),
+                old_payer: self.fee_payer.pubkey(),
+                randomness: randomness(&checkout, next),
                 vrf: VRF,
-                network_state: Pubkey::find_program_address(&[orao_solana_vrf::CONFIG_ACCOUNT_SEED], &VRF).0,
-                treasury: self.treasury,
-                request: self.request_address(&checkout, next),
+                program_identity: pda(&[b"identity"]),
+                oracle_queue: luckout::VRF_QUEUE,
+                slot_hashes: SLOT_HASHES,
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
             data: luckout::instruction::RequestAgain { round }.data(),
         };
-        self.send(&[ix], &[])
+        self.send(&[budget(), ix], &[])
     }
 
     fn reclaim(&mut self, s: &Shopper, number: u64, card: u8) -> Sent {
@@ -535,6 +598,26 @@ impl Env {
     }
 }
 
+/// The Randomness account of a Checkout's round.
+fn randomness(checkout: &Pubkey, round: u8) -> Pubkey {
+    pda(&[RANDOMNESS_SEED, checkout.as_ref(), &[round]])
+}
+
+/// MagicBlock's VRF (solana-vrf's vrf/src/vrf.rs): the output for `input` under the key `sk`, and its proof (two
+/// commitments and a response). Only the nonce is made differently, which the proof doesn't depend on.
+fn prove(sk: Scalar, input: &[u8; 32]) -> [[u8; 32]; 4] {
+    let sha = |parts: &[&[u8]]| hashv(parts).to_bytes();
+    let h = (0u16..512)
+        .find_map(|i| CompressedRistretto(sha(&[b"VRF-Ephem-v2-HashToRistretto", &i.to_le_bytes(), input])).decompress())
+        .unwrap();
+    let (output, pk) = ((sk * h).compress(), (sk * G).compress());
+    let k = Scalar::from_bytes_mod_order(sha(&[b"test nonce", sk.as_bytes(), input]));
+    let (base, hash) = ((k * G).compress(), (k * h).compress());
+    let challenge = sha(&[b"VRF-Ephem-Challenge", output.as_bytes(), base.as_bytes(), hash.as_bytes(), pk.as_bytes(), input]);
+    let c = Scalar::from_bytes_mod_order(sha(&[b"VRF-Ephem-HashToScalar", &challenge]));
+    [output.to_bytes(), base.to_bytes(), hash.to_bytes(), (k + c * sk).to_bytes()]
+}
+
 fn budget() -> Instruction {
     Instruction { program_id: COMPUTE_BUDGET, accounts: vec![], data: [&[2u8][..], &1_400_000u32.to_le_bytes()].concat() }
 }
@@ -656,21 +739,31 @@ fn a_full_cart_is_admitted_card_by_card_settled_and_drawn() {
     let co: Checkout = e.read(&alice.checkout(0));
     assert!(co.cards[..13].iter().all(|c| c.status == Status::Drawing && c.round == 0));
     assert_eq!(co.rounds, 1);
-    let request = e.svm.get_account(&e.request_address(&alice.checkout(0), 0)).unwrap();
-    assert_eq!(request.owner, VRF, "ORAO made the request");
+    // One request to MagicBlock, its id kept in the round's Randomness account, which our fee payer paid for.
+    let r = e.randomness(&alice.checkout(0), 0).expect("the round's Randomness account");
+    assert_eq!((r.filled, r.payer), (false, e.fee_payer.pubkey()));
+    assert_eq!(luckout::queued_in(&e.svm.get_account(&luckout::VRF_QUEUE).unwrap().data, &randomness(&alice.checkout(0), 0)), Some(r.input));
+    assert!(settled.logs.iter().any(|l| l == "Program log: Idx: 16"), "MagicBlock's program queued it");
     e.assert_conserved(&[&alice]);
 
-    // Not filled yet: nothing to finish.
+    // Not answered yet: nothing to finish.
     assert_fails(e.finish(&alice, 0, 0), LuckoutError::RandomnessNotFilled);
-    let mut value = [0u8; 64];
-    value[..8].copy_from_slice(b"luckout!");
-    e.fill(&alice.checkout(0), 0, value);
+    // MagicBlock's program checks the oracle's proof for that input, takes the request off its queue, and calls back.
+    let fee_payer_before = e.svm.get_account(&e.fee_payer.pubkey()).unwrap().lamports;
+    let (answered, output) = e.answer_with(&alice.checkout(0), 0, false);
+    let answered = ok(answered);
+    let value = e.randomness(&alice.checkout(0), 0).unwrap().value;
+    assert_eq!(value, hashv(&[&output]).to_bytes(), "the stored value is sha256 of the VRF output");
+    assert_eq!(luckout::queued_in(&e.svm.get_account(&luckout::VRF_QUEUE).unwrap().data, &randomness(&alice.checkout(0), 0)), None);
     let finished = ok(e.finish(&alice, 0, 0));
-    assert!(e.svm.get_account(&alice.checkout(0)).map_or(true, |a| a.data.is_empty()), "the Checkout closed");
+    assert!(e.closed(&alice, 0), "the Checkout closed");
+    assert!(e.randomness(&alice.checkout(0), 0).is_none(), "and so did the Randomness account");
+    let back = e.svm.get_account(&e.fee_payer.pubkey()).unwrap().lamports - fee_payer_before;
+    assert!(back > 1_500_000, "the fee payer got both accounts' rent back: {back}");
     let c = e.config();
     assert_eq!((c.locked_reserve, c.lucky_settled), (0, 13));
     e.assert_conserved(&[&alice]);
-    // Recompute every card's Draw from ORAO's value, the way the Draw Proof page does.
+    // Recompute every card's Draw from the stored value, the way the Draw Proof page does.
     let classic = &luckout::game::default_game_versions()[1].outcomes;
     let expected: u64 = (0..13u8)
         .map(|i| {
@@ -684,13 +777,16 @@ fn a_full_cart_is_admitted_card_by_card_settled_and_drawn() {
     assert!(e.finish(&alice, 0, 0).is_err());
 
     println!(
-        "15-card admit: {} bytes, {} CU; settle with ORAO's request: {} bytes, {} CU; finish 13 Draws: {} CU",
+        "15-card admit: {} bytes, {} CU; settle with MagicBlock's request: {} bytes, {} CU; MagicBlock's answer: {} CU of \
+         its 300,000; finish 13 Draws: {} CU",
         tx_size(&e, &[budget(), e.admit_ix(&alice, 1, cards)]),
         admitted.compute_units_consumed,
         tx_size(&e, &[budget(), e.settle_ix(&alice, 0, (0..13).collect(), vec![13, 14], true)]),
         settled.compute_units_consumed,
+        answered.compute_units_consumed,
         finished.compute_units_consumed
     );
+    assert!(answered.compute_units_consumed < 200_000, "the answer fits the oracle's budget with room to spare");
 }
 
 fn tx_size(e: &Env, ixs: &[Instruction]) -> usize {
@@ -728,7 +824,14 @@ fn admission_checks_price_limits_balance_pause_and_the_operator() {
     );
     assert_fails(e.admit(&alice, 0, vec![card(250 * USDC, Mode::Normal)]), LuckoutError::OverPerPurchaseLimit);
     assert_fails(e.admit(&alice, 0, vec![card(100 * USDC, Mode::Normal), card(200 * USDC, Mode::Normal), card(100 * USDC, Mode::Normal)]), LuckoutError::InsufficientBalance);
+    // Any Lucky card can be bought (0.5 USDC is the smallest card) until the owner sets a higher floor.
+    assert_eq!(e.config().min_lucky_checkout, 500_000);
+    let owner = e.owner.insecure_clone();
+    let floor = |amount| e.owner_ix(&owner.pubkey(), luckout::instruction::SetMinLuckyCheckout { amount }.data());
+    let (high, low) = (floor(2_500_000), floor(500_000));
+    ok(e.send(&[high], &[&owner]));
     assert_fails(e.admit(&alice, 0, vec![card(USDC, Mode::Lucky(0))]), LuckoutError::LuckyCheckoutTooSmall);
+    ok(e.send(&[low], &[&owner]));
     assert_fails(e.admit(&alice, 0, vec![card(499_999, Mode::Normal)]), LuckoutError::BelowMinimumPrice);
 
     // Only the operator admits.
@@ -802,66 +905,171 @@ fn reclaim_opens_24_hours_after_admission() {
 // ---------- the Draw can't be re-rolled ----------
 
 #[test]
-fn a_forged_or_foreign_randomness_account_is_refused() {
+fn only_magicblocks_program_answers_with_a_proof_that_checks_and_only_once() {
     let mut e = Env::new();
     e.fund_reserve(1_000 * USDC);
     let alice = e.shopper(Mode::Normal);
     e.deposit(&alice, 50 * USDC);
     ok(e.admit(&alice, 0, vec![card(10 * USDC, Mode::Lucky(2))]));
     ok(e.settle(&alice, 0, vec![0], vec![]));
+    let checkout = alice.checkout(0);
 
-    // A filled-looking account owned by someone else, at any address.
-    let fake = Pubkey::new_unique();
-    let mut data = vec![];
-    RandomnessV2 { request: RequestAccount::Fulfilled(FulfilledRequest { client: fake, seed: [0; 32], randomness: [9; 64] }) }
-        .try_serialize(&mut data)
-        .unwrap();
-    e.svm.set_account(fake, Account { lamports: 10_000_000, data: data.clone(), owner: Pubkey::new_unique(), executable: false, rent_epoch: 0 }).unwrap();
-    let ix = e.finish_ix(&alice, 0, 0, fake);
-    assert_fails(e.send(&[ix], &[]), LuckoutError::WrongRandomnessAccount);
-    // ORAO's, filled, but another request's.
-    let other = Pubkey::new_unique();
-    e.svm.set_account(other, Account { lamports: 10_000_000, data, owner: VRF, executable: false, rent_epoch: 0 }).unwrap();
-    let ix = e.finish_ix(&alice, 0, 0, other);
-    assert_fails(e.send(&[ix], &[]), LuckoutError::WrongRandomnessAccount);
+    // Anyone else calling back is refused: only MagicBlock's program can sign as our VRF identity.
+    let stranger = Keypair::new();
+    let store = |signer: Pubkey| Instruction {
+        program_id: luckout::ID,
+        accounts: luckout::accounts::StoreRandomness { vrf_identity: signer, randomness: randomness(&checkout, 0) }.to_account_metas(None),
+        data: luckout::instruction::StoreRandomness { randomness: [9; 32] }.data(),
+    };
+    assert_fails(e.send(&[store(stranger.pubkey())], &[&stranger]), LuckoutError::NotVrf);
+    // A value that isn't the VRF's output for the request's input fails MagicBlock's proof check: nothing is stored.
+    assert_code(e.answer_with(&checkout, 0, true).0, INVALID_PROOF);
+    assert!(!e.randomness(&checkout, 0).unwrap().filled);
+    // The real answer is stored, once: MagicBlock's program took the request off its queue, so it can't answer again.
+    e.answer(&checkout, 0);
+    let value = e.randomness(&checkout, 0).unwrap().value;
+    assert_code(e.answer_with(&checkout, 0, false).0, REQUEST_NOT_FOUND);
+    assert_eq!(e.randomness(&checkout, 0).unwrap().value, value);
+    // Another Checkout's or round's Randomness account doesn't finish this one's Draws.
+    ok(e.admit(&alice, 1, vec![card(10 * USDC, Mode::Lucky(2))]));
+    ok(e.settle(&alice, 1, vec![0], vec![]));
+    e.answer(&alice.checkout(1), 0);
+    let ix = e.finish_ix(&alice, 0, 0, randomness(&alice.checkout(1), 0));
+    assert_code(e.send(&[ix], &[]), 2006);
+    ok(e.finish(&alice, 0, 0));
+    ok(e.finish(&alice, 1, 0));
+    e.assert_conserved(&[&alice]);
 }
 
 #[test]
-fn an_unfilled_request_is_replaced_after_an_hour_and_never_a_filled_one() {
+fn an_answer_lands_whatever_changed_since_the_request() {
+    let mut e = Env::new();
+    e.fund_reserve(1_000 * USDC);
+    let alice = e.shopper(Mode::Normal);
+    e.deposit(&alice, 100 * USDC);
+    ok(e.admit(&alice, 0, vec![card(10 * USDC, Mode::Lucky(1)), card(10 * USDC, Mode::Lucky(0)), card(10 * USDC, Mode::Normal)]));
+    ok(e.settle(&alice, 0, vec![0], vec![]));
+    // Before MagicBlock answers: the program is paused, another card is delivered (a new round), one fails, a day goes
+    // by, and the owner changes the operator and the Cashback Cap.
+    e.set_paused(true);
+    ok(e.settle(&alice, 0, vec![1], vec![2]));
+    e.warp(luckout::DAY);
+    let owner = e.owner.insecure_clone();
+    let cap = e.owner_ix(&owner.pubkey(), luckout::instruction::SetCashbackCap { fixed: Some(USDC), reserve_bps: 100 }.data());
+    let operator = e.owner_ix(&owner.pubkey(), luckout::instruction::SetOperator { operator: Pubkey::new_unique() }.data());
+    ok(e.send(&[cap, operator], &[&owner]));
+    // Both answers land, in either order, and both rounds finish.
+    e.answer(&alice.checkout(0), 1);
+    e.answer(&alice.checkout(0), 0);
+    ok(e.finish(&alice, 0, 0));
+    assert!(!e.closed(&alice, 0), "card 1 still draws");
+    ok(e.finish(&alice, 0, 1));
+    assert!(e.closed(&alice, 0));
+    e.assert_conserved(&[&alice]);
+}
+
+#[test]
+fn a_request_is_made_again_only_once_magicblock_can_no_longer_answer_it() {
     let mut e = Env::new();
     e.fund_reserve(1_000 * USDC);
     let alice = e.shopper(Mode::Normal);
     e.deposit(&alice, 50 * USDC);
     ok(e.admit(&alice, 0, vec![card(10 * USDC, Mode::Lucky(1))]));
     ok(e.settle(&alice, 0, vec![0], vec![]));
-    assert_fails(e.request_again(&alice, 0, 0), LuckoutError::TooEarlyToRequestAgain);
-    e.warp(luckout::REQUEST_AGAIN_AFTER);
+    let checkout = alice.checkout(0);
+    // While the request waits in MagicBlock's queue, it may still be answered: no new one.
+    assert_fails(e.request_again(&alice, 0, 0), LuckoutError::StillQueued);
+    // MagicBlock's program purges a request only once it is over 120 s old.
+    e.warp(120);
+    ok(e.purge());
+    assert_fails(e.request_again(&alice, 0, 0), LuckoutError::StillQueued);
+    e.warp(8);
+    ok(e.purge());
+    // Gone unanswered: nobody can answer it now, so the card moves to a new request, and the old account closes.
+    let fee_payer_before = e.svm.get_account(&e.fee_payer.pubkey()).unwrap().lamports;
     ok(e.request_again(&alice, 0, 0));
-    let co: Checkout = e.read(&alice.checkout(0));
+    let co = e.checkout(&alice, 0);
     assert_eq!((co.rounds, co.cards[0].round), (2, 1));
-    // The old request arriving late draws nothing: its card moved on.
-    e.fill(&alice.checkout(0), 0, [1; 64]);
-    assert_fails(e.finish(&alice, 0, 0), LuckoutError::NothingToDraw);
-    // Once the new one is filled, it can't be replaced, only finished.
-    e.fill(&alice.checkout(0), 1, [2; 64]);
-    e.warp(luckout::REQUEST_AGAIN_AFTER);
+    assert!(e.randomness(&checkout, 0).is_none());
+    let spent = fee_payer_before - e.svm.get_account(&e.fee_payer.pubkey()).unwrap().lamports;
+    assert!(spent < 600_000, "a new request costs MagicBlock's fee and the fee: the old account's rent paid for the new one ({spent})");
+    assert_code(e.answer_with(&checkout, 0, false).0, REQUEST_NOT_FOUND);
+    // Once the new one is answered, it can't be replaced, only finished.
+    e.answer(&checkout, 1);
+    e.warp(300);
+    ok(e.purge());
     assert_fails(e.request_again(&alice, 0, 1), LuckoutError::RandomnessFilled);
     ok(e.finish(&alice, 0, 1));
     e.assert_conserved(&[&alice]);
 }
 
 #[test]
-fn a_settle_with_lucky_cards_needs_the_randomness_accounts() {
+fn a_slow_card_settled_later_draws_from_its_own_request() {
+    let mut e = Env::new();
+    e.fund_reserve(1_000 * USDC);
+    let alice = e.shopper(Mode::Lucky(1));
+    e.deposit(&alice, 50 * USDC);
+    ok(e.admit(&alice, 0, (0..3).map(|_| CardOrder { mode: None, ..card(5 * USDC, Mode::Normal) }).collect()));
+    ok(e.settle(&alice, 0, vec![0, 1], vec![]));
+    ok(e.settle(&alice, 0, vec![2], vec![]));
+    let co = e.checkout(&alice, 0);
+    assert_eq!((co.rounds, co.cards[0].round, co.cards[1].round, co.cards[2].round), (2, 0, 0, 1));
+    let checkout = alice.checkout(0);
+    let (first, second) = (e.randomness(&checkout, 0).unwrap().input, e.randomness(&checkout, 1).unwrap().input);
+    assert_ne!(first, second, "each request has its own input");
+    // The later round can finish first.
+    e.answer(&checkout, 1);
+    ok(e.finish(&alice, 0, 1));
+    let co = e.checkout(&alice, 0);
+    assert_eq!((co.cards[1].status, co.cards[2].status), (Status::Drawing, Status::Delivered));
+    e.answer(&checkout, 0);
+    ok(e.finish(&alice, 0, 0));
+    assert!(e.closed(&alice, 0));
+    assert_eq!(e.config().lucky_settled, 3);
+    e.assert_conserved(&[&alice]);
+}
+
+#[test]
+fn a_settle_passes_the_randomness_accounts_exactly_when_a_lucky_card_is_delivered() {
     let mut e = Env::new();
     e.fund_reserve(1_000 * USDC);
     let alice = e.shopper(Mode::Normal);
     e.deposit(&alice, 50 * USDC);
     ok(e.admit(&alice, 0, vec![card(10 * USDC, Mode::Lucky(0)), card(5 * USDC, Mode::Normal)]));
-    let ix = e.settle_ix(&alice, 0, vec![0], vec![], false);
     let op = e.operator.insecure_clone();
+    let ix = e.settle_ix(&alice, 0, vec![0], vec![], false);
     assert_fails(e.send(&[ix], &[&op]), LuckoutError::MissingRandomnessAccounts);
+    // An account opened for no request would hold up the round's address.
+    let ix = e.settle_ix(&alice, 0, vec![1], vec![], true);
+    assert_fails(e.send(&[budget(), ix], &[&op]), LuckoutError::MissingRandomnessAccounts);
     assert_fails(e.settle(&alice, 0, vec![0, 0], vec![]), LuckoutError::DuplicateCard);
     assert_fails(e.settle(&alice, 0, vec![2], vec![]), LuckoutError::UnknownCard);
+    // A wrong queue is refused before MagicBlock sees it.
+    let mut ix = e.settle_ix(&alice, 0, vec![0], vec![], true);
+    ix.accounts.iter_mut().find(|m| m.pubkey == luckout::VRF_QUEUE).unwrap().pubkey = Pubkey::new_unique();
+    assert_code(e.send(&[budget(), ix], &[&op]), 2012);
+    ok(e.settle(&alice, 0, vec![0, 1], vec![]));
+}
+
+/// A Checkout drawing from ORAO when the program was upgraded: a Drawing card in a round with no Randomness account.
+#[test]
+fn a_draw_left_from_orao_is_refused_not_misread() {
+    let mut e = Env::new();
+    e.fund_reserve(1_000 * USDC);
+    let alice = e.shopper(Mode::Normal);
+    e.deposit(&alice, 50 * USDC);
+    ok(e.admit(&alice, 0, vec![card(10 * USDC, Mode::Lucky(1))]));
+    let mut co = e.checkout(&alice, 0);
+    co.cards[0].status = Status::Drawing;
+    co.rounds = 1;
+    let mut a = e.svm.get_account(&alice.checkout(0)).unwrap();
+    let mut data = vec![];
+    co.try_serialize(&mut data).unwrap();
+    a.data[..data.len()].copy_from_slice(&data);
+    e.svm.set_account(alice.checkout(0), a).unwrap();
+    // Anchor's AccountNotInitialized: there is no value to read and no request to replace.
+    assert_code(e.finish(&alice, 0, 0), 3012);
+    assert_code(e.request_again(&alice, 0, 0), 3012);
 }
 
 // ---------- advances (ADR-0016) ----------
@@ -1055,7 +1263,7 @@ fn lucky_cards_with_an_advance_still_lock_and_draw_as_before() {
     ok(e.settle(&alice, 0, vec![0, 1], vec![]));
     assert_eq!((e.tokens(&e.pay_wallet), e.checkout(&alice, 0).advanced), (20 * USDC, 0));
     e.assert_conserved(&[&alice]);
-    e.fill(&alice.checkout(0), 0, [7; 64]);
+    e.answer(&alice.checkout(0), 0);
     ok(e.finish(&alice, 0, 0));
     assert!(e.closed(&alice, 0));
     assert_eq!(e.config().locked_reserve, 0);
