@@ -3,7 +3,7 @@ import { BrowserCheck } from "@/components/browser-check"
 import { LocalTime } from "@/components/local-time"
 import { errorMessage } from "@/lib/api"
 import { explorer, explorerAccount } from "@/lib/chain"
-import { ORAO_VRF } from "@/lib/draw"
+import { VRF_PROGRAM } from "@/lib/draw"
 import { backText, usd, usdDown, usdUp } from "@/lib/format"
 import { cashbackPct } from "@/lib/modes"
 import { loadProof, NotOnChain, pickDraw, SIGNATURE } from "@/lib/proof"
@@ -37,7 +37,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   const paid = d.draw.finalPrice
   return {
     title: `Draw Proof: ${paid === 0 ? "100% off" : `paid ${usdUp(paid)} for`} a ${usd(d.draw.referencePrice)} card`,
-    description: "Recompute this Draw yourself, from ORAO's randomness on Solana to the cashback."
+    description: "Recompute this Draw yourself, from MagicBlock's verifiable randomness on Solana to the cashback."
   }
 }
 
@@ -56,6 +56,7 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
   }
   const { proof, draw } = d
   const { version, request } = draw
+  const answer = request.answer
   const ref = draw.referencePrice
   const paid = draw.finalPrice
   // Below the price by a whole cent or more, rounded down: a saving is never shown as more than it is, nor as $0.00.
@@ -96,10 +97,10 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
         <h2 className="font-display text-3xl font-extrabold">What this proves</h2>
         <ul className="grid gap-3 sm:grid-cols-2">
           {[
-            "Delivery came first. The step that confirmed this card also asked ORAO for its randomness, and nothing can undo a confirmation.",
-            "Neither Luckout nor the customer chose the randomness. ORAO's oracles filled it in, at an address only this Checkout and round lead to.",
-            "Anyone can finish a Draw. Finishing only reads ORAO's stored value, so doing it again changes nothing.",
-            "A request can be replaced only if ORAO never filled it in: after an hour, anyone can ask again under the next round. A filled request is final."
+            "Delivery came first. The step that confirmed this card also asked MagicBlock for its randomness, and nothing can undo a confirmation.",
+            "Neither Luckout nor the customer chose the randomness. MagicBlock's oracle answered with a VRF output and a proof, and MagicBlock's program on Solana checked the proof before handing the value to Luckout's.",
+            "Anyone can finish a Draw. Finishing only reads the stored value, once, so it can't be run again.",
+            "A request can be replaced only if MagicBlock never answered it and no longer can: once its queue has dropped it, two minutes on. An answered request is final."
           ].map((t) => <li key={t} className="card p-6 text-ink-soft">{t}</li>)}
         </ul>
       </section>
@@ -109,14 +110,23 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
         <ol className="list-decimal space-y-1.5 pl-5 text-ink-soft">
           <li>
             Seed = sha256("luckout-draw", the Checkout <code className={code}>{draw.checkout}</code>, round {draw.round}).
-            {draw.round > 0 && ` Round ${draw.round}: ORAO didn't fill in the earlier request, so it was asked again.`}
+            {draw.round > 0 && ` Round ${draw.round}: MagicBlock never answered the earlier request, so it was asked again.`}
           </li>
           <li>
-            ORAO's request is the account ORAO's program keeps at that seed: <code className={code}>{request.address}</code>. The program reads
-            randomness only from there, and only once ORAO has filled it in.
+            Luckout's program asked MagicBlock with that seed, and kept MagicBlock's VRF input for the request:{" "}
+            <code className={code}>{request.input}</code>. MagicBlock mixes the seed with the slot, its hash, the time and the request's place
+            in its queue, so nobody knew the input before the request.
           </li>
-          <li>The randomness: the 64 bytes ORAO's oracles filled in, as that account still holds them.</li>
-          <li>Random value = sha256(randomness, then this card's index in its Checkout, {draw.card}), so cards drawn together are independent.</li>
+          <li>
+            MagicBlock's answer was for that input. Its VRF program checked, on Solana, that the output{" "}
+            <code className={code}>{answer?.output ?? "(no answer found)"}</code> is the VRF of the input under its oracle's key, then handed
+            Luckout's program sha256 of the output. A wrong proof fails the answer, and nothing is stored.
+          </li>
+          <li>
+            The value: that sha256, stored in the round's own account <code className={code}>{request.address}</code>, which only this
+            Checkout and round lead to. The program reads the value only from there.
+          </li>
+          <li>Random value = sha256(value, then this card's index in its Checkout, {draw.card}), so cards drawn together are independent.</li>
           <li>Roll = the first 8 bytes of the random value, modulo 10,000.</li>
           <li>
             The roll picks a row of the {version.name} table below.{" "}
@@ -126,7 +136,14 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
             , rounded up, never above what was paid up front; the difference comes back as cashback.
           </li>
         </ol>
-        <BrowserCheck draw={draw} />
+        <BrowserCheck draw={draw} programId={proof.programId} />
+        <p className="text-sm text-ink-soft">
+          Your browser checks the seed, the account, that the answer was for this input, and that the value is sha256 of its output. It
+          doesn't redo the proof's curve maths: MagicBlock's program did that on Solana, in the answering transaction below. To check it
+          yourself, the oracle is <code className={code}>{answer?.oracle ?? "unknown"}</code>, and the proof's parts are{" "}
+          <code className={code}>{answer ? `${answer.proof.commitmentBase} ${answer.proof.commitmentHash} ${answer.proof.scalar}` : "unknown"}</code>{" "}
+          (RFC 9381 on Ristretto, as MagicBlock's solana-vrf verifies it).
+        </p>
         <p className="text-ink-soft">
           Why nobody can retry a Draw, and how to read this page: <Link href="/docs/draw" className="font-semibold text-ink underline underline-offset-4">The Draw</Link>.
         </p>
@@ -184,8 +201,9 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
         <h2 className="font-display text-3xl font-extrabold">What it can't prove</h2>
         <p className="max-w-[64ch] text-ink-soft">
           That the card was delivered: Bitrefill isn't on Solana, so the proof starts where Luckout confirmed delivery. A card that isn't
-          delivered gets no Draw, and its full price goes back to the customer's balance. And ORAO could hold back a value to force a new
-          request. The Cashback Cap limits what any one Draw can pay, which bounds what that could ever be worth.
+          delivered gets no Draw, and its full price goes back to the customer's balance. And MagicBlock runs the one oracle: it can't
+          choose a value, but it could hold one back to force a new request, and it can upgrade its own program. The Cashback Cap limits
+          what any one Draw can pay, which bounds what that could ever be worth.
         </p>
       </section>
 
@@ -194,18 +212,16 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
         <a className={external} href={explorer(tx)} target="_blank" rel="noreferrer">The transaction that finished this Draw</a>
         {request.requestedBy && (
           <a className={external} href={explorer(request.requestedBy)} target="_blank" rel="noreferrer">
-            The transaction that confirmed delivery and asked ORAO for randomness
+            The transaction that confirmed delivery and asked MagicBlock for randomness
           </a>
         )}
-        <a className={external} href={explorerAccount(request.address)} target="_blank" rel="noreferrer">ORAO's request account</a>
-        {request.filledBy.map((s, i) => (
-          <a key={s} className={external} href={explorer(s)} target="_blank" rel="noreferrer">
-            ORAO's oracle transaction {i + 1} of {request.filledBy.length}
-            {i === request.filledBy.length - 1 && request.filledBy.length > 1 ? ", which completed it" : ""}
+        {answer && (
+          <a className={external} href={explorer(answer.signature)} target="_blank" rel="noreferrer">
+            MagicBlock's answer, where its program checked the proof
           </a>
-        ))}
+        )}
         <a className={external} href={explorerAccount(proof.programId)} target="_blank" rel="noreferrer">The Luckout program</a>
-        <a className={external} href={explorerAccount(ORAO_VRF)} target="_blank" rel="noreferrer">ORAO's VRF program</a>
+        <a className={external} href={explorerAccount(VRF_PROGRAM)} target="_blank" rel="noreferrer">MagicBlock's VRF program</a>
       </section>
     </main>
   )

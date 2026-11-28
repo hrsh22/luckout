@@ -261,7 +261,7 @@ function Dashboard({ o }: { o: AdminOverview }) {
         {...amountSheet}
         open={open === "min-lucky"}
         title="Smallest Lucky Checkout"
-        description="A Checkout's Lucky Amounts must add up to at least this, so its margin covers the Draw's randomness fee. Move it with SOL's price."
+        description="A Checkout's Lucky Amounts must add up to at least this. At 0.5 USDC any Lucky card plays; the 5.6% margin covers MagicBlock's 0.0005 SOL fee from about $0.65 of Lucky Amount."
         label="Lucky Amount per Checkout, at least"
         initial={dollars(o.reserve.minLuckyCheckout)}
         save={(v) => `Set it to ${usd(toMicro(v))}`}

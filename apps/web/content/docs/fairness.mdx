@@ -1,6 +1,6 @@
 import { ExampleDraw } from "@/components/docs"
 
-Luckout is built so you can check it, not just trust it. Your balance, your limits and every Draw live in the Luckout contract on NEAR, where anyone can read them. [Is it fair?](/fair) shows the live figures.
+Luckout is built so you can check it, not just trust it. Your balance, your limits and every Draw live in the Luckout program on Solana, where anyone can read them. [Is it fair?](/fair) shows the live figures.
 
 ## How Luckout earns
 
@@ -16,13 +16,13 @@ Each mode is a Game Version: a table of cashback and chances stored in the contr
 
 ## Nobody can retry a Draw
 
-1. Luckout confirms the card was delivered. That confirmation is final.
-2. A block later, in a separate step, the contract runs the Draw. Once it's scheduled, nothing can undo the confirmation, not even us.
-3. Any cashback lands in your balance.
+1. Luckout confirms the card was delivered, and in the same step asks MagicBlock for randomness. That confirmation is final.
+2. About a second later, MagicBlock's oracle answers with a proof, which MagicBlock's program on Solana checks before Luckout's program stores the value.
+3. The Draw reads the stored value once, and any cashback lands in your balance.
 
 So nobody can cancel a purchase after seeing its result, or run its Draw again for a better one.
 
-The Draw's random value comes from NEAR's block randomness, mixed with the purchase number, so two Draws in the same block come out different. A block producer could nudge that randomness slightly, which is one reason each purchase's cashback is capped. [The Draw](/docs/draw) goes through it step by step.
+The randomness comes from MagicBlock's verifiable random function: its oracle can't choose a value, only answer with the one its key gives, and the proof shows it. It could hold an answer back to force a new request, which is one reason each purchase's cashback is capped. [The Draw](/docs/draw) goes through it step by step.
 
 ## Every cashback is covered first
 
@@ -32,7 +32,7 @@ One purchase can get at most the Cashback Cap: the lower of a fixed amount and a
 
 ## Check any Draw yourself
 
-Every Draw has a public Draw Proof: its transaction, random seed, purchase number and Game Version. The Draw Proof page recomputes the cashback in your browser, straight from the chain. <ExampleDraw>See one</ExampleDraw>, or read [how to check a Draw](/docs/draw#draw-proofs).
+Every Draw has a public Draw Proof: its transaction, MagicBlock's answer, the Checkout and the Game Version. The Draw Proof page recomputes the cashback in your browser, from what the program recorded on Solana. <ExampleDraw>See one</ExampleDraw>, or read [how to check a Draw](/docs/draw#draw-proofs).
 
 ## What the contract guarantees
 
@@ -45,4 +45,5 @@ Every Draw has a public Draw Proof: its transaction, random seed, purchase numbe
 
 - **Delivery.** The chain can't see a gift card code, so Luckout confirms each delivery. A purchase we never confirm or cancel can be reclaimed after 24 hours. Luckout sources its gift cards from Bitrefill, which isn't affiliated with Luckout.
 - **The mode and the amount.** Luckout submits each purchase for you. The contract caps it at what you confirmed and at your spending limits.
+- **MagicBlock's oracle.** It can't choose a Draw's value, but it could hold one back, and MagicBlock can upgrade its own program. The Cashback Cap bounds what that's worth.
 - **Upgrades.** Luckout can upgrade the contract. Every upgrade is a public transaction and changes the contract's code hash, which [Is it fair?](/fair) shows. Build the contract from [its source](https://github.com/hrsh22/luckout) and you get the same hash.

@@ -40,7 +40,7 @@ const FAQ = [
   {
     more: "/docs/draw",
     q: "How random is the Draw?",
-    a: "Once your card's delivery is confirmed, the program asks ORAO's oracles for a random value. Neither we nor you choose it, and once it's in, the result is fixed: anyone can finish the Draw, and doing it again changes nothing. Each card gets its own value, so cards bought together are independent. Only ORAO could force a new value, by never answering, and the Cashback Cap limits what any one Draw can pay."
+    a: "Once your card's delivery is confirmed, the program asks MagicBlock's verifiable random function for a value, which arrives about a second later with a proof the program checks on Solana. Neither we nor you choose it, and once it's in, the result is fixed: anyone can finish the Draw, and only once. Each card gets its own value, so cards bought together are independent. Only MagicBlock could force a new value, by never answering, and the Cashback Cap limits what any one Draw can pay."
   },
   {
     q: "Can the Telegram bot spend my money?",
@@ -165,7 +165,7 @@ export default async function Home() {
                 )}
               </Point>
               <Point icon={Repeat2} title="Nobody can retry a Draw">
-                Delivery is confirmed first. Then ORAO's oracles supply the randomness, and once it's in, the result is fixed, even for us.
+                Delivery is confirmed first. Then MagicBlock supplies the randomness, with a proof checked on Solana, and once it's in, the result is fixed, even for us.
               </Point>
               <Point icon={Lock} title="Cashback is covered first">Each lucky purchase locks what its biggest possible cashback would cost, so the money is there whatever the result.</Point>
               <Point icon={SlidersHorizontal} title="Limits you set">The program caps every purchase at your per-purchase and daily limits, including the ones the Telegram bot makes.</Point>

@@ -16,10 +16,8 @@ export const siteUrl = process.env.NEXT_PUBLIC_SITE_URL
 export const testnet = cluster !== "mainnet"
 
 /**
- * A Draw Proof to show, linked from the landing page, Fairness and the footer, where this build's program has one.
- * Devnet: card 10 of the 15-card Classic Checkout finished on 2026-11-27, 30% back on a $6 card, on the program the
- * IDL names (4Tziwbh1…). Mainnet has no Draw yet, so the links stay hidden until its first; then put it here.
+ * A Draw Proof to show, linked from the landing page, Fairness and the footer, where this build's program has one. The
+ * Draws drawn from ORAO no longer read as Draws (ADR-0017), so the links stay hidden until the first one drawn from
+ * MagicBlock; then put it here, as `/draw/<finish_draw signature>?card=<n>`, for its cluster.
  */
-export const EXAMPLE_DRAW_HREF: string | undefined = cluster === "devnet"
-  ? "/draw/2dgQpYiNzc8m7fVacnDacQuJa3SbKD8pzd4QthkuRxCmWzajgxNKrHn1coK1jkhSmpj77YT3mZqSvjgBfWPr4jaW?card=9"
-  : undefined
+export const EXAMPLE_DRAW_HREF: string | undefined = undefined
