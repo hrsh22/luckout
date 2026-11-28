@@ -367,6 +367,9 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
       claimed: ({ params, payload }) =>
         Effect.flatMap(signedInAdmin, (by): Effect.Effect<void, NotFound | AdminInvalid> =>
           UUID.test(params.id) ? admin.claimed(params.id, payload.tx, by) : Effect.fail(new NotFound())),
+      unclaimed: ({ params }) =>
+        Effect.flatMap(signedInAdmin, (by): Effect.Effect<void, NotFound> =>
+          UUID.test(params.id) ? admin.unclaimed(params.id, by) : Effect.fail(new NotFound())),
       // Admin.ownerTransaction refuses non-admins itself.
       owner: ({ payload }) =>
         CurrentAccount.use((a) => admin.ownerTransaction(a.accountId, payload)).pipe(Effect.map((p) => new PreparedTransaction(p))),

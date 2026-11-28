@@ -15,12 +15,13 @@ import {
   type PartiallyDecodedInstruction,
   PublicKey,
   SendTransactionError,
+  type TokenBalance,
   Transaction,
   type TransactionInstruction,
   TransactionMessage,
   VersionedTransaction
 } from "@solana/web3.js"
-import { Config, Context, Data, Effect, Layer, Option, Redacted } from "effect"
+import { Config, Context, Data, Effect, Layer, Option, Redacted, Schedule } from "effect"
 import { createHmac, createPublicKey, randomBytes, timingSafeEqual, verify } from "node:crypto"
 import {
   base58,
@@ -68,7 +69,13 @@ export interface Ran {
   readonly units: number | undefined
   /** When it landed (Unix seconds), if the chain dates it. */
   readonly time?: number | undefined
+  /** Who signed it. */
+  readonly signers?: ReadonlyArray<PublicKey>
+  /** The token balances it changed: each token account, its owner and mint, and by how much (base units). */
+  readonly tokens?: ReadonlyArray<TokenChange>
 }
+
+export interface TokenChange { readonly account: PublicKey; readonly owner: PublicKey | undefined; readonly mint: PublicKey; readonly change: bigint }
 
 /** A signed transaction, saved before it is sent. */
 export interface Signed {
@@ -101,7 +108,8 @@ export class Chain extends Context.Service<Chain, {
   /** Runs bytes without landing them (signatures unchecked); `watch`: accounts to read back as it leaves them. */
   simulate(bytes: Uint8Array, watch?: ReadonlyArray<PublicKey>): Effect.Effect<Simulated, SolanaUnavailable>
   balance(key: PublicKey): Effect.Effect<bigint, SolanaUnavailable>
-  signatures(key: PublicKey, limit: number): Effect.Effect<Array<string>, SolanaUnavailable>
+  /** `key`'s newest transactions first, at most `limit`, and only those after `until` when it's given. */
+  signatures(key: PublicKey, limit: number, until?: string): Effect.Effect<Array<string>, SolanaUnavailable>
 }>()("luckout/Chain") {
   /** RPC: SOLANA_RPC_URL, or the cluster's public endpoint. */
   static readonly layer = Layer.effect(
@@ -112,10 +120,6 @@ export class Chain extends Context.Service<Chain, {
         Config.withDefault(cluster === "mainnet" ? "https://api.mainnet-beta.solana.com" : cluster === "devnet" ? "https://api.devnet.solana.com" : "http://127.0.0.1:8899")
       )
       const conn = new Connection(url, "confirmed")
-      const rpc = <A>(what: string, f: () => Promise<A>) =>
-        Effect.tryPromise({ try: f, catch: (e) => new SolanaUnavailable({ message: `${what}: ${e}` }) }).pipe(
-          Effect.timeoutOrElse({ duration: "20 seconds", orElse: () => Effect.fail(new SolanaUnavailable({ message: `${what}: timed out` })) })
-        )
       const txError = (err: unknown): TxError => {
         const custom = (err as { InstructionError?: [number, { Custom?: number }] })?.InstructionError?.[1]?.Custom
         return { ...(typeof custom === "number" ? { code: custom } : {}), text: JSON.stringify(err) }
@@ -133,7 +137,8 @@ export class Chain extends Context.Service<Chain, {
           ).pipe(Effect.map((pages) =>
             pages.flat().map((a) => (a ? { owner: a.owner, lamports: BigInt(a.lamports), data: Buffer.from(a.data) } : undefined))
           )),
-        blockhash: rpc("blockhash", () => conn.getLatestBlockhash("confirmed")),
+        // The *AndContext calls: the plain ones wrap a failure in a new Error and drop its cause.
+        blockhash: rpc("blockhash", () => conn.getLatestBlockhashAndContext("confirmed").then((r) => r.value)),
         blockHeight: rpc("block height", () => conn.getBlockHeight("confirmed")),
         submit: (bytes) =>
           Effect.tryPromise({
@@ -153,7 +158,9 @@ export class Chain extends Context.Service<Chain, {
                   ),
                   returnData: undefined,
                   units: tx.meta?.computeUnitsConsumed,
-                  time: tx.blockTime ?? undefined
+                  time: tx.blockTime ?? undefined,
+                  signers: tx.transaction.message.accountKeys.filter((k) => k.signer).map((k) => k.pubkey),
+                  tokens: tokenChanges(tx.transaction.message.accountKeys.map((k) => k.pubkey), tx.meta?.preTokenBalances ?? [], tx.meta?.postTokenBalances ?? [])
                 }
                 : undefined
             )
@@ -177,11 +184,63 @@ export class Chain extends Context.Service<Chain, {
                 })
               }))
             ),
-        balance: (key) => rpc("balance", () => conn.getBalance(key, "confirmed")).pipe(Effect.map(BigInt)),
-        signatures: (key, limit) =>
-          rpc("signatures", () => conn.getSignaturesForAddress(key, { limit }, "confirmed")).pipe(Effect.map((s) => s.map((x) => x.signature)))
+        balance: (key) => rpc("balance", () => conn.getBalanceAndContext(key, "confirmed").then((r) => r.value)).pipe(Effect.map(BigInt)),
+        signatures: (key, limit, until) =>
+          rpc("signatures", () => conn.getSignaturesForAddress(key, { limit, ...(until ? { until } : {}) }, "confirmed")).pipe(
+            Effect.map((s) => s.map((x) => x.signature))
+          )
       })
     })
+  )
+}
+
+/** Each try of an RPC read gets this long. */
+const RPC_TRY = "8 seconds"
+
+/**
+ * Why an RPC call failed, without the RPC's address (it can hold a key): the error, and its cause's code. Node's fetch
+ * says only "fetch failed"; the cause says why (a connect timeout, a reset, an unreachable network).
+ */
+export const rpcFailure = (e: unknown): string => {
+  const cause = (e as { cause?: { code?: unknown; name?: unknown; errors?: ReadonlyArray<{ code?: unknown }> } } | null)?.cause
+  // Codes only: a cause's message can name the host.
+  const codes = cause ? [cause.code, ...(cause.errors ?? []).map((x) => x.code)].filter((c) => typeof c === "string") : []
+  const detail = codes.length > 0 ? [...new Set(codes)].join(", ") : typeof cause?.name === "string" ? cause.name : undefined
+  return detail ? `${e} (${detail})` : String(e)
+}
+
+/** Worth asking again: the network failed (fetch threw, with a cause), the try timed out, or the RPC failed itself (HTTP 5xx). */
+const transient = (e: unknown) =>
+  e === TIMED_OUT || (e instanceof TypeError && e.cause !== undefined) || /^5\d\d /.test(e instanceof Error ? e.message : "")
+const TIMED_OUT = Symbol("timed out")
+
+/**
+ * An RPC read: tried up to 3 times, a quarter and a half second apart, while it fails in a way that may pass (above);
+ * 25 seconds at most in all. A JSON-RPC error (the request itself is wrong) or a rate limit (web3.js retries those) isn't
+ * tried again. Only reads go through here: a send isn't idempotent until it's signed, and has its own path (`submit`).
+ */
+export const rpc = <A>(what: string, f: () => Promise<A>): Effect.Effect<A, SolanaUnavailable> =>
+  Effect.tryPromise({ try: f, catch: (e) => e }).pipe(
+    Effect.timeoutOrElse({ duration: RPC_TRY, orElse: () => Effect.fail(TIMED_OUT) }),
+    Effect.retry({ times: 2, schedule: Schedule.exponential("250 millis"), while: transient }),
+    Effect.mapError((e) => new SolanaUnavailable({ message: `${what}: ${e === TIMED_OUT ? "timed out" : rpcFailure(e)}` }))
+  )
+
+/** What a parsed transaction did to token balances, from its balances before and after (`keys`: its accounts, in order). */
+const tokenChanges = (
+  keys: ReadonlyArray<PublicKey>,
+  pre: ReadonlyArray<TokenBalance>,
+  post: ReadonlyArray<TokenBalance>
+): Array<TokenChange> => {
+  const changes = new Map<number, { mint: string; owner: string | undefined; change: bigint }>()
+  for (const [list, sign] of [[pre, -1n], [post, 1n]] as const) {
+    for (const b of list) {
+      const was = changes.get(b.accountIndex)
+      changes.set(b.accountIndex, { mint: b.mint, owner: b.owner ?? was?.owner, change: (was?.change ?? 0n) + sign * BigInt(b.uiTokenAmount.amount) })
+    }
+  }
+  return [...changes].flatMap(([i, c]) =>
+    keys[i] && c.change !== 0n ? [{ account: keys[i], owner: c.owner ? new PublicKey(c.owner) : undefined, mint: new PublicKey(c.mint), change: c.change }] : []
   )
 }
 
@@ -271,7 +330,7 @@ export class Solana extends Context.Service<Solana, {
   /** The outcome of a transaction signed earlier, sending its bytes again while its blockhash is still valid. */
   resume(signed: Signed): Effect.Effect<Outcome, ProgramRejected | SolanaUnavailable | TxExpired>
   balance(key: PublicKey): Effect.Effect<bigint, SolanaUnavailable>
-  signatures(key: PublicKey, limit: number): Effect.Effect<Array<string>, SolanaUnavailable>
+  signatures(key: PublicKey, limit: number, until?: string): Effect.Effect<Array<string>, SolanaUnavailable>
   /** What any landed transaction did, ours or not; undefined while the chain hasn't got it. */
   landed(signature: string): Effect.Effect<Ran | undefined, SolanaUnavailable>
   /** A landed transaction's events, if it succeeded. */

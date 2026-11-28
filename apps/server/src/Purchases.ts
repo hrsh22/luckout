@@ -1004,7 +1004,7 @@ export class Purchases extends Context.Service<Purchases, {
                 // We paid this invoice from the Pay Wallet: the customer is refunded in full (from the Pay Wallet, for money that
                 // had been advanced), and the money is ours to claim back.
                 yield* alerts.admin(
-                  `checkout ${co.id}: Bitrefill didn't deliver ${undelivered.join(", ")} on paid invoice ${co.invoice_id}; payment ${co.pay_tx.signature}. Claim the refund to the Pay Wallet, then mark it received in the admin panel.`
+                  `checkout ${co.id}: Bitrefill didn't deliver ${undelivered.join(", ")} on paid invoice ${co.invoice_id}; payment ${co.pay_tx.signature}. The server watches the Pay Wallet for Bitrefill's refund and says when it arrives.`
                 )
               }
               const moved = yield* move(co, { step: "settle" }, undefined, each)

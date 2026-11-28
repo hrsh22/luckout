@@ -16,7 +16,8 @@ import { DbMemory } from "./Db.ts"
 import { Sales } from "./Sales.ts"
 import { base58 } from "./Program.ts"
 import { Chain, Solana, SolanaUnavailable } from "./Solana.ts"
-import { fakeBitrefill, solanaLayer, solanaWorld, type SolanaWorld } from "./testing.ts"
+import { refundWatch } from "./Monitor.ts"
+import { fakeBitrefill, paidCheckout, sendUsdc, solanaLayer, solanaWorld, type SolanaWorld, usdcWallet } from "./testing.ts"
 
 // The admin panel's server side on an in-memory database and the real program on LiteSVM, with Bitrefill faked.
 process.env.ADMIN_ACCOUNTS = "boss, luckout"
@@ -207,7 +208,7 @@ test("each card we paid for and Bitrefill didn't deliver is listed with its cust
       ["a2", "paid", undefined, sig(2)],
       ["a3", "pending", 7 * USDC, undefined]
     ])
-    assert.deepEqual([listed[0]!.invoiceId, listed[0]!.payTx, listed[0]!.amount, listed[0]!.advance, listed[0]!.claimed], ["inv-9", sig(1), 10 * USDC, 7 * USDC, undefined])
+    assert.deepEqual([listed[0]!.invoiceId, listed[0]!.payTx, listed[0]!.amount, listed[0]!.advance, listed[0]!.claimed, listed[0]!.overdue], ["inv-9", sig(1), 10 * USDC, 7 * USDC, undefined, false])
     assert.ok(listed[0]!.paidAt)
 
     assert.equal((yield* admin.claimed(co!.id, "not a signature", "boss").pipe(Effect.flip))._tag, "AdminInvalid")
@@ -218,6 +219,39 @@ test("each card we paid for and Bitrefill didn't deliver is listed with its cust
     assert.equal(after[0]!.claimed?.by, "boss")
     assert.match(alerts.at(-1)!, /^boss marked Bitrefill's refund for invoice inv-9 \(checkout .*\) received: /)
   })))
+
+test("a refund the server found can be cleared, and its transfer is never taken for that invoice again; an admin can still mark one by hand", async () => {
+  const w = solanaWorld()
+  w.give(w.payWalletUsdc, 100n * BigInt(USDC))
+  w.warp(Math.floor(Date.now() / 1000))
+  const stranger = usdcWallet(w, 100n * BigInt(USDC))
+  const r = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const admin = yield* Admin
+    const co = yield* paidCheckout(w, { invoice: "inv-7", payTo: usdcWallet(w), amount: 10n * BigInt(USDC), cards: [["failed", 10n * BigInt(USDC)]], hoursAgo: 80 })
+    const overdue = (yield* admin.overview).undelivered[0]!.overdue
+    const transfer = sendUsdc(w, stranger, w.payWalletUsdc, 10n * BigInt(USDC))
+    yield* refundWatch
+    const found = (yield* admin.overview).undelivered[0]!
+    yield* admin.unclaimed(co.id, "boss")
+    const cleared = (yield* admin.overview).undelivered[0]!
+    yield* refundWatch
+    const watchedAgain = (yield* admin.overview).undelivered[0]!.claimed
+    const refund = base58.encode(Buffer.alloc(64, 9))
+    yield* admin.claimed(co.id, refund, "boss")
+    const marked = (yield* admin.overview).undelivered[0]!
+    yield* admin.unclaimed(co.id, "boss")
+    const nothing = yield* admin.unclaimed(co.id, "boss").pipe(Effect.flip)
+    return { co, overdue, transfer, found, cleared, watchedAgain, refund, marked, nothing }
+  })).pipe(Effect.provide(layerFor(w))))
+  assert.equal(r.overdue, true, "80 hours without a refund")
+  assert.deepEqual(r.found.claimed && { ...r.found.claimed, at: "" }, { tx: r.transfer, at: "", by: "server", unsure: true }, "the right amount, from an address we didn't pay")
+  assert.equal(r.found.overdue, false)
+  assert.deepEqual([r.cleared.claimed, r.cleared.overdue], [undefined, true])
+  assert.match(alerts.find((a) => a.startsWith("boss cleared"))!, new RegExp(`^boss cleared the refund mark on invoice inv-7 \\(checkout ${r.co.id}\\): ${r.transfer} isn't Bitrefill's refund for it$`))
+  assert.equal(r.watchedAgain, undefined, "the cleared transfer isn't taken again")
+  assert.deepEqual(r.marked.claimed && { ...r.marked.claimed, at: "" }, { tx: r.refund, at: "", by: "boss" })
+  assert.equal(r.nothing._tag, "NotFound", "no mark to clear")
+})
 
 test("the published API spec leaves the admin endpoints out", () => {
   const paths = Object.keys(OpenApi.fromApi(Api).paths)

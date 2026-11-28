@@ -430,6 +430,16 @@ export const migrationSteps = {
     yield* sql`ALTER TABLE checkouts ADD COLUMN advance BIGINT, ADD COLUMN claimed_tx TEXT, ADD COLUMN claimed_at TIMESTAMPTZ, ADD COLUMN claimed_by TEXT`
     yield* sql`ALTER TABLE purchases ADD COLUMN refund_pending BIGINT, ADD COLUMN refund_paid_at TIMESTAMPTZ, ADD COLUMN refund_tx TEXT`
     yield* sql`CREATE INDEX purchases_refund_pending ON purchases (updated_at) WHERE refund_pending > 0 AND refund_paid_at IS NULL`
+  }),
+  // Bitrefill's refunds, found by the server (Monitor.ts: refundWatch). USDC that reached the Pay Wallet from outside
+  // (not from the Vault, not signed by the Pay Wallet), each with who sent it, is kept so a refund that lands before its
+  // card is known to have failed is still matched. A checkout keeps who sent the refund taken for it (`claimed_by` is
+  // 'server' when the server found it), the transfers an admin said aren't its refund, and when the admins were last
+  // reminded that its refund is late.
+  "0035_refund_watch": Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE pay_wallet_receipts (signature TEXT PRIMARY KEY, amount BIGINT NOT NULL, sender TEXT, landed_at TIMESTAMPTZ NOT NULL)`
+    yield* sql`ALTER TABLE checkouts ADD COLUMN claimed_from TEXT, ADD COLUMN not_refunds TEXT[] NOT NULL DEFAULT '{}', ADD COLUMN refund_reminded_at TIMESTAMPTZ`
   })
 }
 const migrations = Migrator.fromRecord(migrationSteps)

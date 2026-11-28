@@ -10,6 +10,7 @@ import {
   NotFound,
   type OwnerAction,
   type PurchaseInvalid,
+  REFUND_DUE_DAYS,
   type ShopStatus,
   UndeliveredCard
 } from "@luckout/api"
@@ -89,6 +90,8 @@ export class Admin extends Context.Service<Admin, {
   buffer(by: string, address: string): Effect.Effect<AdminBuffer, NotFound | AdminInvalid>
   /** Admin `by` saw Bitrefill's refund for checkout `id`'s undelivered cards reach the Pay Wallet, in transaction `tx`. */
   claimed(id: string, tx: string, by: string): Effect.Effect<void, NotFound | AdminInvalid>
+  /** Admin `by` says the refund recorded for checkout `id` isn't Bitrefill's: the mark goes, and its transfer is never taken for it again. */
+  unclaimed(id: string, by: string): Effect.Effect<void, NotFound>
 }>()("luckout/Admin") {
   static readonly layer = Layer.effect(
     Admin,
@@ -153,9 +156,13 @@ export class Admin extends Context.Service<Admin, {
             claimed_tx: string | null
             claimed_at: Date | string | null
             claimed_by: string | null
+            unsure: boolean
+            overdue: boolean
           }>`
             SELECT p.id, p.checkout_id, p.account_id, p.voucher_name, p.package_value, COALESCE(p.invoice_id, c.invoice_id) AS invoice_id, c.pay_tx,
-                   c.ordered_at, p.reference_price, c.advance, p.refund_pending, p.refund_paid_at, p.refund_tx, p.settle_tx, c.claimed_tx, c.claimed_at, c.claimed_by
+                   c.ordered_at, p.reference_price, c.advance, p.refund_pending, p.refund_paid_at, p.refund_tx, p.settle_tx, c.claimed_tx, c.claimed_at, c.claimed_by,
+                   c.claimed_by = 'server' AND c.claimed_from IS DISTINCT FROM c.pay_to AS unsure,
+                   c.claimed_tx IS NULL AND c.ordered_at < now() - make_interval(days => ${REFUND_DUE_DAYS}) AS overdue
             FROM purchases p JOIN checkouts c ON c.id = p.checkout_id
             WHERE p.step = 'failed' AND c.pay_tx IS NOT NULL
             ORDER BY c.claimed_at IS NOT NULL, c.ordered_at DESC NULLS LAST, c.id, p.position LIMIT ${UNDELIVERED_SHOWN}`
@@ -251,7 +258,10 @@ export class Admin extends Context.Service<Admin, {
               refund: pending === 0 ? "paid" : r.refund_paid_at ? "paidLater" : "pending",
               ...(pending > 0 ? { refundPending: pending } : {}),
               ...(pending === 0 && r.settle_tx ? { refundTx: r.settle_tx.signature } : r.refund_tx ? { refundTx: r.refund_tx } : {}),
-              ...(r.claimed_tx && r.claimed_at ? { claimed: { tx: r.claimed_tx, at: new Date(r.claimed_at).toISOString(), by: r.claimed_by ?? "" } } : {})
+              ...(r.claimed_tx && r.claimed_at
+                ? { claimed: { tx: r.claimed_tx, at: new Date(r.claimed_at).toISOString(), by: r.claimed_by ?? "", ...(r.unsure ? { unsure: true } : {}) } }
+                : {}),
+              overdue: r.overdue === true
             })
           })
         })
@@ -492,16 +502,30 @@ export class Admin extends Context.Service<Admin, {
         Effect.gen(function*() {
           if (!isSignature(tx)) return yield* new AdminInvalid({ message: "That isn't a Solana transaction signature" })
           const [row] = yield* sql<{ invoice_id: string | null }>`
-            UPDATE checkouts SET claimed_tx = ${tx}, claimed_at = now(), claimed_by = ${by}
+            UPDATE checkouts SET claimed_tx = ${tx}, claimed_at = now(), claimed_by = ${by}, claimed_from = NULL
             WHERE id = ${id} AND pay_tx IS NOT NULL AND EXISTS (SELECT 1 FROM purchases WHERE checkout_id = ${id} AND step = 'failed')
             RETURNING invoice_id`.pipe(Effect.orDie)
           if (!row) return yield* new NotFound()
           yield* alerts.admin(`${by} marked Bitrefill's refund for invoice ${row.invoice_id ?? "?"} (checkout ${id}) received: ${tx}`)
         })
 
+      // The server's mark or an admin's: either way its transfer is noted as not this checkout's refund, so the watch
+      // (Monitor.ts: refundWatch) never takes it for this one again, and the checkout is owed its refund once more.
+      const unclaimed = (id: string, by: string) =>
+        Effect.gen(function*() {
+          const [row] = yield* sql<{ invoice_id: string | null; tx: string }>`
+            UPDATE checkouts c SET not_refunds = array_append(c.not_refunds, o.claimed_tx), claimed_tx = NULL, claimed_at = NULL, claimed_by = NULL, claimed_from = NULL
+            FROM (SELECT id, claimed_tx FROM checkouts WHERE id = ${id} AND claimed_tx IS NOT NULL) o
+            WHERE c.id = o.id
+            RETURNING c.invoice_id, o.claimed_tx AS tx`.pipe(Effect.orDie)
+          if (!row) return yield* new NotFound()
+          yield* alerts.admin(`${by} cleared the refund mark on invoice ${row.invoice_id ?? "?"} (checkout ${id}): ${row.tx} isn't Bitrefill's refund for it`)
+        })
+
       return Admin.of({
         isAdmin: (a) => admins.has(a),
         claimed,
+        unclaimed,
         overview,
         purchases: purchaseList,
         users,
