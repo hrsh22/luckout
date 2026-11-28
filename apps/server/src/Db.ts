@@ -2,7 +2,7 @@ import { PgClient } from "@effect/sql-pg"
 import { PgliteClient } from "@effect/sql-pglite"
 import { PGlite } from "@electric-sql/pglite"
 import { Config, Effect, Layer, Option } from "effect"
-import { Migrator, SqlClient } from "effect/sql"
+import { Migrator, SqlClient, type SqlError } from "effect/sql"
 import { mkdirSync } from "node:fs"
 import { Cluster, ProgramId } from "./Solana.ts"
 
@@ -16,14 +16,20 @@ const SingleInstance = Layer.effectDiscard(
   }).pipe(Effect.orDie)
 )
 
+type Sql = Layer.Layer<SqlClient.SqlClient, SqlError.SqlError>
+
 /** Postgres when DATABASE_URL is set, otherwise PGlite in `.data/` (no install, ADR-0006). */
 const Client = Layer.unwrap(
   Effect.gen(function*() {
     const url = yield* Config.option(Config.Redacted("DATABASE_URL"))
-    if (Option.isSome(url)) return SingleInstance.pipe(Layer.provideMerge(PgClient.layer({ url: url.value })))
+    if (Option.isSome(url)) {
+      const pg: Sql = SingleInstance.pipe(Layer.provideMerge(PgClient.layer({ url: url.value })))
+      return pg
+    }
     const dataDir = new URL("../.data/pglite", import.meta.url).pathname
     mkdirSync(dataDir, { recursive: true })
-    return PgliteClient.layer({ dataDir })
+    const lite: Sql = PgliteClient.layer({ dataDir })
+    return lite
   })
 )
 

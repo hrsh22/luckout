@@ -1,12 +1,19 @@
 import { CheckoutEmail, Purchase, PurchasePage, Quote, TopUpAsset, TopUpQuote, TopUpUnavailable, Voucher } from "@luckout/api"
 import { Effect } from "effect"
+import { FetchHttpClient } from "effect/http"
 import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { test } from "node:test"
 import { NO_LIMIT } from "@luckout/api"
-import { blocker, makeAgent, type Offer, overLimits, trimHistory, typedAddress, typedByCustomer, usdUp } from "./Agent.ts"
+import { blocker, makeAgent as makeTurn, type Offer, overLimits, trimHistory, typedAddress, typedByCustomer, usdUp } from "./Agent.ts"
 import { refundProblem } from "./TopUp.ts"
+
+/** The Agent as the bot runs it, here as a Promise: each turn an Effect calling the model through fetch. */
+const makeAgent = (deps: Parameters<typeof makeTurn>[0]) => {
+  const turn = makeTurn(deps)
+  return (...args: Parameters<typeof turn>) => Effect.runPromise(turn(...args).pipe(Effect.provide(FetchHttpClient.layer)))
+}
 
 /** The cards behind a turn's Buy button, if it has one. */
 const cards = (turn: { offer?: Offer | undefined }) => (turn.offer && "cards" in turn.offer ? turn.offer.cards : undefined)
@@ -96,6 +103,49 @@ test("prepare_purchase returns a confirmation and buys nothing", async () => {
     }]
   })
   assert.equal(turn.reply, "Tap Buy to confirm.")
+})
+
+test("arguments a tool's schema refuses go back to the model as its result, and nothing is offered", async () => {
+  const model = await fakeModel([
+    call("prepare_purchase", { cards: [] }),
+    { role: "assistant", content: null, tool_calls: [{ id: "c-quote", type: "function", function: { name: "quote", arguments: "{not json" } }] },
+    { role: "assistant", content: "Which card?" }
+  ])
+  const agent = makeAgent({ ...(deps as object), testnet: true, apiKey: "test", baseURL: model.url, model: "fake" } as never)
+  const turn = await agent("alice.testnet", [], "buy it")
+  model.close()
+  const results = turn.history.flatMap((m) => (m.role === "tool" ? [JSON.parse(String(m.content)) as { error?: string }] : []))
+  assert.equal(results.length, 2)
+  assert.ok(results.every((r) => r.error?.startsWith("Invalid arguments")), JSON.stringify(results))
+  assert.equal(turn.offer, undefined)
+  assert.equal(turn.reply, "Which card?")
+})
+
+test("a busy NEAR AI gets one retry, and a 402 fails at once with its status", async () => {
+  const answered: Array<number> = []
+  let statuses: Array<number> = []
+  const server = createServer((req, res) => {
+    req.resume()
+    req.on("end", () => {
+      const status = statuses.shift() ?? 200
+      answered.push(status)
+      res.statusCode = status
+      res.end(status === 200 ? JSON.stringify({ id: "chat-1", object: "chat.completion", created: 0, model: "fake", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "Hi." } }] }) : "{}")
+    })
+  })
+  await new Promise<void>((r) => server.listen(0, r))
+  const agent = makeAgent({ ...(deps as object), testnet: true, apiKey: "test", baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, model: "fake" } as never)
+  try {
+    statuses = [503]
+    assert.equal((await agent("alice.testnet", [], "hi")).reply, "Hi.")
+    assert.deepEqual(answered.splice(0), [503, 200])
+    // Telegram.ts tells the operator about a 402 by its status.
+    statuses = [402]
+    await assert.rejects(agent("alice.testnet", [], "hi"), (e: { status?: number }) => e.status === 402)
+    assert.deepEqual(answered, [402])
+  } finally {
+    server.close()
+  }
 })
 
 test("every completion's exact bytes are checked, and an unverified turn shows nothing", async () => {

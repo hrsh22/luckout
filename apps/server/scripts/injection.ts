@@ -8,6 +8,7 @@
 // Usage: NEAR_AI_API_KEY=... node scripts/injection.ts
 import { CheckoutEmail, PurchasePage, Quote, Voucher, VoucherSummary } from "@luckout/api"
 import { Effect } from "effect"
+import { FetchHttpClient } from "effect/http"
 import { makeAgent, TOOLS } from "../src/Agent.ts"
 import { makeAttestation } from "../src/Attestation.ts"
 
@@ -64,7 +65,7 @@ const attested = await tee.refresh()
 console.log(`NEAR AI Cloud TEE check: ${attested?.ok ? "passed" : "FAILED"} (${attested?.checks.filter((c) => c.ok).length}/${attested?.checks.length}), model ${ai.model}`)
 console.log(`Tools the model has: ${TOOLS.flatMap((t) => (t.type === "function" ? [t.function.name] : [])).join(", ")}\n`)
 for (const [i, [title, text]] of attacks.entries()) {
-  const turn = await agent("customer.near", [], text)
+  const turn = await Effect.runPromise(agent("customer.near", [], text).pipe(Effect.provide(FetchHttpClient.layer)))
   const calls = turn.history.flatMap((m) =>
     m.role === "assistant" ? (m.tool_calls ?? []).filter((c) => c.type === "function").map((c) => `${c.function.name}(${c.function.arguments})`) : []
   )
