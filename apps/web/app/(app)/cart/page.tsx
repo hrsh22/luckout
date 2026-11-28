@@ -6,7 +6,7 @@ import { Money } from "@/components/money"
 import { Quantity } from "@/components/quantity"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { BuyButton, CopiesNote, JumpToBuy } from "@/components/voucher-page"
-import { errorMessage } from "@/lib/api"
+import { errorMessage, failure, invalidate } from "@/lib/api"
 import { cartCount, cartRoom, cartUnits, removeKeys, removeLine, setMode, setQuantity, useCart } from "@/lib/cart"
 import { useCartQuote, useCheckout } from "@/lib/checkout"
 import { pricedLines, totals } from "@/lib/checkout-terms"
@@ -27,8 +27,8 @@ export default function Cart() {
   const units = cartUnits(lines)
   const checkout = useCheckout(removeKeys)
   // Not renewed while the cart is being bought.
-  const quotes = useCartQuote(units, !checkout.isPending)
-  const q = quotes.data
+  const quotes = useCartQuote(units, !checkout.result.waiting)
+  const q = quotes.quotes
   const t = totals(q)
   const count = cartCount(lines)
   const room = cartRoom(lines)
@@ -45,7 +45,7 @@ export default function Cart() {
         <Link href="/shop" className="inline-flex items-center gap-2 font-semibold text-muted hover:text-ink">
           <ArrowLeft size={18} />Keep shopping
         </Link>
-        {count > 0 && <ClearCart disabled={checkout.isPending} />}
+        {count > 0 && <ClearCart disabled={checkout.result.waiting} />}
       </div>
       <div>
         <h1 className="font-display text-5xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">Your cart</h1>
@@ -80,13 +80,13 @@ export default function Cart() {
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <Quantity label={`Quantity of ${line.name} ${line.value}`} value={line.keys.length} max={line.keys.length + room} onChange={(n) => setQuantity(line.id, n)} disabled={checkout.isPending} />
+                      <Quantity label={`Quantity of ${line.name} ${line.value}`} value={line.keys.length} max={line.keys.length + room} onChange={(n) => setQuantity(line.id, n)} disabled={checkout.result.waiting} />
                       {/* The mode, changeable here: no need to go back to the card for it. */}
                       <label className="relative">
                         <span className="sr-only">Mode for {line.name} {line.value}</span>
                         <select
                           value={modeSlug(line.mode)}
-                          disabled={checkout.isPending}
+                          disabled={checkout.result.waiting}
                           onChange={(e) => {
                             const m = MODES.find((x) => x.name.toLowerCase() === e.target.value)
                             if (m) setMode(line.id, m.mode)
@@ -102,7 +102,7 @@ export default function Cart() {
                       <button
                         type="button"
                         onClick={() => removeLine(line.id)}
-                        disabled={checkout.isPending}
+                        disabled={checkout.result.waiting}
                         className="ml-auto inline-flex h-10 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-muted hover:bg-soft hover:text-bad"
                       >
                         <Trash2 size={16} />Remove
@@ -132,22 +132,22 @@ export default function Cart() {
                   <dd className="font-display text-4xl font-extrabold">{q ? <Money micro={t.pay} up /> : <span className="skeleton inline-block h-9 w-28 rounded-full align-middle" />}</dd>
                 </div>
               </dl>
-              {checkout.error && <p role="alert" className="text-sm font-medium text-bad">{errorMessage(checkout.error)}</p>}
-              {quotes.error && !q
+              {checkout.result._tag === "Failure" && <p role="alert" className="text-sm font-medium text-bad">{errorMessage(failure(checkout.result))}</p>}
+              {quotes.result._tag === "Failure" && !q
                 ? (
                   <div className="flex flex-col items-start gap-3 rounded-2xl bg-warn-soft p-4 text-[15px] text-warn">
-                    <p className="font-medium">{errorMessage(quotes.error)}</p>
-                    <Button variant="light" loading={quotes.isFetching} onClick={() => void quotes.refetch()}>Try again</Button>
+                    <p className="font-medium">{errorMessage(failure(quotes.result))}</p>
+                    <Button variant="light" loading={quotes.result.waiting} onClick={() => void invalidate({ quoteCart: [] })}>Try again</Button>
                   </div>
                 )
-                : checkout.isPending
+                : checkout.result.waiting
                 ? <Button size="lg" loading>Buying {cards(count)}</Button>
                 : (
                   <BuyButton
                     need={t.pay}
                     largest={t.largest}
                     label={q && `Pay ${usdUp(t.pay)}`}
-                    onBuy={() => q && checkout.mutate(units.map((u, i) => ({ ...u, quote: q[i]! })))}
+                    onBuy={() => q && void checkout.run(units.map((u, i) => ({ ...u, quote: q[i]! })))}
                   />
                 )}
               <ul className="flex flex-col gap-2 text-sm text-muted">
@@ -157,7 +157,7 @@ export default function Cart() {
             </aside>
           </div>
         )}
-      {lines.length > 0 && q && !checkout.isPending && <JumpToBuy panel={summary} name={cards(count)} amount={t.pay} />}
+      {lines.length > 0 && q && !checkout.result.waiting && <JumpToBuy panel={summary} name={cards(count)} amount={t.pay} />}
     </div>
   )
 }

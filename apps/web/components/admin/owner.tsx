@@ -3,7 +3,7 @@
 import { AddressLink } from "@/components/admin/shared"
 import { shortAccount } from "@/components/avatar"
 import { Button } from "@/components/ui/button"
-import { api, cancelled, errorMessage } from "@/lib/api"
+import { api, cancelled, errorMessage, invalidate } from "@/lib/api"
 import { cluster, explorer } from "@/lib/chain"
 import { ownerTxProblem, PROGRAM_ID } from "@/lib/owner-tx"
 import { useSession } from "@/lib/session"
@@ -11,7 +11,6 @@ import { oneAtATime } from "@/lib/utils"
 import type { AdminOverview, OwnerAction } from "@luckout/api"
 import { useConnectWallet } from "@privy-io/react-auth"
 import { useSignTransaction, useWallets } from "@privy-io/react-auth/solana"
-import { useQueryClient } from "@tanstack/react-query"
 import { CircleAlert, ShieldCheck, Wallet } from "lucide-react"
 import { toast } from "sonner"
 
@@ -31,7 +30,6 @@ export function useOwner(o: AdminOverview) {
   const { wallets } = useWallets()
   const { connectWallet } = useConnectWallet()
   const { signTransaction } = useSignTransaction()
-  const qc = useQueryClient()
   const wallet = wallets.find((w) => w.address === o.program.owner)
   const proposed = wallets.find((w) => w.address === o.program.pendingOwner)
   // Owner transactions go to the program this site was built for, never to one the server reports.
@@ -64,7 +62,7 @@ export function useOwner(o: AdminOverview) {
         else toast.error(errorMessage(e), { id, description: undefined })
         return false
       } finally {
-        await Promise.all([qc.invalidateQueries({ queryKey: ["admin"] }), qc.invalidateQueries({ queryKey: ["shop-status"] })])
+        await invalidate({ admin: [], shopStatus: [] })
       }
     })
 

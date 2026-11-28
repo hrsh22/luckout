@@ -6,14 +6,13 @@ import { AddressBox, TopUp } from "@/components/top-up"
 import { Button } from "@/components/ui/button"
 import { Sheet } from "@/components/ui/sheet"
 import { useWalletActions } from "@/lib/actions"
-import { errorMessage } from "@/lib/api"
+import { errorMessage, failure, invalidate } from "@/lib/api"
 import { dollars, toMicro, usd, usdUp } from "@/lib/format"
 import { modeName } from "@/lib/modes"
 import { pendingMode, setPendingMode } from "@/lib/onboarding"
-import { useDepositAddress, useProgram, useTopUpAssets } from "@/lib/queries"
+import { dataOf, useDepositAddress, useProgram, useTopUpAssets } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { solanaPayUri, tapsFor, withdrawProblem } from "@/lib/top-up-quote"
-import { useQueryClient } from "@tanstack/react-query"
 import { LoaderCircle } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
@@ -52,7 +51,7 @@ export function AddFundsPanel({ need, onDone, onContinue, tab: first = "solana" 
   tab?: Tab
 }) {
   const { account, token } = useSession()
-  const approved = useDepositAddress(token).data?.approved === true
+  const approved = dataOf(useDepositAddress(token))?.approved === true
   const [tab, setTab] = useState<Tab>(first)
 
   // The balance when this opened; once it grows, the money has landed.
@@ -104,25 +103,25 @@ export function AddFundsPanel({ need, onDone, onContinue, tab: first = "solana" 
 export function DepositPanel({ need, onContinue }: { need?: number | undefined; onContinue?: (() => void) | undefined }) {
   const { accountId, account, token, refresh } = useSession()
   const actions = useWalletActions()
-  const qc = useQueryClient()
   const deposit = useDepositAddress(token)
-  const usdcMint = useProgram().data?.usdcMint
-  const assets = useTopUpAssets(token).data ?? []
+  const usdcMint = dataOf(useProgram())?.usdcMint
+  const assets = dataOf(useTopUpAssets(token)) ?? []
   const [busy, setBusy] = useState<string>()
 
   // Deposits land by themselves: each time the address is read again, so is the balance.
+  const readAt = deposit._tag === "Success" ? deposit.timestamp : undefined
   useEffect(() => {
-    if (deposit.dataUpdatedAt) refresh().catch(() => {})
-  }, [deposit.dataUpdatedAt, refresh])
+    if (readAt) refresh().catch(() => {})
+  }, [readAt, refresh])
 
   if (!accountId) return null
-  const d = deposit.data
+  const d = dataOf(deposit)
   if (!d) {
-    return deposit.isError
+    return deposit._tag === "Failure"
       ? (
         <div className="flex flex-col items-start gap-2">
-          <p role="alert" className="text-sm font-medium text-bad">Couldn't read your Deposit Address. {errorMessage(deposit.error)}</p>
-          <Button variant="light" size="sm" loading={deposit.isFetching} onClick={() => void deposit.refetch()}>Try again</Button>
+          <p role="alert" className="text-sm font-medium text-bad">Couldn't read your Deposit Address. {errorMessage(failure(deposit))}</p>
+          <Button variant="light" size="sm" loading={deposit.waiting} onClick={() => void invalidate({ depositAddress: [] })}>Try again</Button>
         </div>
       )
       : <span className="skeleton h-40 rounded-[1.5rem]" />
@@ -131,7 +130,7 @@ export function DepositPanel({ need, onContinue }: { need?: number | undefined; 
   const after = async (key: string, f: () => Promise<boolean>) => {
     setBusy(key)
     const ok = await f()
-    await qc.invalidateQueries({ queryKey: ["deposit-address"] })
+    await invalidate({ depositAddress: [] })
     setBusy(undefined)
     return ok
   }

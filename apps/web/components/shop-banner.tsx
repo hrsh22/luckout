@@ -1,6 +1,6 @@
 "use client"
 
-import { useShopStatus } from "@/lib/queries"
+import { dataOf, useShopStatus } from "@/lib/queries"
 import { Clock, PauseCircle } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
 import { useEffect, useState } from "react"
@@ -21,7 +21,7 @@ export function useLeft(at: number) {
 
 /** Shown across the app while purchases are paused (by an admin, in the program by the owner, or at Bitrefill's order limit). */
 export function ShopBanner() {
-  const shop = useShopStatus().data
+  const shop = dataOf(useShopStatus())
   const limit = shop?.reason === "limit" && shop.reopensAt !== undefined ? shop.reopensAt : undefined
   return (
     <AnimatePresence>

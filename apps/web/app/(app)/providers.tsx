@@ -7,7 +7,6 @@ import { markWelcomed, welcomed } from "@/lib/onboarding"
 import { Dialog } from "@base-ui/react/dialog"
 import { PrivyProvider } from "@privy-io/react-auth"
 import { toSolanaWalletConnectors } from "@privy-io/react-auth/solana"
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { MotionConfig } from "motion/react"
 import { usePathname } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
@@ -36,22 +35,19 @@ const PRIVY_CONFIG = {
 } satisfies React.ComponentProps<typeof PrivyProvider>["config"]
 
 export function AppProviders({ children }: { children: React.ReactNode }) {
-  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } }))
   return (
     <PrivyProvider appId={PRIVY_APP_ID} config={PRIVY_CONFIG}>
-      <QueryClientProvider client={client}>
-        <MotionConfig reducedMotion="user">
-          <SessionProvider>
-            {children}
-            <WelcomeGate />
-          </SessionProvider>
-        </MotionConfig>
-        <Toaster
-          // Top: sheets rise from the bottom on phones and keep their main button there, so a toast below would cover it.
-          position="top-center"
-          toastOptions={{ className: "!rounded-2xl !font-sans !text-[15px] !shadow-[0_24px_50px_-30px_rgb(22_18_43/0.6)]" }}
-        />
-      </QueryClientProvider>
+      <MotionConfig reducedMotion="user">
+        <SessionProvider>
+          {children}
+          <WelcomeGate />
+        </SessionProvider>
+      </MotionConfig>
+      <Toaster
+        // Top: sheets rise from the bottom on phones and keep their main button there, so a toast below would cover it.
+        position="top-center"
+        toastOptions={{ className: "!rounded-2xl !font-sans !text-[15px] !shadow-[0_24px_50px_-30px_rgb(22_18_43/0.6)]" }}
+      />
     </PrivyProvider>
   )
 }

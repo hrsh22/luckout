@@ -3,7 +3,7 @@
 import { type CustomerAccount, PrivySignIn, type Session as ServerSession } from "@luckout/api"
 import { getIdentityToken, useLogin, usePrivy, useUser } from "@privy-io/react-auth"
 import { useCreateWallet } from "@privy-io/react-auth/solana"
-import { useQueryClient } from "@tanstack/react-query"
+import { RegistryProvider } from "@effect/atom-react"
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react"
 import { api, errorMessage, UNAUTHORIZED } from "./api"
 import { claimCart, releaseCart } from "./cart"
@@ -98,7 +98,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   // shown to the next.
   const current = useRef<string | undefined>(undefined)
   current.current = accountId
-  const qc = useQueryClient()
+  // Everything read lives in this registry; a new one per account (see reset).
+  const [generation, setGeneration] = useState(0)
 
   // Signed out, switched or expired: nothing read for the last account (purchases and their codes included) may outlive it.
   const reset = useCallback(() => {
@@ -106,8 +107,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setSession(undefined)
     setAccount(undefined)
     setAccountError(undefined)
-    qc.clear()
-  }, [qc])
+    setGeneration((g) => g + 1)
+  }, [])
   const clear = useCallback(() => {
     forget()
     reset()
@@ -302,7 +303,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         resync
       }}
     >
-      {children}
+      {/* A new registry drops every read of the last account, purchases and their codes included. */}
+      <RegistryProvider key={generation}>{children}</RegistryProvider>
     </SessionContext>
   )
 }

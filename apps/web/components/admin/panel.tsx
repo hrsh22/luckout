@@ -14,14 +14,14 @@ import { SignInCard } from "@/components/sign-in-card"
 import { NoPage } from "@/components/site-chrome"
 import { Button } from "@/components/ui/button"
 import { Sheet } from "@/components/ui/sheet"
-import { api, errorMessage } from "@/lib/api"
+import { errorMessage, failure, mutate } from "@/lib/api"
 import { liveAverage } from "@/lib/chain"
 import { capText, maxCashbackAt } from "@/lib/cashback-cap"
 import { dollars, toMicro, usd } from "@/lib/format"
-import { useIsAdmin, useShopStatus } from "@/lib/queries"
+import { dataOf, orIdle, readFamily, useIsAdmin, useShopStatus } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import type { AdminOverview, ShopStatus } from "@luckout/api"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useAtomValue } from "@effect/atom-react"
 import { Fuel, Pause, Plus, ShieldCheck, Wallet } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import { toast } from "sonner"
@@ -30,28 +30,26 @@ import { toast } from "sonner"
 // "No page here". Money never moves through the server: the reserve, Proceeds, the pause and the program's settings
 // are transactions the owner's own wallet signs (components/admin/owner.tsx). Stop sales and Retry are the server's.
 
+const overview = readFamily((_token: string) => (c) => c.admin.overview(), { every: () => 15_000, keys: { admin: [] } })
+
 export function AdminPanel() {
   const { accountId, token, ready } = useSession()
-  const q = useQuery({
-    queryKey: ["admin", token],
-    queryFn: () => api((c) => c.admin.overview(), token),
-    enabled: !!token,
-    refetchInterval: 15_000,
-    retry: false
-  })
+  const q = useAtomValue(orIdle(token && overview(token)))
+  const o = dataOf(q)
+  const error = failure(q)
   // Read alongside the overview, not after it: the shop's status needs only our database (the program's pause is
   // read if Solana answers), so Stop sales can be offered when the overview fails.
   const shop = useShopStatus()
   const isAdmin = useIsAdmin(token)
 
   if (ready && !accountId) return <SignInCard title="Sign in to continue" body="Sign in with your admin account." />
-  if ((q.error as { _tag?: string } | null)?._tag === "NotFound") return <NoPage />
-  if (!q.data) return q.error ? <OverviewFailed error={q.error} shop={isAdmin ? shop.data : undefined} /> : <Loading />
+  if ((error as { _tag?: string } | undefined)?._tag === "NotFound") return <NoPage />
+  if (!o) return error ? <OverviewFailed error={error} shop={isAdmin ? dataOf(shop) : undefined} /> : <Loading />
   // A failed poll keeps the last figures (and any open sheet) on screen; the next poll tries again.
   return (
     <>
-      {q.error && <LastFigures error={q.error} className="mb-4" />}
-      <Dashboard o={q.data} />
+      {!!error && <LastFigures error={error} className="mb-4" />}
+      <Dashboard o={o} />
     </>
   )
 }
@@ -79,12 +77,10 @@ function OverviewFailed({ error, shop }: { error: unknown; shop: ShopStatus | un
 /** Stops or restarts new purchases on the server (any admin, no wallet), then re-reads what shows it. */
 function useSetSales() {
   const { token } = useSession()
-  const qc = useQueryClient()
   return async (open: boolean) => {
     try {
-      await api((c) => c.admin.sales({ payload: { open } }), token)
+      await mutate({ admin: [], shopStatus: [] }, (c) => c.admin.sales({ payload: { open } }), token)
       toast.success(open ? "Sales restarted" : "Sales stopped: no new purchases until you restart them")
-      await Promise.all([qc.invalidateQueries({ queryKey: ["admin"] }), qc.invalidateQueries({ queryKey: ["shop-status"] })])
     } catch (e) {
       toast.error(errorMessage(e))
     }

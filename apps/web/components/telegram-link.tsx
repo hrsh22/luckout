@@ -1,8 +1,8 @@
 "use client"
 
 import { Button, buttonVariants } from "@/components/ui/button"
-import { api, errorMessage } from "@/lib/api"
-import { useTelegram } from "@/lib/queries"
+import { api, errorMessage, invalidate } from "@/lib/api"
+import { dataOf, useTelegram } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { useLinkAccount, usePrivy, useUnlinkTelegram } from "@privy-io/react-auth"
 import { Send } from "lucide-react"
@@ -20,9 +20,12 @@ export function TelegramLink() {
   const [busy, setBusy] = useState(false)
   const { unlink } = useUnlinkTelegram()
 
+  /** After a change in Privy: the server reads it at sign-in, so sign in again, then ask what it sees now. */
   const synced = async () => {
     await resync()
-    return (await status.refetch()).data
+    const s = await api((c) => c.telegram.status(), token)
+    void invalidate({ telegram: [] })
+    return s
   }
   const { linkTelegram } = useLinkAccount({
     onSuccess: () =>
@@ -52,12 +55,12 @@ export function TelegramLink() {
       toast.success("Telegram disconnected")
     } catch (e) {
       toast.error(errorMessage(e))
-      await status.refetch()
+      await invalidate({ telegram: [] })
     }
     setBusy(false)
   }
 
-  const s = status.data
+  const s = dataOf(status)
   return (
     <div className="card relative flex flex-col gap-4 overflow-hidden p-6 sm:flex-row sm:items-center">
       <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-sky-soft text-[#2B7CC4]"><Send /></span>

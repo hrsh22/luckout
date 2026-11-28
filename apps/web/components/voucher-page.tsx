@@ -8,7 +8,7 @@ import { HelpLink } from "@/components/help-link"
 import { ModePicker } from "@/components/mode-picker"
 import { Money } from "@/components/money"
 import { OddsBar, OddsList } from "@/components/odds"
-import { Progress, PurchaseResult, usePolledPurchase } from "@/components/purchase-view"
+import { Progress, PurchaseResult } from "@/components/purchase-view"
 import { RichText } from "@/components/rich-text"
 import { ReopensAt } from "@/components/shop-banner"
 import { Button } from "@/components/ui/button"
@@ -17,17 +17,18 @@ import { addToCart, type CartCard, cartRoom, useCart } from "@/lib/cart"
 import { useCartQuote, useCheckout } from "@/lib/checkout"
 import { laterPlayLess, pricedLines, purchaseRequest, spendingCheck, totals } from "@/lib/checkout-terms"
 import { Quantity } from "@/components/quantity"
-import { api, errorMessage, isNotFound, TimedOut } from "@/lib/api"
+import { api, errorMessage, failure, isNotFound, request, settled } from "@/lib/api"
 import { countryName, flag, WORLDWIDE } from "@/lib/countries"
 import { usd, usdDown, usdUp } from "@/lib/format"
 import { luckyCheckout, modeInfo, modeName, modeSlug, playable, pricedOutcomes, simpleQuote } from "@/lib/modes"
 import { pendingMode } from "@/lib/onboarding"
 import { modePalette } from "@/lib/palette"
-import { rememberViewed, useCheckoutEmail, useProgram, useQuote, useReserve, useShopStatus, useSummary, voucherQuery } from "@/lib/queries"
+import { dataOf, rememberViewed, useAction, useCheckoutEmail, usePolledPurchase, useProgram, useQuote, useReserve, useShopStatus, useSummary, useVoucher } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { openingAmount, openingMode } from "@/lib/voucher-choice"
 import { MAX_CART, type Mode, type Quote } from "@luckout/api"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Effect } from "effect"
+import { AsyncResult } from "effect/reactivity"
 import { ArrowLeft, CalendarClock, ChevronDown, ShoppingCart, Star, Zap } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
 import Link from "next/link"
@@ -53,18 +54,19 @@ function Voucher() {
   const id = decodeURIComponent(useParams<{ id: string }>().id)
   const params = useSearchParams()
   const router = useRouter()
-  const qc = useQueryClient()
   const { accountId, token, account, refresh } = useSession()
-  const summary = useSummary(id).data
-  const voucher = useQuery(voucherQuery(id))
-  const look = summary ?? voucher.data
-  const packages = voucher.data?.packages ?? []
+  const summary = useSummary(id)
+  const voucher = useVoucher(id)
+  const v = dataOf(voucher.result)
+  const voucherError = failure(voucher.result)
+  const look = summary ?? v
+  const packages = v?.packages ?? []
   // For the shop's "Recently viewed" row.
   useEffect(() => void (look && rememberViewed(look)), [look])
 
   // The choice lives in the URL, so a refresh or a shared link opens the same card, amount and mode.
   const asked = params.get("value")
-  const value = openingAmount(asked, voucher.data?.packages)
+  const value = openingAmount(asked, v?.packages)
   const preferred = accountId ? account?.default_mode ?? pendingMode(accountId) : undefined
   const { mode, unknownDefault } = openingMode(params.get("mode"), preferred)
   const choose = (next: { value?: string; mode?: Mode }) => {
@@ -78,7 +80,7 @@ function Voucher() {
   // openingMode only returns modes this build knows, so this is never undefined.
   const info = modeInfo(mode)!
   const reserve = useReserve()
-  const min = useProgram().data?.minLuckyCheckout
+  const min = dataOf(useProgram())?.minLuckyCheckout
   // Priced at once from the same tables and reserve the program uses. A Lucky mode that can't pay a cent of Cashback on
   // this card right now (playable), or plays less than the smallest Lucky Checkout alone (luckyCheckout), is quoted and
   // bought at Normal, as the Cart does, and the receipt says why.
@@ -89,26 +91,21 @@ function Voucher() {
   const [round, setRound] = useState(0)
   // A fresh key per choice: double clicks and retries return the same purchase instead of buying twice.
   const idempotencyKey = useMemo(() => crypto.randomUUID(), [id, value, modeSlug(mode), modeSlug(played), round]) // eslint-disable-line react-hooks/exhaustive-deps
-  const buy = useMutation({
-    mutationFn: async (q: Quote) => {
-      // Exactly what the quote showed: its mode, and the program refuses to debit above maxPrice
-      // or to play a Lucky Amount other than the one shown.
-      const payload = purchaseRequest({ voucherId: id, value: value! }, idempotencyKey, q)
-      return api((c) => c.purchases.create({ payload }), token, "150 seconds").catch((e) => {
-        if (!(e instanceof TimedOut)) throw e
-        // Still running on the server: the same key returns the same purchase, then we follow it.
-        return api((c) => c.purchases.create({ payload }), token)
-      })
-    },
-    onSettled: () => {
-      refresh().catch(() => {})
-      qc.invalidateQueries({ queryKey: ["purchases"] })
-      // What this email has used of Bitrefill's limits just moved.
-      qc.invalidateQueries({ queryKey: ["checkout-email"] })
-      // The reserve may have moved (or been the reason for a refusal): confirming again needs a fresh quote.
-      qc.invalidateQueries({ queryKey: ["quote", id] })
-    }
+  const buy = useAction((q: Quote) => {
+    // Exactly what the quote showed: its mode, and the program refuses to debit above maxPrice
+    // or to play a Lucky Amount other than the one shown.
+    const payload = purchaseRequest({ voucherId: id, value: value! }, idempotencyKey, q)
+    const create = (timeout?: "150 seconds") => request((c) => c.purchases.create({ payload }), { endSession: !!token, ...(timeout ? { timeout } : {}) })
+    return create("150 seconds").pipe(
+      // Still running on the server: the same key returns the same purchase, then we follow it.
+      Effect.catchTag("TimedOut", () => create()),
+      // What this email has used of Bitrefill's limits just moved, and the reserve may have moved (or been the reason
+      // for a refusal): confirming again needs a fresh quote.
+      settled({ purchases: [], checkoutEmail: [], quote: [id] }),
+      Effect.ensuring(Effect.sync(() => void refresh().catch(() => {})))
+    )
   })
+  const buying = buy.result.waiting
   // Several of this card: one checkout, each copy with its own key (fresh per choice, like the single one's).
   const [quantity, setQuantity] = useState(1)
   const many = quantity > 1
@@ -116,15 +113,16 @@ function Voucher() {
   const card: CartCard | undefined = look && value ? { voucherId: id, value, mode, name: look.name, currency: look.currency, image: look.image, background: look.background } : undefined
   const units = card && many ? keys.map((key) => ({ line: card, key })) : []
   const checkout = useCheckout()
-  const cartQuote = useCartQuote(units, many && !checkout.isPending).data
+  const cartQuote = useCartQuote(units, many && !checkout.result.waiting).quotes
   // The copies as the Cart shows a line: the reserve may put some at Normal, or let only part of each play.
   const copies = card && many ? pricedLines([{ ...card, keys }], cartQuote)[0] : undefined
-  const live = usePolledPurchase(buy.data, token)
+  const live = usePolledPurchase(dataOf(buy.result), token)
   // Not renewed while the purchase runs or its result is on screen; buying again reads a fresh one.
   // Asked in the mode chosen, so the server says why a Lucky card is at Normal (its reserve, or the smallest Lucky Checkout).
-  const quote = useQuote(id, value, mode, !live && !buy.isPending)
+  const quote = useQuote(id, value, mode, !live && !buying)
+  const q = dataOf(quote.result)
   // The server's quote replaces the local one in a moment, under the same rule (its reserve may be fresher).
-  const served = quote.data && luckyCheckout([playable(quote.data)], min)[0]
+  const served = q && luckyCheckout([playable(q)], min)[0]
   const shown: Quote | undefined = served ?? local
   // Several: the receipt's odds are the Cart quote's first copy, from the same quotes its copies note reads.
   const first = many && cartQuote ? cartQuote[0] : shown
@@ -134,12 +132,12 @@ function Voucher() {
   const panel = useRef<HTMLElement>(null)
 
   // A card id Bitrefill doesn't sell (a mistyped or old link) is the not-found page; an outage gets "try again" below.
-  if (isNotFound(voucher.error)) notFound()
-  if (voucher.error && !look) {
+  if (isNotFound(voucherError)) notFound()
+  if (voucherError && !look) {
     return (
       <div className="card flex flex-col items-start gap-3 p-8">
         <p className="font-display text-3xl font-extrabold">This card didn't load</p>
-        <p className="text-ink-soft">{errorMessage(voucher.error)}</p>
+        <p className="text-ink-soft">{errorMessage(voucherError)}</p>
         <Link href="/shop" className="font-semibold underline underline-offset-4">Back to the shop</Link>
       </div>
     )
@@ -166,13 +164,13 @@ function Voucher() {
                   <p className="self-start rounded-full bg-ink px-3 py-1 text-sm font-semibold text-white">
                     {flag(look.countryCode)} {look.countryCode === WORLDWIDE ? "Works worldwide" : `Works in ${countryName(look.countryCode, look.countryName)} only`}
                   </p>
-                  {voucher.data?.subtitle && <p className="text-lg text-ink-soft">{voucher.data.subtitle}</p>}
+                  {v?.subtitle && <p className="text-lg text-ink-soft">{v.subtitle}</p>}
                   <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
-                    {voucher.data?.rating && (
+                    {v?.rating && (
                       <span className="inline-flex items-center gap-1.5">
                         <Star size={14} className="fill-current text-ink" aria-hidden="true" />
-                        <span className="font-semibold text-ink">{voucher.data.rating.value.toFixed(1)}</span>
-                        from {voucher.data.rating.count.toLocaleString()} ratings on Bitrefill
+                        <span className="font-semibold text-ink">{v.rating.value.toFixed(1)}</span>
+                        from {v.rating.count.toLocaleString()} ratings on Bitrefill
                       </span>
                     )}
                     <span className="inline-flex items-center gap-1.5"><Zap size={14} className="text-ink" aria-hidden="true" />Code in about a minute</span>
@@ -185,7 +183,7 @@ function Voucher() {
           <section className="flex flex-col gap-4" aria-labelledby="amount">
             <h2 id="amount" className="font-display text-2xl font-extrabold">Amount</h2>
             <div className="flex flex-wrap gap-2" role="radiogroup" aria-labelledby="amount">
-              {voucher.isPending && [0, 1, 2, 3].map((i) => <span key={i} className="skeleton h-12 w-24 rounded-full" />)}
+              {AsyncResult.isInitial(voucher.result) && [0, 1, 2, 3].map((i) => <span key={i} className="skeleton h-12 w-24 rounded-full" />)}
               {packages.map((p) => (
                 <button
                   key={p.value}
@@ -199,27 +197,27 @@ function Voucher() {
                     <motion.span layoutId="amount-current" className="absolute inset-0 rounded-full bg-ink" transition={{ type: "spring", stiffness: 420, damping: 34 }} />
                   )}
                   <span className="relative">
-                    {p.value} {voucher.data?.currency}
-                    {voucher.data?.currency !== "USD" && <span className="ml-1.5 font-medium opacity-70">{usd(p.priceMicroUsdc)}</span>}
+                    {p.value} {v?.currency}
+                    {v?.currency !== "USD" && <span className="ml-1.5 font-medium opacity-70">{usd(p.priceMicroUsdc)}</span>}
                   </span>
                 </button>
               ))}
-              {voucher.data?.tooSmall?.map((p) => (
+              {v?.tooSmall?.map((p) => (
                 <span
                   key={p.value}
                   title="Under the $0.50 minimum purchase"
                   className="flex h-12 items-center rounded-full border-[1.5px] border-dashed border-line px-5 font-semibold text-muted"
                 >
-                  {p.value} {voucher.data?.currency}
+                  {p.value} {v?.currency}
                 </span>
               ))}
             </div>
-            {!!voucher.data?.tooSmall?.length && (
+            {!!v?.tooSmall?.length && (
               <p className="text-sm text-muted">Dashed amounts are under our $0.50 minimum purchase, so they can't be bought here.</p>
             )}
-            {voucher.data?.packages.length === 0 && <p className="text-ink-soft">This card has no fixed amounts we can sell right now.</p>}
+            {v?.packages.length === 0 && <p className="text-ink-soft">This card has no fixed amounts we can sell right now.</p>}
             {asked !== null && value !== undefined && value !== asked && (
-              <p className="text-sm text-muted">The {asked} {voucher.data?.currency} in your link isn't sold right now, so {value} is chosen instead.</p>
+              <p className="text-sm text-muted">The {asked} {v?.currency} in your link isn't sold right now, so {value} is chosen instead.</p>
             )}
           </section>
 
@@ -232,11 +230,11 @@ function Voucher() {
             <ModePicker value={fellBack ? "normal" : mode} onChange={(m) => choose({ mode: m })} price={pkg?.priceMicroUsdc} savedDefault={account?.default_mode} />
           </section>
 
-          {(voucher.data?.howToRedeem || voucher.data?.terms) && (
+          {(v?.howToRedeem || v?.terms) && (
             <section className="flex flex-col gap-3" aria-labelledby="about">
               <h2 id="about" className="font-display text-2xl font-extrabold">Before you buy</h2>
-              {voucher.data.howToRedeem && <Details title="How to redeem"><RichText text={voucher.data.howToRedeem} /></Details>}
-              {voucher.data.terms && <Details title="Terms and validity"><RichText text={voucher.data.terms} list /></Details>}
+              {v.howToRedeem && <Details title="How to redeem"><RichText text={v.howToRedeem} /></Details>}
+              {v.terms && <Details title="Terms and validity"><RichText text={v.terms} list /></Details>}
             </section>
           )}
         </div>
@@ -245,47 +243,47 @@ function Voucher() {
           <AnimatePresence mode="wait" initial={false}>
             {live
               ? <PurchaseResult key="result" p={live} onAgain={() => (buy.reset(), setRound((r) => r + 1))} />
-              : buy.isPending || checkout.isPending
+              : buying || checkout.result.waiting
               ? <Buying key="buying" mode={shown?.mode ?? mode} name={look?.name ?? ""} value={value ?? ""} count={quantity} />
               : (
                 <motion.div key="receipt" exit={{ opacity: 0, scale: 0.97 }} transition={{ duration: 0.15 }}>
                   <Receipt
                     shown={first}
-                    exact={!!quote.data && (!many || !!cartQuote)}
+                    exact={!!q && (!many || !!cartQuote)}
                     info={shownInfo}
                     count={quantity}
                     total={many ? cartQuote && totals(cartQuote).pay : undefined}
                     copies={copies ?? (fellBack ? { line: { keys: [idempotencyKey] }, normal: true, belowMin: !!first && "belowMin" in first, plays: undefined } : undefined)}
-                    error={buy.error
-                      ? errorMessage(buy.error)
-                      : checkout.error
-                      ? errorMessage(checkout.error)
-                      : quote.error
-                      ? errorMessage(quote.error)
-                      : voucher.data && !value
+                    error={buy.result._tag === "Failure"
+                      ? errorMessage(failure(buy.result))
+                      : checkout.result._tag === "Failure"
+                      ? errorMessage(failure(checkout.result))
+                      : quote.result._tag === "Failure"
+                      ? errorMessage(failure(quote.result))
+                      : v && !value
                       ? "There's no amount of this card to buy right now."
                       // The shop's summary drew the card, but with no amount in the link there's nothing to price.
-                      : voucher.error && !value
-                      ? errorMessage(voucher.error)
+                      : voucherError && !value
+                      ? errorMessage(voucherError)
                       : undefined}
                     retry={value
-                      ? { run: () => void quote.refetch(), busy: quote.isFetching }
-                      : voucher.error
-                      ? { run: () => void voucher.refetch(), busy: voucher.isFetching }
+                      ? { run: quote.refresh, busy: quote.result.waiting }
+                      : voucherError
+                      ? { run: voucher.refresh, busy: voucher.result.waiting }
                       : undefined}
                   >
-                    {shown && look && (look.countryCode !== WORLDWIDE || voucher.data?.useBy) && (
+                    {shown && look && (look.countryCode !== WORLDWIDE || v?.useBy) && (
                       <ul className="flex flex-col gap-1.5 text-sm text-ink-soft">
                         {look.countryCode !== WORLDWIDE && (
                           <li className="flex items-center gap-2">
                             <span className="w-4 text-center" aria-hidden="true">{flag(look.countryCode)}</span>Works in {countryName(look.countryCode, look.countryName)} only
                           </li>
                         )}
-                        {voucher.data?.useBy && (
+                        {v?.useBy && (
                           // Bitrefill gives no date before an order: this is the last delivered card's, said as such.
                           <li className="flex items-center gap-2">
                             <CalendarClock size={16} className="text-muted" aria-hidden="true" />
-                            <span>Recent ones expire <span className="font-semibold text-ink">{new Date(voucher.data.useBy).toLocaleDateString(undefined, { dateStyle: "long" })}</span></span>
+                            <span>Recent ones expire <span className="font-semibold text-ink">{new Date(v.useBy).toLocaleDateString(undefined, { dateStyle: "long" })}</span></span>
                           </li>
                         )}
                       </ul>
@@ -302,14 +300,14 @@ function Voucher() {
                           need={cartQuote ? totals(cartQuote).pay : shown.maxPrice * quantity}
                           largest={cartQuote ? totals(cartQuote).largest : shown.maxPrice}
                           label={cartQuote && `Buy ${quantity} for ${usdUp(totals(cartQuote).pay)}`}
-                          onBuy={() => cartQuote && checkout.mutate(units.map((u, i) => ({ ...u, quote: cartQuote[i]! })))}
+                          onBuy={() => cartQuote && void checkout.run(units.map((u, i) => ({ ...u, quote: cartQuote[i]! })))}
                         />
                       )
                       : (
                         <BuyButton
                           need={shown.maxPrice}
                           label={served && `Buy for ${usdUp(served.maxPrice)}`}
-                          onBuy={() => served && buy.mutate(served)}
+                          onBuy={() => served && void buy.run(served)}
                         />
                       ))}
                     {shown && card && <AddToCart card={card} quantity={quantity} />}
@@ -319,7 +317,7 @@ function Voucher() {
           </AnimatePresence>
         </aside>
       </div>
-      {shown && !live && !buy.isPending && !checkout.isPending && (
+      {shown && !live && !buying && !checkout.result.waiting && (
         <JumpToBuy panel={panel} name={many ? `${quantity} × ${info.name}` : shownInfo.name} amount={many && cartQuote ? totals(cartQuote).pay : shown.maxPrice * quantity} />
       )}
     </div>
@@ -465,7 +463,7 @@ type Copies = { readonly line: { readonly keys: ReadonlyArray<string> }; readonl
  */
 export function CopiesNote({ priced: { line, normal, belowMin, plays } }: { priced: Copies }) {
   const many = line.keys.length > 1
-  const min = useProgram().data?.minLuckyCheckout
+  const min = dataOf(useProgram())?.minLuckyCheckout
   if (belowMin && min !== undefined) {
     return <p className="text-sm text-warn">Lucky cards play together from {usd(min)} a checkout, so {many ? "these are" : "this one is"} bought at the normal price. Add more Lucky cards to your cart to play.</p>
   }
@@ -516,8 +514,8 @@ function BuyAction({ need, largest = need, label, onBuy, onAdd }: {
 }) {
   const { accountId, account, accountError, refresh, token } = useSession()
   const actions = useWalletActions()
-  const shop = useShopStatus().data
-  const checkout = useCheckoutEmail(token).data
+  const shop = dataOf(useShopStatus())
+  const checkout = dataOf(useCheckoutEmail(token))
   const [raising, setRaising] = useState(false)
   if (shop && !shop.open) {
     if (shop.reason === "limit" && shop.reopensAt !== undefined) return <ReopensAt at={shop.reopensAt} />

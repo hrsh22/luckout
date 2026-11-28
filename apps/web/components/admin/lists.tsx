@@ -6,41 +6,49 @@ import { SignInCard } from "@/components/sign-in-card"
 import { NoPage } from "@/components/site-chrome"
 import { Button } from "@/components/ui/button"
 import { heldByAll, purchaseIdIn } from "@/lib/admin-lists"
-import { api, errorMessage } from "@/lib/api"
+import { errorMessage, failure } from "@/lib/api"
 import { explorer, explorerAccount } from "@/lib/chain"
 import { dollars, limitsText, usd, usdDown, usdUp } from "@/lib/format"
 import { modeName } from "@/lib/modes"
+import { dataOf, orIdle, readFamily } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { ADMIN_LIST_LIMIT, type AdminPurchase, type AdminUser } from "@luckout/api"
-import { useQuery } from "@tanstack/react-query"
+import { useAtomValue } from "@effect/atom-react"
+import type { AsyncResult, Atom } from "effect/reactivity"
+import { RegistryContext } from "@effect/atom-react"
 import { ArrowUpRight } from "lucide-react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
-import { type ReactNode, useState } from "react"
+import { type ReactNode, useContext, useState } from "react"
 
 // The admin's read-only Purchases and Users pages: a glance at who bought what and who holds what.
 // Same gate as the Control room: the server answers admins only, everyone else sees "No page here".
 
-/** `poll`: read again every 30 seconds. The users list doesn't: each load reads every listed customer's account from Solana. */
-function useAdminList<A>(key: ReadonlyArray<unknown>, f: (token: string) => Promise<A>, poll: boolean) {
+/** Read again every 30 seconds. */
+const purchases = readFamily(
+  (k: { token: string; account?: string | undefined; id?: string | undefined }) => (c) =>
+    c.admin.purchases({ query: { ...(k.account ? { account: k.account } : {}), ...(k.id ? { id: k.id } : {}) } }),
+  { every: () => 30_000, keys: { admin: [] } }
+)
+/** Not polled: each load reads every listed customer's account from Solana. */
+const users = readFamily((_token: string) => (c) => c.admin.users(), { keys: { admin: [] } })
+
+function useAdminList<A, E>(atom: (token: string) => Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
   const { accountId, token, ready } = useSession()
-  const q = useQuery({
-    queryKey: ["admin", ...key, token],
-    queryFn: () => f(token!),
-    enabled: !!token,
-    refetchInterval: poll ? 30_000 : false,
-    retry: false
-  })
+  const registry = useContext(RegistryContext)
+  const q = useAtomValue(orIdle(token && atom(token)))
+  const data = dataOf(q)
+  const error = failure(q)
   const gate = ready && !accountId
     ? <SignInCard title="Sign in to continue" body="Sign in with your admin account." />
-    : (q.error as { _tag?: string } | null)?._tag === "NotFound"
+    : (error as { _tag?: string } | undefined)?._tag === "NotFound"
     ? <NoPage />
-    : !q.data
-    ? q.error ? <p role="alert" className="font-medium text-bad">{errorMessage(q.error)}</p> : <div className="skeleton h-96 rounded-[1.75rem]" aria-busy="true" />
+    : !data
+    ? error ? <p role="alert" className="font-medium text-bad">{errorMessage(error)}</p> : <div className="skeleton h-96 rounded-[1.75rem]" aria-busy="true" />
     : undefined
   // A failed refresh leaves the last rows on screen, and says so.
-  const stale = q.data && q.error ? <LastFigures error={q.error} /> : undefined
-  return { data: q.data, gate, stale, refresh: () => void q.refetch(), refreshing: q.isFetching }
+  const stale = data && error ? <LastFigures error={error} /> : undefined
+  return { data, gate, stale, refresh: () => token && registry.refresh(atom(token)), refreshing: q.waiting }
 }
 
 function Page({ title, body, children }: { title: string; body: ReactNode; children: ReactNode }) {
@@ -93,8 +101,7 @@ export function AdminPurchases() {
   const [q, setQ] = useState("")
   // A whole purchase id is asked of the server, so one older than the loaded list is still found.
   const id = purchaseIdIn(q)
-  const { data, gate, stale } = useAdminList(["purchases", account, id], (token) =>
-    api((c) => c.admin.purchases({ query: { ...(account ? { account } : {}), ...(id ? { id } : {}) } }), token), true)
+  const { data, gate, stale } = useAdminList((token) => purchases({ token, account, id }))
   const shown = data?.filter((p) => matches(q, p.accountId, p.voucherName, stepLabel(p.step), modeName(p.mode), p.id)) ?? []
   // A full page may not be everything: say "latest", never "everything".
   const full = (data?.length ?? 0) >= ADMIN_LIST_LIMIT
@@ -162,7 +169,7 @@ function PurchaseRow({ p }: { p: AdminPurchase }) {
 export function AdminUsers() {
   // Loaded on open and on Refresh only: each load reads every listed customer's account from Solana, through the
   // same RPC that admits and settles purchases.
-  const { data, gate, stale, refresh, refreshing } = useAdminList(["users"], (token) => api((c) => c.admin.users(), token), false)
+  const { data, gate, stale, refresh, refreshing } = useAdminList(users)
   const [q, setQ] = useState("")
   const shown = data?.filter((u) => matches(q, u.accountId, u.telegram)) ?? []
   const held = heldByAll(data ?? [])

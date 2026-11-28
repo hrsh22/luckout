@@ -1,12 +1,12 @@
 "use client"
 
 import { GiftCard } from "@/components/gift-card"
-import { errorMessage } from "@/lib/api"
+import { errorMessage, failure } from "@/lib/api"
 import { COUNTRIES, countryName, flag } from "@/lib/countries"
 import { testnet } from "@/lib/site"
-import { browseKey, popularKey, rememberSummary, type ShopFilters, useBrowse, usePopular, viewedCards, voucherQuery } from "@/lib/queries"
+import { dataOf, type ShopFilters, useBrowse, usePopular, useRememberSummary, useWarmVoucher, viewedCards } from "@/lib/queries"
 import { CATEGORIES, type Category, type VoucherSummary } from "@luckout/api"
-import { useQueryClient } from "@tanstack/react-query"
+import { AsyncResult } from "effect/reactivity"
 import { Search, X } from "lucide-react"
 import { motion } from "motion/react"
 import Link from "next/link"
@@ -33,6 +33,12 @@ const shopUrl = (f: ShopFilters, everyCountry: boolean) => {
 }
 
 /**
+ * The visitor's own country, once the shop picked it for them in this tab: its list and popular cards are the ones
+ * read for "near", so choosing it, or coming back to it, asks for nothing again.
+ */
+let autoCountry: string | undefined
+
+/**
  * The catalog. A card only works in its own country, so until the customer picks one, the shop shows the
  * visitor's own (with cards for their region or worldwide), saying so; "All countries" is one choice away.
  */
@@ -52,8 +58,9 @@ export function Catalog() {
   const popularOn = !testnet && !filters.q
   // Until the customer picks a country (or every country), the list is for the visitor's own.
   const guessing = popularOn && !picked.current && !filters.country
-  const results = useBrowse(filters, guessing)
-  const items = results.data?.pages.flatMap((p) => p.items) ?? []
+  const asked = filters.country && filters.country === autoCountry ? { ...filters, country: "" } : filters
+  const results = useBrowse(asked, guessing || asked !== filters)
+  const items = results.pages.flatMap((p) => p.items)
 
   const update = (next: Partial<ShopFilters>) =>
     setFilters((f) => {
@@ -79,35 +86,31 @@ export function Catalog() {
 
   // More cards as the end of the list comes into view.
   const end = useRef<HTMLDivElement>(null)
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = results
+  const { hasNextPage, loadingMore, more } = results
   useEffect(() => {
     const el = end.current
     if (!el || !hasNextPage) return
     const seen = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage()
+      if (entries.some((e) => e.isIntersecting) && !loadingMore) more()
     }, { rootMargin: "600px" })
     seen.observe(el)
     return () => seen.disconnect()
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+  }, [hasNextPage, loadingMore, more])
 
   const filtered = !!(filters.q || filters.country || filters.category)
 
-  const popular = usePopular(filters, popularOn)
-  // Not isLoading: it depends on fetching, which differs between the server render and the first client one.
-  const popularPending = popularOn && popular.isPending
-  const popularItems = popular.data?.items ?? []
-  const near = popular.data?.country
-  // The visitor's own country, once known, unless they chose one (or every country) themselves. The list and the
-  // popular cards came back for it already, so they're kept as that country's: choosing it asks for nothing again.
-  const seen = results.data?.pages[0]?.country ?? near
-  const settled = !results.isPending && !results.isPlaceholderData && !popular.isPending && !popular.isPlaceholderData
-  const qc = useQueryClient()
+  const popular = usePopular(asked, popularOn)
+  // Not waiting: it differs between the server render and the first client one.
+  const popularPending = popularOn && AsyncResult.isInitial(popular.result)
+  const popularItems = dataOf(popular.result)?.items ?? []
+  const near = dataOf(popular.result)?.country
+  // The visitor's own country, once known, unless they chose one (or every country) themselves.
+  const seen = results.pages[0]?.country ?? near
+  const settled = !AsyncResult.isInitial(results.result) && !results.placeholder && !AsyncResult.isInitial(popular.result) && !popular.placeholder
   useEffect(() => {
     if (!guessing || !seen || !settled) return
     picked.current = true
-    const mine = { ...filters, country: seen }
-    if (results.data?.pages[0]?.country === seen) qc.setQueryData(browseKey(mine), results.data)
-    if (near === seen) qc.setQueryData(popularKey(mine), popular.data)
+    autoCountry = seen
     update({ country: seen })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seen, settled])
@@ -195,7 +198,7 @@ export function Catalog() {
               <Shelf
                 title={near ? `Popular in ${flag(near)} ${countryName(near)}` : "Popular worldwide"}
                 items={popularItems}
-                dim={popular.isPlaceholderData}
+                dim={popular.placeholder}
                 action={!filters.country && near && (
                   <button
                     type="button"
@@ -211,10 +214,10 @@ export function Catalog() {
         </>
       )}
 
-      {results.error && <p role="alert" className="font-medium text-bad">{errorMessage(results.error)}</p>}
+      {results.result._tag === "Failure" && <p role="alert" className="font-medium text-bad">{errorMessage(failure(results.result))}</p>}
 
-      <ul className={`grid grid-cols-2 gap-4 transition-opacity sm:grid-cols-3 lg:grid-cols-4 ${results.isPlaceholderData ? "opacity-60" : ""}`} aria-busy={results.isFetching}>
-        {results.isPending && Array.from({ length: 8 }, (_, i) => (
+      <ul className={`grid grid-cols-2 gap-4 transition-opacity sm:grid-cols-3 lg:grid-cols-4 ${results.placeholder ? "opacity-60" : ""}`} aria-busy={results.result.waiting}>
+        {AsyncResult.isInitial(results.result) && Array.from({ length: 8 }, (_, i) => (
           <li key={i} className="flex flex-col gap-3">
             <span className="skeleton aspect-[1.6] rounded-[1.25rem]" />
             <span className="skeleton h-4 w-2/3 rounded-full" />
@@ -223,7 +226,7 @@ export function Catalog() {
         {items.map((v, i) => <Tile key={v.id} v={v} index={i} />)}
       </ul>
 
-      {results.isSuccess && !results.isPlaceholderData && items.length === 0 && !hasNextPage && (
+      {results.result._tag === "Success" && !results.placeholder && items.length === 0 && !hasNextPage && (
         <div className="card flex flex-col items-start gap-3 p-8">
           <p className="font-display text-2xl font-extrabold">No cards match</p>
           <p className="text-ink-soft">
@@ -242,11 +245,11 @@ export function Catalog() {
         {hasNextPage && (
           <button
             type="button"
-            onClick={() => void fetchNextPage()}
-            disabled={isFetchingNextPage}
+            onClick={more}
+            disabled={loadingMore}
             className="h-11 rounded-full bg-white/80 px-6 text-sm font-semibold text-ink-soft shadow-card hover:text-ink disabled:opacity-60"
           >
-            {isFetchingNextPage ? "Loading more cards…" : "Show more cards"}
+            {loadingMore ? "Loading more cards…" : "Show more cards"}
           </button>
         )}
       </div>
@@ -282,8 +285,9 @@ function Shelf({ title, action, items, dim = false }: { title: string; action?: 
 }
 
 function Tile({ v, index, className }: { v: VoucherSummary; index: number; className?: string }) {
-  const qc = useQueryClient()
-  const warm = () => qc.prefetchQuery(voucherQuery(v.id))
+  const warmVoucher = useWarmVoucher()
+  const rememberSummary = useRememberSummary()
+  const warm = () => warmVoucher(v.id)
   return (
     <motion.li
       className={className}
@@ -293,7 +297,7 @@ function Tile({ v, index, className }: { v: VoucherSummary; index: number; class
     >
       <Link
         href={`/shop/${encodeURIComponent(v.id)}`}
-        onClick={() => rememberSummary(qc, v)}
+        onClick={() => rememberSummary(v)}
         onPointerEnter={warm}
         onFocus={warm}
         className="group flex flex-col gap-3 rounded-[1.25rem] outline-none"
