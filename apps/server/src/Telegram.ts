@@ -325,7 +325,7 @@ export const purchaseLines = (p: Purchase, web: string): Array<string> => {
     `${p.voucherName} ${p.value} is yours.`,
     !p.draw
       ? typeof p.mode === "object"
-        ? `You paid ${usdUp(p.maxPrice ?? paid)}. Your Draw is running on Solana; I'll message you its result in about half a minute.`
+        ? `You paid ${usdUp(p.maxPrice ?? paid)}. Your Draw is still running on Solana; I'll message you its result as soon as it's in.`
         : `You paid ${usdUp(paid)}.`
       : p.draw.cashback === 0
       ? `No cashback this time: you paid ${usdUp(paid)}.`
@@ -334,7 +334,7 @@ export const purchaseLines = (p: Purchase, web: string): Array<string> => {
     ...(r.other ? pieces(r.other) : []),
     r.link ? `Link: ${r.link}` : "",
     r.expires && !Number.isNaN(Date.parse(r.expires)) ? `Use it by ${dateText(r.expires)}.` : "",
-    p.draw && p.settleTx ? `Draw Proof: ${web}/draw/${p.settleTx}` : ""
+    p.draw?.proof ? `Draw Proof: ${web}/draw/${p.draw.proof.tx}?card=${p.draw.proof.card}` : ""
   ]
   return lines.filter(Boolean)
 }

@@ -17,7 +17,7 @@ permissions:
 jobs:
   apps:
     runs-on: ubuntu-latest
-    # The server's Solana tests run the program and ORAO's on LiteSVM: the program job builds and fetches them.
+    # The server's Solana tests run the program and MagicBlock's on LiteSVM: the program job builds and fetches them.
     needs: program
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -117,8 +117,8 @@ jobs:
       - run: cargo test --locked
         working-directory: contract/sandbox
 
-  # The Solana program (ADR-0015, programs/): unit tests, and LiteSVM tests that run it with ORAO's real VRF
-  # program and network state copied from mainnet (programs/fixtures.sh).
+  # The Solana program (ADR-0015, programs/): unit tests, and LiteSVM tests that run it with MagicBlock's real VRF
+  # program, queue and oracle account copied from mainnet (programs/fixtures.sh, ADR-0017).
   program:
     runs-on: ubuntu-latest
     defaults:
@@ -147,8 +147,9 @@ jobs:
           name: program-for-tests
           path: |
             programs/target/deploy/luckout.so
-            programs/luckout/tests/fixtures/orao_vrf.so
-            programs/luckout/tests/fixtures/orao_network_state.json
+            programs/luckout/tests/fixtures/magicblock_vrf.so
+            programs/luckout/tests/fixtures/magicblock_queue.json
+            programs/luckout/tests/fixtures/magicblock_oracle.json
           if-no-files-found: error
 
   # The program built reproducibly, in the image pinned by digest below, so anyone can rebuild it byte for byte

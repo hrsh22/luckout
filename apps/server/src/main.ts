@@ -16,7 +16,7 @@ import { Deposits, DepositsWebhook } from "./Deposits.ts"
 import { edge } from "./Edge.ts"
 import { McpRoute } from "./Mcp.ts"
 import { Monitor } from "./Monitor.ts"
-import { decodeEvents, type DrawEvent, filledRandomness, isSignature, maxCashback, ORAO_VRF } from "./Program.ts"
+import { decodeEvents, type DrawEvent, isSignature, maxCashback, VRF_PROGRAM } from "./Program.ts"
 import { Purchases } from "./Purchases.ts"
 import { Chain, checkKeys, Cluster, Solana } from "./Solana.ts"
 import { Sales } from "./Sales.ts"
@@ -58,35 +58,56 @@ const hex = (b: Uint8Array) => Buffer.from(b).toString("hex")
 const succeeded = (logs: ReadonlyArray<string> | undefined, line: string) => logs?.includes(line) === true
 
 /**
- * A Draw Proof (ADR-0005, ADR-0015): the Draws a `finish_draw` transaction recorded, each with ORAO's request as Solana
- * has it now (its value, the transaction that asked for it, and ORAO's oracles' transactions that filled it in) and its
- * Game Version's table. Undefined for a transaction Solana hasn't got, a failed one, or one with no Draw.
- * ponytail: looks at a request's newest 20 transactions; a request someone floods with others loses its links, not its value.
+ * A Draw Proof (ADR-0005, ADR-0017): the Draws a `finish_draw` transaction recorded, each with its request to MagicBlock
+ * (the account the answer was stored in, the VRF input our program kept, the transaction that asked) and MagicBlock's
+ * answer (its transaction, where its VRF program checked the proof, with the output and proof it carried), and its Game
+ * Version's table. Undefined for a transaction Solana hasn't got, a failed one, or one with no Draw.
+ * ponytail: looks at a Randomness account's newest 10 transactions; one someone floods with others loses its links, not its value.
  */
 export const readDrawProof = (signature: string) =>
   Effect.gen(function*() {
     const solana = yield* Solana
     const ran = yield* solana.landed(signature)
     // Only our program's own records count (Program.decodeEvents).
-    const draws = ran && !ran.error ? decodeEvents(ran.logs, ran.inner).filter((e) => e.name === "Draw").map((e) => e.data as unknown as DrawEvent) : []
+    const draws = ran && !ran.error ? decodeEvents(ran.logs, ran.inner).filter((e) => e.name === "Drawn").map((e) => e.data as unknown as DrawEvent) : []
     if (draws.length === 0) return undefined
     const { versions } = yield* solana.config
     const program = `Program ${solana.program.id.toBase58()} invoke [1]`
-    const orao = `Program ${ORAO_VRF.toBase58()} invoke`
+    const vrf = `Program ${VRF_PROGRAM.toBase58()} invoke [2]`
     // One request per settle, so a Checkout's Draws share one: each is read once.
-    const requests = yield* Effect.forEach(new Map(draws.map((d) => [d.request.toBase58(), d.request])), ([address, key]) =>
+    const requests = yield* Effect.forEach(new Map(draws.map((d) => [d.request.toBase58(), d])), ([address, d]) =>
       Effect.gen(function*() {
-        const account = yield* solana.account(key)
-        const value = account?.owner.equals(ORAO_VRF) ? filledRandomness(account.data) : undefined
-        const others = (yield* solana.signatures(key, 20)).filter((s) => s !== signature).reverse()
-        const txs = yield* Effect.forEach(others, (s) => Effect.map(solana.landed(s), (r) => ({ s, logs: r && !r.error ? r.logs : undefined })), { concurrency: 4 })
-        // Our settle or request_again calls ORAO; ORAO's oracles call it directly.
-        const asked = txs.find((t) => succeeded(t.logs, program) && succeeded(t.logs, `${orao} [2]`))
+        const found = yield* solana.vrfAnswer(d.request, d.input)
+        // Our settle or request_again, which asked MagicBlock for it and opened the account.
+        let requestedBy: string | undefined
+        for (const s of yield* solana.signatures(d.request, 10)) {
+          const t = s === signature || s === found?.signature ? undefined : yield* solana.landed(s)
+          const asked = t && !t.error && succeeded(t.logs, program) && succeeded(t.logs, vrf) &&
+            decodeEvents(t.logs, t.inner).some((e) => e.name === "DrawRequested" && Buffer.from(e.data.input as Uint8Array).equals(d.input))
+          if (asked) {
+            requestedBy = s
+            break
+          }
+        }
         return [address, {
           address,
-          value: value ? hex(value) : null,
-          ...(asked ? { requestedBy: asked.s } : {}),
-          filledBy: txs.filter((t) => succeeded(t.logs, `${orao} [1]`)).map((t) => t.s)
+          input: hex(d.input),
+          ...(requestedBy ? { requestedBy } : {}),
+          ...(found
+            ? {
+              answer: {
+                signature: found.signature,
+                oracle: found.answer.oracle.toBase58(),
+                input: hex(found.answer.input),
+                output: hex(found.answer.output),
+                proof: {
+                  commitmentBase: hex(found.answer.proof.commitmentBase),
+                  commitmentHash: hex(found.answer.proof.commitmentHash),
+                  scalar: hex(found.answer.proof.scalar)
+                }
+              }
+            }
+            : {})
         }] as const
       }), { concurrency: 2 }).pipe(Effect.map((entries) => new Map(entries)))
     return new DrawProof({

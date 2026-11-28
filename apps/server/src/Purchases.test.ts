@@ -21,7 +21,6 @@ import {
   decodeEvents,
   type DrawEvent,
   idl,
-  oraoRequest,
   type ProgramEvent,
   TOKEN_PROGRAM
 } from "./Program.ts"
@@ -30,13 +29,13 @@ import { Sales } from "./Sales.ts"
 import { Chain, type Outcome, type Refused, type Signed, type SignerName, Solana, SolanaUnavailable } from "./Solana.ts"
 import { fakeBitrefill, fakeBitrefillOAuth, solanaLayer, solanaWorld, type SolanaWorld } from "./testing.ts"
 
-// The purchase workflow end to end on an in-memory database and the real program on LiteSVM (ORAO's VRF program too),
-// with Bitrefill faked.
+// The purchase workflow end to end on an in-memory database and the real program on LiteSVM (MagicBlock's VRF program
+// and queue too, with its answers stood in for: testing.ts), with Bitrefill faked.
 process.env.REDEMPTION_KEY = "11".repeat(32)
 
 const USDC = 1_000_000
-/** What ORAO's oracles fill a request with. */
-const RANDOMNESS = Uint8Array.from({ length: 64 }, (_, i) => (i * 37 + 11) % 256)
+/** The VRF output MagicBlock's oracle answers with. */
+const OUTPUT = Uint8Array.from({ length: 32 }, (_, i) => (i * 37 + 11) % 256)
 /** Each Game Version's Risk Premium: with the world's reserve, a Lucky Buy plays its card's whole price at it, rounded up. */
 const PREMIUM_BPS = [1_000, 2_000, 5_000]
 
@@ -92,8 +91,10 @@ const world = (opts: {
   onOrder?: (sw: SolanaWorld, n: number) => void
   /** Runs as Bitrefill is asked for the `n`th time where an invoice's cards are: after its payment. */
   onDelivery?: (sw: SolanaWorld, n: number) => void
-  /** ORAO fills each request as soon as it's made; false leaves it to the test. */
-  autoFill?: boolean
+  /** MagicBlock answers each request as soon as it's made; false leaves it to the test. */
+  autoAnswer?: boolean
+  /** How long a buy waits for its Draws after delivery (ms); the server's 10 s unless set. */
+  drawWait?: number
   /** The chain's clock, in seconds after the real time (where it starts). */
   clock?: number
 } = {}) => {
@@ -179,11 +180,11 @@ const world = (opts: {
   const delays = new Map<string, number>()
   /** The program's events in every transaction the server sent and saw land. */
   const events: Array<ProgramEvent> = []
-  const autoFill = opts.autoFill ?? true
+  const autoAnswer = opts.autoAnswer ?? true
   const observe = (out: Outcome) => {
     for (const e of out.events) {
       events.push(e)
-      if (e.name === "DrawRequested" && autoFill) sw.fill(e.data.checkout as PublicKey, Number(e.data.round), RANDOMNESS)
+      if (e.name === "DrawRequested" && autoAnswer) sw.answer(e.data.checkout as PublicKey, Number(e.data.round), OUTPUT)
     }
     return out
   }
@@ -307,7 +308,8 @@ const world = (opts: {
       env: {
         ...(process.env as Record<string, string>),
         BITREFILL_REDIRECT_URI: "https://api.luckout.test/bitrefill/callback",
-        ...(opts.requestWait ? { PURCHASE_REQUEST_WAIT_MS: String(opts.requestWait) } : {})
+        ...(opts.requestWait ? { PURCHASE_REQUEST_WAIT_MS: String(opts.requestWait) } : {}),
+        ...(opts.drawWait ? { PURCHASE_DRAW_WAIT_MS: String(opts.drawWait) } : {})
       }
     })))
   )
@@ -353,7 +355,7 @@ const world = (opts: {
     admitted: () => events.filter((e) => e.name === "Admitted").flatMap((e) => e.data.cards as Array<ChainCard>),
     settles: () =>
       events.filter((e) => e.name === "Settled").map((e) => ({ delivered: [...(e.data.delivered as Buffer)], failed: [...(e.data.failed as Buffer)] })),
-    draws: () => events.filter((e) => e.name === "Draw").map((e) => e.data as unknown as DrawEvent),
+    draws: () => events.filter((e) => e.name === "Drawn").map((e) => e.data as unknown as DrawEvent),
     /** What each payment advanced from the Vault (ADR-0016). */
     advances: () => events.filter((e) => e.name === "Advanced").map((e) => Number(e.data.amount as bigint)),
     settledEvents: () => events.filter((e) => e.name === "Settled").map((e) => e.data)
@@ -522,26 +524,20 @@ test("a guest card is debited onchain, paid once from the Pay Wallet and deliver
   assert.deepEqual(r.seen.used, { orders: 1, day: 10_000_000, month: 10_000_000 }, "what the email has used of a guest's limits")
 })
 
-test("a 15-card Lucky cart is admitted, paid and settled as one; the buy answers with the codes, and its Draws finish once ORAO fills the request", async () => {
-  const w = world({ mode: { lucky: 1 }, real: true, guest: true, autoFill: false })
+test("a 15-card Lucky cart is admitted, paid and settled as one; the buy answers with the codes and every Draw's result together", async () => {
+  const w = world({ mode: { lucky: 1 }, real: true, guest: true })
   const r = await w.run(Effect.gen(function*() {
     yield* withEmail("alice@example.com", w.alice.id)
     const sql = yield* SqlClient.SqlClient
-    // ORAO hasn't filled the request yet: the buy still answers, every card delivered with its code, its Draw pending.
     const placed = yield* w.cart(keys(15))
     const [co] = yield* sql<{ step: string; address: string }>`SELECT step, address FROM checkouts`
-    const rounds = (yield* sql<{ round: number }>`SELECT round FROM purchases`).map((x) => x.round)
-    const before = w.draws().length
-    w.sw.fill(new PublicKey(co!.address), 0, RANDOMNESS)
-    yield* until(Effect.map(sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step = 'settled'`, ([x]) => x!.n === 15), "every Draw finished")
-    const rows = yield* sql<{ step: string; draw: { cashback: string; round: number } }>`SELECT step, draw FROM purchases ORDER BY position`
-    return { co: co!, rounds, before, placed, rows }
+    const rows = yield* sql<{ step: string; round: number; draw: { cashback: string; answer?: string; input: string } }>`
+      SELECT step, round, draw FROM purchases ORDER BY position`
+    return { co: co!, placed, rows }
   }))
-  assert.deepEqual(r.placed.map((p) => [p.status, !!p.redemption, !!p.draw]), Array(15).fill(["delivered", true, false]), "answered with the codes, before the Draws")
-  assert.equal(r.co.step, "draw", "settled, the checkout waits on its Draws")
-  assert.deepEqual(r.rounds, Array(15).fill(0), "one request for every card")
-  assert.equal(r.before, 0, "no Draw before ORAO filled it")
-  assert.deepEqual(r.rows.map((x) => x.step), Array(15).fill("settled"))
+  assert.deepEqual(r.placed.map((p) => [p.status, !!p.redemption, !!p.draw]), Array(15).fill(["delivered", true, true]), "answered with the codes and the results")
+  assert.equal(r.co.step, "done")
+  assert.deepEqual(r.rows.map((x) => [x.step, x.round]), Array(15).fill(["settled", 0]), "one request for every card")
   assert.equal(new Set(r.placed.map((p) => p.checkoutId)).size, 1, "one checkout")
   assert.deepEqual(w.calls, ["admit", "order:alice@example.com", "pay", "delivery:secret-token", "settle", "finish_draw"])
   assert.deepEqual(w.ordered, [15], "one invoice")
@@ -549,10 +545,38 @@ test("a 15-card Lucky cart is admitted, paid and settled as one; the buy answers
   assert.deepEqual(w.settles(), [{ delivered: Array.from({ length: 15 }, (_, i) => i), failed: [] }])
   const draws = w.draws()
   assert.equal(draws.length, 15)
-  r.rows.forEach((row, i) => assert.equal(row.draw.cashback, String(draws.find((d) => d.card === i)!.cashback), `card ${i}: the program's Draw`))
+  r.placed.forEach((p, i) => assert.equal(p.draw?.cashback, Number(draws.find((d) => d.card === i)!.cashback), `card ${i}: the program's Draw`))
+  for (const row of r.rows) {
+    assert.ok(row.draw.answer, "kept with MagicBlock's answer")
+    assert.equal(row.draw.input, hex(draws[0]!.input), "and the VRF input the program kept")
+  }
   const total = r.rows.reduce((s, row) => s + BigInt(row.draw.cashback), 0n)
   assert.equal(total, w.customer().cashback_received, "every Cashback reached the customer's Balance")
   assert.equal(w.checkout(r.co.address), undefined, "the Checkout account closed")
+  assert.equal(Effect.runSync(w.sw.chain.accounts([w.sw.program.randomness(new PublicKey(r.co.address), 0)]))[0], undefined, "and so did its Randomness account")
+})
+
+test("a Draw MagicBlock hasn't answered 10 s after delivery: the buy answers with the code and the Draw pending, and it finishes once the answer comes", async () => {
+  const w = world({ mode: { lucky: 1 }, autoAnswer: false, drawWait: 1_000 })
+  const r = await w.run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const started = Date.now()
+    const p = yield* w.buy()
+    const waited = Date.now() - started
+    const [co] = yield* sql<{ step: string; address: string }>`SELECT step, address FROM checkouts`
+    w.sw.answer(new PublicKey(co!.address), 0, OUTPUT)
+    yield* reconcilePass
+    yield* stepIs("settled")
+    return { p, waited, co: co!, after: yield* get(w.alice.id, p.id) }
+  }))
+  assert.equal(r.p.status, "delivered")
+  assert.ok(r.p.redemption, "the code came at once")
+  assert.equal(r.p.draw, undefined, "the Draw was still running")
+  assert.ok(r.waited >= 1_000, `it waited for the Draw first (${r.waited} ms)`)
+  assert.equal(r.co.step, "draw")
+  assert.equal(r.after.draw?.cashback, Number(w.draws()[0]!.cashback), "finished later, by the reconciler")
+  assert.ok(r.after.draw?.proof, "with its Draw Proof")
+  assert.match(w.notices.at(-1) ?? "", /Draw: /, "and Telegram hears its result")
 })
 
 test("an admission saved before a crash is resumed as signed; one whose blockhash expired is signed again under the same Checkout number", async () => {
@@ -623,54 +647,59 @@ test("an admission the program refuses leaves every card rejected with the progr
   assert.equal(balanceOf(lucky), 500 * USDC)
 })
 
-test("a request ORAO hasn't filled after an hour is asked again, and its Draw finishes on the new round", async () => {
-  // Bought an hour ago by the chain's clock.
-  const w = world({ mode: { lucky: 1 }, autoFill: false, clock: -3_660 })
+test("a request MagicBlock never answered is asked again once their queue lets it go, and its Draw finishes on the new round", async () => {
+  // Bought over two minutes ago by our clock, so the server already asks again; MagicBlock's queue lets the request
+  // go only once two minutes have passed on the chain's clock too.
+  const w = world({ mode: { lucky: 1 }, autoAnswer: false, clock: -200, drawWait: 5_000 })
   const r = await w.run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const buying = yield* Effect.forkChild(w.buy())
     yield* stepIs("drawing")
     const [co] = yield* sql<{ address: string }>`SELECT address FROM checkouts`
     const address = new PublicKey(co!.address)
-    // The hour passes on the chain too (the server may already have asked, too early for the program).
-    w.sw.warp(3_600)
+    yield* Effect.sleep("600 millis")
+    const early = w.checkout(address)!.rounds
+    w.sw.warp(130)
     w.sw.expire()
     yield* until(Effect.sync(() => w.checkout(address)?.rounds === 2), "a second request")
     const moved = w.checkout(address)!.cards[0]!.round
-    w.sw.fill(address, 1, RANDOMNESS)
-    // The buy answered once the card was delivered; its Draw finishes after.
+    w.sw.answer(address, 1, OUTPUT)
     const p = yield* Fiber.join(buying)
     yield* stepIs("settled")
     const [row] = yield* sql<{ step: string; draw: { round: number; request: string } }>`SELECT step, draw FROM purchases`
-    return { address, moved, p, row: row! }
+    return { address, early, moved, p, row: row! }
   }))
+  assert.equal(r.early, 1, "not while MagicBlock could still answer")
   assert.equal(r.moved, 1, "the card moved to the new request")
   assert.equal(r.p.status, "delivered")
+  assert.ok(r.p.draw, "the buy waited for the new request's answer")
   assert.equal(r.row.step, "settled")
   assert.equal(r.row.draw.round, 1)
-  assert.equal(r.row.draw.request, oraoRequest(r.address, 1).toBase58())
+  assert.equal(r.row.draw.request, w.sw.program.randomness(r.address, 1).toBase58())
   assert.ok(w.calls.includes("request_again"))
   assert.equal(w.alerts.filter((a) => /asked again/.test(a)).length, 1, "one alert, for the request that went through")
   assert.equal(w.checkout(r.address), undefined)
 })
 
 test("a Draw someone else finished first is recorded from their transaction, with its proof", async () => {
-  const w = world({ mode: { lucky: 1 }, autoFill: false })
+  const w = world({ mode: { lucky: 1 }, autoAnswer: false, drawWait: 1_000 })
   const r = await w.run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const buying = yield* Effect.forkChild(w.buy())
     yield* stepIs("drawing")
     const [co] = yield* sql<{ address: string }>`SELECT address FROM checkouts`
     const address = new PublicKey(co!.address)
-    w.sw.fill(address, 0, RANDOMNESS)
-    // Anyone may finish a Draw: someone does, before the server's next look. The Checkout closes with it.
+    // Anyone may finish a Draw: once MagicBlock has answered, someone does, before the server's next look. The Checkout
+    // closes with it.
     const { program } = w.sw
+    w.sw.answer(address, 0, OUTPUT)
     const finish = w.sw.send([
       program.instruction("finish_draw", {
         config: program.config,
         customer: program.customer(w.alice.wallet.publicKey),
         checkout: address,
-        randomness: oraoRequest(address, 0),
+        randomness: program.randomness(address, 0),
+        randomness_payer: w.sw.feePayer.publicKey,
         checkout_payer: w.checkout(address)!.payer,
         event_authority: program.eventAuthority,
         program: program.id
@@ -684,7 +713,7 @@ test("a Draw someone else finished first is recorded from their transaction, wit
     return { address, finish, p, row: row! }
   }))
   const ran = Effect.runSync(w.sw.chain.landed(r.finish))!
-  const theirs = decodeEvents(ran.logs, ran.inner).find((e) => e.name === "Draw")!.data as unknown as DrawEvent
+  const theirs = decodeEvents(ran.logs, ran.inner).find((e) => e.name === "Drawn")!.data as unknown as DrawEvent
   assert.equal(w.checkout(r.address), undefined, "their transaction closed the Checkout")
   assert.equal(r.p.status, "delivered")
   assert.equal(r.row.step, "settled")
@@ -1301,6 +1330,8 @@ test("Lucky cards playing less than the smallest Lucky Checkout together are quo
   const w = world({ mode: { lucky: 1 }, price: SMALL })
   const p = w.sw.program
   const r = await w.run(Effect.gen(function*() {
+    // Any Lucky card plays at the program's first setting (0.5 USDC); the owner raises it here.
+    yield* setMin(w, 2_500_000)
     const one = { ...(yield* Purchases.use((s) => s.quote("test-card", "10", 1))) }
     const carts = yield* Effect.forEach([1, 2, 3], quoteOf)
     // Sent as a client that never read the quote would send them: Classic, at the Classic price.

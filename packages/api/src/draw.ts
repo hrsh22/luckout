@@ -1,4 +1,4 @@
-// Draw Proof (ADR-0005, ADR-0015): recompute a card's Draw from ORAO's randomness, the card's place in its Checkout and
+// Draw Proof (ADR-0005, ADR-0017): recompute a card's Draw from MagicBlock's value, the card's place in its Checkout and
 // the immutable Game Version table. The web app runs it in the browser; the server's MCP verify_draw tool runs the same
 // code. Mirrors card_random / roll_from_random / final_bps_for_roll / final_price in the program's game.rs.
 
@@ -47,8 +47,8 @@ export const plainly = (value: string, unit: NonNullable<Check["unit"]>) =>
     : `$${(Number(value) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`
 
 /**
- * One card's Draw as the Solana program records it (ADR-0015): byte fields as hex, amounts as integer strings.
- * `randomness` is ORAO's filled-in value (64 bytes).
+ * One card's Draw as the Solana program records it (ADR-0017): byte fields as hex, amounts as integer strings.
+ * `randomness` is MagicBlock's value (32 bytes): sha256 of its VRF output.
  */
 export interface CardDraw {
   card: number
@@ -64,13 +64,10 @@ export interface CardDraw {
   cashback: string
 }
 
-/** sha256(ORAO's value ‖ the card's index as one byte), as the program's `card_random`. */
-export async function cardRandom(randomnessHex: string, card: number): Promise<string> {
-  const input = new Uint8Array(65)
-  input.set(unhex(randomnessHex))
-  input[64] = card
-  return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", input)))
-}
+export const sha256 = async (bytes: BufferSource) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)))
+
+/** sha256(MagicBlock's value ‖ the card's index as one byte), as the program's `card_random`. */
+export const cardRandom = (randomnessHex: string, card: number) => sha256(Uint8Array.from([...unhex(randomnessHex), card]))
 
 /** Every step of a card's Draw on Solana recomputed and compared with what the program recorded. */
 export async function verifyCard(e: CardDraw, version: GameVersion): Promise<Array<Check>> {

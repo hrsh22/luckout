@@ -33,7 +33,10 @@ import {
   type Program,
   type ProgramEvent,
   programAt,
-  programError
+  programError,
+  type Randomness,
+  type VrfAnswer,
+  vrfAnswerOf
 } from "./Program.ts"
 
 /** The program refused the transaction; nothing changed onchain. `name` is its error's name, when it's one of ours. */
@@ -59,6 +62,8 @@ export interface Ran {
   readonly logs: ReadonlyArray<string>
   /** Data of the inner instructions our program called itself with: `emit_cpi!` events. */
   readonly inner: ReadonlyArray<Uint8Array>
+  /** Its own instructions, as sent (only those the RPC leaves undecoded): MagicBlock's answer is one (ADR-0017). */
+  readonly outer?: ReadonlyArray<{ readonly program: PublicKey; readonly accounts: ReadonlyArray<PublicKey>; readonly data: Uint8Array }>
   readonly returnData: Buffer | undefined
   readonly units: number | undefined
   /** When it landed (Unix seconds), if the chain dates it. */
@@ -143,6 +148,9 @@ export class Chain extends Context.Service<Chain, {
                   error: tx.meta?.err ? txError(tx.meta.err) : undefined,
                   logs: tx.meta?.logMessages ?? [],
                   inner: (tx.meta?.innerInstructions ?? []).flatMap((g) => g.instructions.filter(ours).map((ix) => base58.decode(ix.data))),
+                  outer: tx.transaction.message.instructions.flatMap((ix) =>
+                    "data" in ix ? [{ program: ix.programId, accounts: ix.accounts, data: base58.decode(ix.data) }] : []
+                  ),
                   returnData: undefined,
                   units: tx.meta?.computeUnitsConsumed,
                   time: tx.blockTime ?? undefined
@@ -242,6 +250,16 @@ export class Solana extends Context.Service<Solana, {
   readonly config: Effect.Effect<ProgramConfig, SolanaUnavailable>
   customer(wallet: PublicKey): Effect.Effect<Customer | undefined, SolanaUnavailable>
   checkout(address: PublicKey): Effect.Effect<Checkout | undefined, SolanaUnavailable>
+  /** A round's Randomness account (ADR-0017), while it's open. */
+  randomness(address: PublicKey): Effect.Effect<Randomness | undefined, SolanaUnavailable>
+  /**
+   * MagicBlock's transaction that answered `input`, the request stored at a Randomness account: among the newest 10 that
+   * touched it, the one whose call to MagicBlock's program for that input landed. It carries the output and proof.
+   */
+  vrfAnswer(
+    randomness: PublicKey,
+    input: Uint8Array
+  ): Effect.Effect<{ readonly signature: string; readonly answer: VrfAnswer } | undefined, SolanaUnavailable>
   /** Runs instructions without sending them, paid by the fee payer: quotes. */
   simulate(ixs: ReadonlyArray<TransactionInstruction>): Effect.Effect<Outcome, ProgramRejected | SolanaUnavailable>
   /** Signs with the fee payer and `signers`, lets `persist` save it, sends it and waits until it lands. */
@@ -293,7 +311,7 @@ export class Solana extends Context.Service<Solana, {
       const bind = (message: Buffer) => createHmac("sha256", prepareSecret).update(message).digest("base64url")
 
       const account = (key: PublicKey) => chain.accounts([key]).pipe(Effect.map((a) => a[0]))
-      const decoded = <T>(name: "Config" | "Customer" | "Checkout", key: PublicKey) =>
+      const decoded = <T>(name: "Config" | "Customer" | "Checkout" | "Randomness", key: PublicKey) =>
         account(key).pipe(Effect.map((a) => (a && a.owner.equals(program.id) && a.data.length > 0 ? decodeAccount<T>(name, a.data) : undefined)))
 
       const need = <A>(key: A | undefined, name: string) =>
@@ -433,6 +451,16 @@ export class Solana extends Context.Service<Solana, {
         ),
         customer: (wallet) => decoded<Customer>("Customer", program.customer(wallet)),
         checkout: (address) => decoded<Checkout>("Checkout", address),
+        randomness: (address) => decoded<Randomness>("Randomness", address),
+        vrfAnswer: (randomness, input) =>
+          Effect.gen(function*() {
+            for (const signature of yield* chain.signatures(randomness, 10)) {
+              const ran = yield* chain.landed(signature)
+              const answer = ran && !ran.error ? ran.outer?.map(vrfAnswerOf).find((a) => a?.input.equals(input)) : undefined
+              if (answer) return { signature, answer }
+            }
+            return undefined
+          }),
         simulate: (ixs) =>
           Effect.gen(function*() {
             const { tx } = yield* build(ixs, [])
