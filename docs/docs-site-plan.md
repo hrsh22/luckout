@@ -97,7 +97,7 @@ URLs under `/docs`, with no chain names in the slugs, so the URLs survive the mo
 - **`llms.txt`.**
 - **Your step:** add `https://www.luckout.wtf/sitemap.xml` in Google Search Console, and verify the domain there first if it isn't verified yet.
 
-**At the Solana cutover:** rewrite the pages marked "Yes" above, as listed in `docs/solana-migration.md` Phase 3 (the web app). The URLs stay the same.
+**At the Solana cutover:** rewrite the pages marked "Yes" above, as listed in `docs/solana-migration.md` Phase 3 (the web app). The URLs stay the same. Done 2026-11-29: every page rewritten for Solana and Privy, and cut by about 40%.
 
 ## Left out until needed
 

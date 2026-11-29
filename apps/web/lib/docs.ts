@@ -25,43 +25,43 @@ export const DOCS: ReadonlyArray<Doc> = [
   {
     slug: "sign-in",
     title: "Create your account",
-    description: "Sign in with a NEAR, EVM or Solana wallet, pick your default mode, and give the email your cards are sent to. It takes a minute.",
+    description: "Sign in with email, Google, Telegram or a Solana wallet, pick your default mode, and give the email your cards are sent to.",
     section: "Start"
   },
   {
     slug: "add-funds",
     title: "Add funds",
-    description: "Add USDC to your Luckout balance from the wallet you signed in with, from another chain or an exchange, or with ORE.",
+    description: "Add USDC to your balance at your own Solana Deposit Address, from another chain or an exchange, or with ORE or USDT on Solana.",
     section: "Start"
   },
   {
     slug: "add-funds/other-chains",
     title: "From another chain",
-    description: "Send USDC, USDT, ETH, BTC, SOL or wNEAR from eight chains or an exchange, and it lands in your Luckout balance as USDC.",
+    description: "Send USDC, USDT, ETH, BTC or SOL from nine chains or an exchange, and it lands in your Luckout balance as USDC.",
     section: "Start"
   },
   {
     slug: "add-funds/ore",
     title: "Pay with ORE",
-    description: "Pay for a Top-Up in ORE from a Solana wallet: one swap you approve turns it into the USDC your Luckout balance needs.",
+    description: "Send ORE or USDT on Solana to your Deposit Address, and one tap swaps it to USDC and moves it into your Luckout balance.",
     section: "Start"
   },
   {
     slug: "buy",
     title: "Buy a card",
-    description: "Find a card for your country, choose an amount and a mode, and buy it from your balance. The code usually arrives within a minute.",
+    description: "Find a card for your country, choose an amount and a mode, and pay from your balance. The code usually arrives within a minute.",
     section: "Buying"
   },
   {
     slug: "buy/cart",
     title: "The Cart",
-    description: "Put up to 15 cards in one Cart and pay once. Each card stays its own purchase, with its own Draw and its own refund.",
+    description: "Put up to 15 cards in one Cart and pay once. Each card keeps its own code, Draw and refund.",
     section: "Buying"
   },
   {
     slug: "buy/your-cards",
     title: "Your cards and codes",
-    description: "Where your codes show, what each purchase status means, the date to use a card by, and marking a card as used.",
+    description: "Where your codes show, what each purchase status means, and how to mark a card as used.",
     section: "Buying"
   },
   {
@@ -85,19 +85,19 @@ export const DOCS: ReadonlyArray<Doc> = [
   {
     slug: "balance",
     title: "Your balance",
-    description: "Where your USDC is held, how to withdraw it to your wallet or another chain, and the network fees Luckout pays for you.",
+    description: "Where your USDC is held, how to withdraw it to any Solana address, and why you never need SOL for fees.",
     section: "Your money"
   },
   {
     slug: "limits",
     title: "Limits",
-    description: "The spending limits you set for your own balance, the daily and monthly limits on each email your cards go to, and how to raise them.",
+    description: "The spending limits you set on your balance, the per-email limits on each card, and how to raise them.",
     section: "Your money"
   },
   {
     slug: "refunds",
     title: "Refunds and Reclaim",
-    description: "What happens to your money when a card can't be delivered, how to reclaim a stuck purchase, and where Top-Up refunds go.",
+    description: "What happens when a card can't be delivered, how to reclaim a stuck purchase, and where Top-Up refunds go.",
     section: "Your money"
   },
   {
