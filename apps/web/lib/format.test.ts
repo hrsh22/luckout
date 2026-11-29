@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { backText, cartCents, centsUp, dollars, limitsText, receivedAmount, safeLink, shownOutcomes, tokenAmount, toMicro, toYocto, typedAmount, usd, usdDown, usdUp } from "./format.ts"
+import { backText, cartCents, centsUp, dollars, limitsText, receivedAmount, safeLink, shownOutcomes, tokenAmount, toMicro, typedAmount, usd, usdDown, usdUp } from "./format.ts"
 import { type ModeInfo, MODES, pricedOutcomes, simpleQuote } from "./modes.ts"
 
 test("token amounts read at a sensible precision, rounded the safe way", () => {
@@ -92,18 +92,6 @@ test("a typed amount keeps a decimal comma as the decimal point, and never guess
   }
   assert.equal(toMicro(typedAmount("12,5")), 12_500_000)
   assert.equal(toMicro(typedAmount("50,00")), 50_000_000)
-})
-
-test("NEAR typed by an admin becomes exact yoctoNEAR, and anything else is refused", () => {
-  assert.equal(toYocto("1"), 10n ** 24n)
-  assert.equal(toYocto("1.5"), 15n * 10n ** 23n)
-  assert.equal(toYocto("0.000000000000000000000001"), 1n, "one yoctoNEAR: 24 decimals are exact")
-  assert.equal(toYocto(" 2 "), 2n * 10n ** 24n)
-  assert.equal(toYocto("1."), 10n ** 24n)
-  assert.equal(toYocto("1.1234567890123456789012345"), undefined, "25 or more decimals can't be sent exactly")
-  assert.equal(toYocto("0.0000000000000000000000001"), undefined)
-  for (const bad of ["", ".5", "1,5", "1.2.3", "-1", "abc"]) assert.equal(toYocto(bad), undefined, bad)
-  assert.equal(toYocto("12345678901234567890"), 12345678901234567890n * 10n ** 24n, "no floating point, however large")
 })
 
 const [, lite, classic, jackpot] = MODES as [ModeInfo, ModeInfo, ModeInfo, ModeInfo]

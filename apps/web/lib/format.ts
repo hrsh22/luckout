@@ -111,12 +111,6 @@ export const typedAmount = (typed: string) => {
   const kept = typed.replace(/[\u066B\uFF0C]/g, ",").replace(/[^\d.,]/g, "")
   return /^[^.,]*,[^.,]*$/.test(kept) ? kept.replace(",", ".") : kept
 }
-const YOCTO = 10n ** 24n
-/** "1.5" NEAR → yoctoNEAR, without floating point; undefined if it isn't an amount. */
-export const toYocto = (near: string) => {
-  const m = /^(\d+)(?:\.(\d{0,24}))?$/.exec(near.trim())
-  return m ? BigInt(m[1]!) * YOCTO + BigInt((m[2] ?? "").padEnd(24, "0")) : undefined
-}
 /** micro-USDC → "5.555555" for an amount field: exact, trailing zeros trimmed, so toMicro(dollars(m)) === m. */
 export const dollars = (micro: number) => {
   const s = String(micro).padStart(7, "0")
