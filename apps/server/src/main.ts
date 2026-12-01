@@ -14,6 +14,7 @@ import { Connect } from "./Connect.ts"
 import { DbLive } from "./Db.ts"
 import { Deposits, DepositsWebhook } from "./Deposits.ts"
 import { edge } from "./Edge.ts"
+import { GuestClient } from "./GuestClient.ts"
 import { McpRoute } from "./Mcp.ts"
 import { Monitor } from "./Monitor.ts"
 import { decodeEvents, type DrawEvent, isSignature, maxCashback, VRF_PROGRAM } from "./Program.ts"
@@ -386,7 +387,10 @@ const Services = Layer.mergeAll(Telegram.layer, Monitor, Admin.layer).pipe(
   Layer.provideMerge(Layer.mergeAll(Auth.layer, Purchases.layer, Deposits.layer)),
   // Swap builds on Solana (prepare, simulate), as Deposits does, which prices a new USDC account at Swap's SOL price.
   Layer.provideMerge(Layer.mergeAll(Sales.layer, Connect.layer, Swap.layer)),
-  Layer.provideMerge(Layer.mergeAll(Bitrefill.layer, Solana.layer.pipe(Layer.provide(Chain.layer)), OneClick.layer, Alerts.layer, Verifier.layer)),
+  Layer.provideMerge(Layer.mergeAll(Bitrefill.layer, Solana.layer.pipe(Layer.provide(Chain.layer)), OneClick.layer, Verifier.layer)),
+  // Bitrefill buys and prices with the newest guest client, and Connect refreshes each Connection with its own.
+  Layer.provideMerge(GuestClient.layer),
+  Layer.provideMerge(Alerts.layer),
   Layer.provideMerge(DbLive)
 )
 
@@ -405,7 +409,8 @@ const MAINNET_REQUIRES = [
   "SOLANA_PAY_WALLET_SECRET_KEY",
   // Sign-in (ADR-0015).
   "PRIVY_APP_ID",
-  // The key only reads the catalog and prices; orders go through the guest client (ADR-0012).
+  // The key only reads the catalog and prices; orders go through the guest client (ADR-0012), which these seed: it renews
+  // itself from then on (GuestClient.ts).
   "BITREFILL_API_KEY",
   "BITREFILL_CLIENT_ID",
   "BITREFILL_CLIENT_SECRET",

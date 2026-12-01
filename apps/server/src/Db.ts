@@ -466,6 +466,14 @@ export const migrationSteps = {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE checkouts ADD COLUMN bitrefill JSONB, ADD COLUMN bitrefill_said TEXT[] NOT NULL DEFAULT '{}',
                ADD COLUMN bitrefill_refunded_at TIMESTAMPTZ, ADD COLUMN refund_short BIGINT`
+  }),
+  // Each Bitrefill Connection is refreshed with the guest client it was made under, until that client lapses
+  // (GuestClient.ts). Those made before were all made under the .env's client, the first seed.
+  "0039_connection_client": Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const seed = yield* Config.option(Config.String("BITREFILL_CLIENT_ID"))
+    yield* sql`ALTER TABLE bitrefill_connections ADD COLUMN client_id TEXT`
+    if (Option.isSome(seed)) yield* sql`UPDATE bitrefill_connections SET client_id = ${seed.value}`
   })
 }
 const migrations = Migrator.fromRecord(migrationSteps)

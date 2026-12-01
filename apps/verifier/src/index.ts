@@ -2,22 +2,33 @@
  * The verifier (ADR-0018), as a Cloudflare Worker: it holds the verifier's key, off our VM, and answers the server's
  * POST /cosign with its signature on one prepared transaction, once `check` passes. A refusal goes to the admins'
  * Telegram chat from here, so a server that was broken into can't hide it. VERIFIER_TOKEN only keeps strangers out:
- * what keeps money safe is the checks, which read Bitrefill and the chain for themselves.
+ * what keeps money safe is the checks, which read Bitrefill and the chain for themselves. A daily Cron Trigger renews
+ * its own Bitrefill guest client before the secret's 90 days run out.
  */
 import { decode as decodeToon } from "@toon-format/toon"
 import { base58, check, type Invoice, type Io, Refusal, Refused, type RpcTransaction, Unavailable, usdc } from "./check.ts"
 
+/** The little of Workers KV we use. */
+export interface Kv {
+  get(key: string, type: "json"): Promise<unknown>
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>
+}
+
 export interface Env {
-  /** This environment's program. */
+  /** This environment's program, and the name our Bitrefill client registers under. */
   readonly PROGRAM_ID: string
-  /** Secrets (deploy/README.md): the verifier's key (base58, 64 bytes), the server's token, a paid RPC, our own Bitrefill guest client, the admins' bot. */
+  readonly BITREFILL_CLIENT_NAME: string
+  /** Where our current Bitrefill client lives (wrangler.jsonc). */
+  readonly BITREFILL: Kv
+  /** Secrets (deploy/README.md): the verifier's key (base58, 64 bytes), the server's token, a paid RPC, the admins' bot. */
   readonly VERIFIER_SECRET_KEY: string
   readonly VERIFIER_TOKEN: string
   readonly SOLANA_RPC_URL: string
-  readonly BITREFILL_CLIENT_ID: string
-  readonly BITREFILL_CLIENT_SECRET: string
   readonly TELEGRAM_BOT_TOKEN: string
   readonly ALERT_TELEGRAM_CHAT_ID: string
+  /** Only the first seed of our Bitrefill guest client, while KV holds none. */
+  readonly BITREFILL_CLIENT_ID?: string
+  readonly BITREFILL_CLIENT_SECRET?: string
 }
 interface Ctx { waitUntil(p: Promise<unknown>): void }
 
@@ -66,6 +77,93 @@ export const toolAnswer = (body: string): unknown => {
   }
 }
 
+/**
+ * Our Bitrefill guest client. Its secret lapses after 90 days and can't be renewed in place, so renewing is registering a
+ * new one. `expiresAt`: the secret's end, in seconds since 1970 (0: it never ends); unknown for the seed.
+ */
+export interface Client { readonly id: string; readonly secret: string; readonly expiresAt?: number }
+const CLIENT = "bitrefill-client"
+/** Set for an hour by each try, so a Bitrefill outage can't set off a registration on every request. */
+const TRIED = "bitrefill-renewal-tried"
+/** A client with this little left (in seconds) is renewed by the daily check. */
+export const RENEW_AHEAD = 14 * 86_400
+
+/** The client in KV, or, until there is one, the secrets that seed it. */
+export const currentClient = async (env: Env): Promise<Client> =>
+  (await env.BITREFILL.get(CLIENT, "json") as Client | null) ?? { id: env.BITREFILL_CLIENT_ID ?? "", secret: env.BITREFILL_CLIENT_SECRET ?? "" }
+
+const lasts = (c: Client) =>
+  c.expiresAt === undefined ? "until a day we don't know" : c.expiresAt === 0 ? "for good" : `until ${new Date(c.expiresAt * 1000).toISOString().slice(0, 10)}`
+
+/** A guest login (6 hours) with `c`; "invalid_client" once Bitrefill no longer takes it. */
+const tokenFor = async (c: Client) => {
+  const res = await fetch(`${BITREFILL}/oauth/mcp/token`, {
+    method: "POST",
+    body: new URLSearchParams({ grant_type: "client_credentials", client_id: c.id, client_secret: c.secret, scope: "mcp", resource: MCP }),
+    signal: AbortSignal.timeout(10_000)
+  }).catch((e) => {
+    throw new Unavailable(`Bitrefill's login didn't answer (${e?.name})`)
+  })
+  if (res.ok) return await res.json() as { access_token: string; expires_in: number }
+  if ((await res.json().catch(() => ({})) as { error?: unknown }).error === "invalid_client") return "invalid_client" as const
+  throw new Unavailable(`Bitrefill's login failed: HTTP ${res.status}`)
+}
+
+/**
+ * Registers a new client, checks it logs in, then keeps it in KV, and tells the admins either way. At most one try an
+ * hour. The old client still works until its own end, so two runs racing only leave one unused client behind.
+ */
+export const renew = async (env: Env, why: string): Promise<Client> => {
+  const old = await currentClient(env)
+  if (await env.BITREFILL.get(TRIED, "json") !== null) throw new Unavailable(`renewing our Bitrefill client was tried within the hour (${why})`)
+  await env.BITREFILL.put(TRIED, JSON.stringify(Date.now()), { expirationTtl: 3_600 })
+  const where = env.PROGRAM_ID.slice(0, 4)
+  try {
+    const res = await fetch(`${BITREFILL}/oauth/mcp/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      // The exact request Bitrefill took for our first client (2026-12-01): no callback, as an empty list.
+      body: JSON.stringify({ client_name: env.BITREFILL_CLIENT_NAME, grant_types: ["client_credentials"], token_endpoint_auth_method: "client_secret_post", redirect_uris: [] }),
+      signal: AbortSignal.timeout(10_000)
+    }).catch((e) => {
+      throw new Unavailable(`Bitrefill's registration didn't answer (${e?.name})`)
+    })
+    // Never the reply itself in a message: it holds the secret.
+    const r = await res.json().catch(() => ({})) as { client_id?: unknown; client_secret?: unknown; client_secret_expires_at?: unknown; error?: unknown }
+    if (!res.ok || typeof r.client_id !== "string" || typeof r.client_secret !== "string" || typeof r.client_secret_expires_at !== "number") {
+      throw new Unavailable(`Bitrefill's registration failed: HTTP ${res.status}${typeof r.error === "string" ? ` ${r.error.slice(0, 60)}` : ""}`)
+    }
+    const next: Client = { id: r.client_id, secret: r.client_secret, expiresAt: r.client_secret_expires_at }
+    if (await tokenFor(next) === "invalid_client") throw new Unavailable("Bitrefill refused the new client's login")
+    await env.BITREFILL.put(CLIENT, JSON.stringify(next))
+    await alert(env, `🔑 Luckout verifier [${where}]: renewed its Bitrefill login (${why}); the new one lasts ${lasts(next)}.`)
+    return next
+  } catch (e) {
+    await alert(env, `⚠️ Luckout verifier [${where}]: couldn't renew its Bitrefill login (${why}): ${e instanceof Unavailable ? e.message : "it failed"}. ` +
+      `The current one lasts ${lasts(old)}; it tries again tomorrow (deploy/RUNBOOK.md).`)
+    throw e
+  }
+}
+
+/** A guest login with our client. One Bitrefill refuses (its secret lapsed) is renewed at once, at most once an hour. */
+export const logIn = async (env: Env) => {
+  const c = await currentClient(env)
+  const t = c.id ? await tokenFor(c) : "invalid_client"
+  if (t !== "invalid_client") return t
+  const again = await tokenFor(await renew(env, c.id ? "Bitrefill refused the current one" : "it had none"))
+  if (again === "invalid_client") throw new Unavailable("Bitrefill refused our new client's login")
+  return again
+}
+
+/** The daily Cron Trigger: a client with 14 days or less left, or the seed (its end unknown), is renewed. */
+export const daily = async (env: Env) => {
+  const c = await currentClient(env)
+  if (c.expiresAt === 0 || (c.expiresAt !== undefined && c.expiresAt - Date.now() / 1000 > RENEW_AHEAD)) return
+  // A failure has told the admins already.
+  await renew(env, c.expiresAt === undefined ? "its end isn't known" : `it ends in ${Math.max(0, Math.ceil((c.expiresAt - Date.now() / 1000) / 86_400))} day(s)`)
+    .catch(() => undefined)
+}
+
 /** Our guest login, kept while it lasts (6 hours, renewed 5 minutes early). */
 let login: { readonly token: string; readonly until: number } | undefined
 
@@ -86,15 +184,7 @@ export const liveIo = (env: Env): Io => {
   }
   const guestToken = async (renew: boolean) => {
     if (login && login.until > Date.now() && !renew) return login.token
-    const res = await fetch(`${BITREFILL}/oauth/mcp/token`, {
-      method: "POST",
-      body: new URLSearchParams({ grant_type: "client_credentials", client_id: env.BITREFILL_CLIENT_ID, client_secret: env.BITREFILL_CLIENT_SECRET, scope: "mcp", resource: MCP }),
-      signal: AbortSignal.timeout(10_000)
-    }).catch((e) => {
-      throw new Unavailable(`Bitrefill's login didn't answer (${e?.name})`)
-    })
-    if (!res.ok) throw new Unavailable(`Bitrefill's login failed: HTTP ${res.status} (has the client secret expired?)`)
-    const t = await res.json() as { access_token: string; expires_in: number }
+    const t = await logIn(env)
     login = { token: t.access_token, until: Date.now() + (t.expires_in - 300) * 1000 }
     return t.access_token
   }
@@ -158,5 +248,6 @@ export const handle = async (req: Request, env: Env, ctx: Ctx, io: Io): Promise<
 }
 
 export default {
-  fetch: (req: Request, env: Env, ctx: Ctx) => handle(req, env, ctx, liveIo(env))
+  fetch: (req: Request, env: Env, ctx: Ctx) => handle(req, env, ctx, liveIo(env)),
+  scheduled: (_controller: unknown, env: Env, ctx: Ctx) => ctx.waitUntil(daily(env))
 }

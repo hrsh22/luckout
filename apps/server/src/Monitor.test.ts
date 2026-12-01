@@ -7,7 +7,7 @@ import { test } from "node:test"
 import { Alerts } from "./Alerts.ts"
 import { Bitrefill, type InvoiceFacts } from "./Bitrefill.ts"
 import { DbMemory } from "./Db.ts"
-import { COSIGN_ALERT, invoiceWord, LOW_LINES, Monitor, refundReminders, refundWatch, secretWarning } from "./Monitor.ts"
+import { COSIGN_ALERT, invoiceWord, LOW_LINES, Monitor, refundReminders, refundWatch } from "./Monitor.ts"
 import { decodeAccount, encode } from "./Program.ts"
 import { sealWith } from "./Seal.ts"
 import { CHECKOUT_OPEN_STEPS, OPEN_STEPS } from "./Purchases.ts"
@@ -134,23 +134,6 @@ test("the checkout reconciler's index covers every open checkout step", async ()
     )
   )
   for (const step of CHECKOUT_OPEN_STEPS) assert.ok(def.includes(`'${step}'`), `${step} missing from: ${def}`)
-})
-
-// Once the Bitrefill client secret lapses no card can be bought, so the admin hears ahead of time.
-
-test("the Bitrefill client secret is flagged from two weeks before it expires, and after", () => {
-  const expires = 1_802_528_701 // 13 Feb 2027, as Bitrefill's registration reply gives it
-  const day = 86_400_000
-  assert.equal(secretWarning(expires, expires * 1000 - 15 * day), undefined, "more than two weeks away")
-  assert.match(secretWarning(expires, expires * 1000 - 14 * day)!, /expires on 2027-02-13, in 14 day/)
-  assert.match(secretWarning(expires, expires * 1000 - 13 * day)!, /expires on 2027-02-13, in 13 day/)
-  assert.match(secretWarning(expires, expires * 1000 + 1)!, /expired on 2027-02-13/)
-  assert.equal(secretWarning(0, Date.now()), undefined, "0 means the secret never expires")
-})
-
-test("an expiry in milliseconds, or not a finite number, stops the server at start instead of never warning", async () => {
-  await assert.rejects(round(healthy, Effect.void, { env: { BITREFILL_CLIENT_SECRET_EXPIRES_AT: "1802528701000" } }), /not milliseconds/)
-  await assert.rejects(round(healthy, Effect.void, { env: { BITREFILL_CLIENT_SECRET_EXPIRES_AT: "NaN" } }), /finite number/)
 })
 
 // ---------- the money: solvency, and the keys that keep purchases going ----------

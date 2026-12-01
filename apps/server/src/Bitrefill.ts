@@ -1,8 +1,9 @@
 import { BitrefillUnavailable, CatalogPage, type Category, Voucher, VoucherSummary } from "@luckout/api"
 import { PublicKey } from "@solana/web3.js"
 import { decode as decodeToon } from "@toon-format/toon"
-import { Cache, Clock, Config, Context, Data, Effect, Exit, flow, Layer, Option, Redacted, Schedule, Schema } from "effect"
+import { Cache, Clock, Config, Context, Data, Effect, Exit, flow, Layer, Option, Schedule, Schema } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { GuestClient } from "./GuestClient.ts"
 import { readSetting, writeSetting } from "./Settings.ts"
 import { Cluster } from "./Solana.ts"
 
@@ -257,7 +258,6 @@ export const refundWord = (f: Pick<InvoiceFacts, "status" | "orders">): "yes" | 
   const said = failed.map((o) => (/^refunded$/i.test(o.status) ? true : o.refunded))
   return failed.length === 0 ? "unknown" : said.every((r) => r === true) ? "yes" : said.some((r) => r === false) ? "no" : "unknown"
 }
-const Token = Schema.Struct({ access_token: Schema.String, expires_in: Schema.Number })
 /** USDC on Solana: the only coin a guest invoice is paid in (ADR-0015), from the Pay Wallet. */
 const SOLANA_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 /** A Solana address: 32 bytes in base58. */
@@ -268,7 +268,6 @@ const solanaAddress = (s: string) => {
     return false
   }
 }
-export const MCP_RESOURCE = "https://api.bitrefill.com/mcp"
 /** A guest invoice that ended without delivering; anything else unfinished is still on its way. */
 const GUEST_FAILED = /expired|refunded|blocked|error|failed|cancel/i
 const Invoice = Schema.Struct({
@@ -588,10 +587,9 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       // Off mainnet only Bitrefill's free test cards are sold.
       const testnet = (yield* Cluster) !== "mainnet"
       const isTest = (id: string) => testnet && id.startsWith("test-")
-      // Our OAuth client for guest checkout (ADR-0012), registered with Bitrefill once per deployment.
-      const clientId = yield* Config.option(Config.String("BITREFILL_CLIENT_ID"))
-      const clientSecret = yield* Config.option(Config.Redacted("BITREFILL_CLIENT_SECRET"))
-      const guest = !testnet && Option.isSome(clientId)
+      // Our OAuth client for guest checkout (ADR-0012), renewed by itself (GuestClient.ts).
+      const guestLogin = yield* GuestClient
+      const guest = !testnet && guestLogin.newest() !== undefined
 
       const http = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk)
       const base = http.pipe(HttpClient.mapRequest(Option.isSome(apiKey) ? HttpClientRequest.bearerToken(apiKey.value) : (r) => r))
@@ -651,32 +649,11 @@ export class Bitrefill extends Context.Service<Bitrefill, {
           Effect.flatMap((u) => Schema.decodeUnknownEffect(schema)(u).pipe(Effect.mapError(unavailable)))
         )
 
-      // The guest login lasts 6 hours (expires_in); it's renewed 5 minutes early, or at once when Bitrefill
-      // stops taking it (a 401 means the tool didn't run, so the call is safe to make again).
-      let login: { readonly token: string; readonly until: number } | undefined
-      const guestToken = Effect.suspend(() =>
-        login && login.until > Date.now()
-          ? Effect.succeed(login.token)
-          : HttpClientRequest.post(new URL("/oauth/mcp/token", restUrl).href).pipe(
-            HttpClientRequest.bodyUrlParams({
-              grant_type: "client_credentials",
-              client_id: Option.getOrElse(clientId, () => ""),
-              client_secret: Option.match(clientSecret, { onNone: () => "", onSome: Redacted.value }),
-              scope: "mcp",
-              resource: MCP_RESOURCE
-            }),
-            http.execute,
-            Effect.flatMap(HttpClientResponse.schemaBodyJson(Token)),
-            Effect.tap((t) => Effect.sync(() => void (login = { token: t.access_token, until: Date.now() + (t.expires_in - 300) * 1000 }))),
-            Effect.map((t) => t.access_token),
-            Effect.mapError((e) => new BitrefillUnavailable({ message: `Bitrefill guest login failed: ${e}` }))
-          )
-      )
+      // The guest login is renewed at once when Bitrefill stops taking it (a 401 means the tool didn't run, so the call
+      // is safe to make again).
       const asGuest = <A, I>(name: string, args: object, schema: Schema.Codec<A, I>) => {
-        const once = Effect.flatMap(guestToken, (token) => mcp(name, args, schema, token))
-        return once.pipe(
-          Effect.catchTag("Rejected", (e) => (e.reason.startsWith("HTTP 401") ? Effect.andThen(Effect.sync(() => void (login = undefined)), once) : Effect.fail(e)))
-        )
+        const once = (renew: boolean) => Effect.flatMap(guestLogin.token(renew), (token) => mcp(name, args, schema, token))
+        return once(false).pipe(Effect.catchTag("Rejected", (e) => (e.reason.startsWith("HTTP 401") ? once(true) : Effect.fail(e))))
       }
 
       const images = (p: { image?: string | undefined; logo_background?: string | undefined }) => ({

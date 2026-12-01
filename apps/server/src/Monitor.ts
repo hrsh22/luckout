@@ -1,5 +1,5 @@
 import { REFUND_DUE_DAYS } from "@luckout/api"
-import { Config, Effect, Layer, Option, Schedule, Schema } from "effect"
+import { Effect, Layer, Option, Schedule, Schema } from "effect"
 import { SqlClient } from "effect/sql"
 import { PublicKey } from "@solana/web3.js"
 import { Alerts } from "./Alerts.ts"
@@ -34,24 +34,6 @@ const solText = (lamports: bigint) => `${Number(lamports) / 1e9} SOL`
  */
 const LOW_REPEAT_MS = 24 * 60 * 60_000
 const LowSaid = Schema.Record(Schema.String, Schema.Number)
-
-/** How long before the Bitrefill client secret lapses the admin starts hearing about it. */
-const SECRET_WARNING_MS = 14 * 24 * 60 * 60_000
-
-/**
- * What to tell the admin about our Bitrefill client's secret, if anything. `expiresAt` is the
- * `client_secret_expires_at` Bitrefill returned when the client was registered: seconds since 1970,
- * or 0 for a secret that never expires. Once it lapses no guest login works, so no card can be bought.
- */
-export const secretWarning = (expiresAt: number, now: number) => {
-  if (expiresAt === 0) return undefined
-  const left = expiresAt * 1000 - now
-  if (left > SECRET_WARNING_MS) return undefined
-  const day = new Date(expiresAt * 1000).toISOString().slice(0, 10)
-  return left <= 0
-    ? `the Bitrefill client secret expired on ${day}: guest checkout and Connect Bitrefill are down until a new client is registered (deploy/README.md)`
-    : `the Bitrefill client secret expires on ${day}, in ${Math.ceil(left / 86_400_000)} day(s): register a new client before then (deploy/README.md), or cards stop being sold`
-}
 
 /** Told again this often while a refund overdue (REFUND_DUE_DAYS) still hasn't come. */
 const REFUND_REMIND_DAYS = 7
@@ -394,25 +376,6 @@ export const Monitor = Layer.effectDiscard(
       // Reads only our database: said even while the RPC is down.
       section("refund reminder", refundReminders)
     ], { discard: true })
-
-    // A registered Bitrefill client's secret lasts 90 days. Said once a day (and at each start) from two
-    // weeks out: by the time a guest login fails, cards have already stopped.
-    // Seconds since 1970, as Bitrefill gives it. Milliseconds, NaN or Infinity would never warn, so they stop the
-    // server at start like any other value that isn't one.
-    const secretExpiry = yield* Config.option(Config.schema(
-      Schema.Finite.check(Schema.isLessThanOrEqualTo(1e11, { message: "seconds since 1970, not milliseconds" })),
-      "BITREFILL_CLIENT_SECRET_EXPIRES_AT"
-    ))
-    const hasClient = Option.isSome(yield* Config.option(Config.String("BITREFILL_CLIENT_ID")))
-    if (Option.isSome(secretExpiry)) {
-      yield* Effect.suspend(() => {
-        const warning = secretWarning(secretExpiry.value, Date.now())
-        return warning ? alerts.admin(warning) : Effect.void
-      }).pipe(Effect.repeat(Schedule.spaced("1 day")), Effect.forkScoped)
-    } else if (hasClient) {
-      // Forked, so a slow Telegram never delays the server's start.
-      yield* alerts.admin("BITREFILL_CLIENT_SECRET_EXPIRES_AT isn't set, so nothing will warn before the Bitrefill client secret expires (deploy/README.md)").pipe(Effect.forkScoped)
-    }
     yield* check.pipe(Effect.repeat(Schedule.spaced("10 minutes")), Effect.forkScoped)
   })
 )

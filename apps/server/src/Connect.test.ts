@@ -7,23 +7,24 @@ import { test } from "node:test"
 import { Bitrefill } from "./Bitrefill.ts"
 import { Connect } from "./Connect.ts"
 import { DbMemory } from "./Db.ts"
+import { type Client, GuestClient } from "./GuestClient.ts"
 import { sealWith } from "./Seal.ts"
-import { fakeBitrefill, fakeBitrefillOAuth } from "./testing.ts"
+import { fakeBitrefill, fakeBitrefillOAuth, fakeGuestClient } from "./testing.ts"
 
 // Connect Bitrefill's OAuth login, with Bitrefill's token endpoint faked at fetch.
 const KEY = "22".repeat(32)
 const ISS = "https://api.bitrefill.com/oauth/mcp"
 const env = {
   REDEMPTION_KEY: KEY,
-  BITREFILL_CLIENT_ID: "luckout-client",
-  BITREFILL_CLIENT_SECRET: "client-secret",
   BITREFILL_REDIRECT_URI: "https://api.luckout.test/bitrefill/callback",
   WEB_ORIGIN: "https://luckout.test"
 }
-const run = <A, E>(oauth: ReturnType<typeof fakeBitrefillOAuth>, e: Effect.Effect<A, E, Connect | SqlClient.SqlClient>) =>
+/** `clients`: our guest clients, the newest last (GuestClient.ts); by default one that never lapses. */
+const run = <A, E>(oauth: ReturnType<typeof fakeBitrefillOAuth>, e: Effect.Effect<A, E, Connect | SqlClient.SqlClient>, clients?: Array<Client>) =>
   Effect.runPromise(Effect.scoped(e).pipe(Effect.provide(Connect.layer.pipe(
     Layer.provideMerge(DbMemory),
     Layer.provide(Layer.succeed(Bitrefill, fakeBitrefill({ guest: true }))),
+    Layer.provide(Layer.succeed(GuestClient, fakeGuestClient(clients))),
     Layer.provide(Layer.succeed(FetchHttpClient.Fetch, oauth.fetch)),
     Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env })))
   ))))
@@ -140,4 +141,58 @@ test("a login started from another Luckout account is refused when finished here
   assert.match(r.expired, /took too long/)
   assert.deepEqual([r.alice, r.mallory], [false, false])
   assert.deepEqual(oauth.calls, [], "no code exchanged")
+})
+
+test("a renewal leaves each Connection on the client it was made under, refreshed and revoked with it, until that client lapses; new ones take the newest", async () => {
+  const oauth = fakeBitrefillOAuth()
+  const days = (n: number) => Math.floor(Date.now() / 1000) + n * 86_400
+  const clients: Array<Client> = [{ id: "client-a", secret: "secret-a", expiresAt: days(55) }]
+  const sent = (c: { params: URLSearchParams }) => [c.params.get("client_id"), c.params.get("client_secret")]
+  const r = await run(oauth, Effect.gen(function*() {
+    const connect = yield* Connect
+    const connectAs = (who: string) => Effect.flatMap(connect.url(who), (url) => connect.finish(who, "the-code", new URL(url).searchParams.get("state")!))
+    yield* connectAs("alice.test")
+    // Carol starts logging in at Bitrefill just before the renewal, and comes back after it.
+    const carols = new URL(yield* connect.url("carol.test")).searchParams.get("state")!
+    clients.push({ id: "client-b", secret: "secret-b", expiresAt: days(90) })
+    yield* connect.finish("carol.test", "the-code", carols)
+    const bobsUrl = new URL(yield* connect.url("bob.test"))
+    yield* connect.finish("bob.test", "the-code", bobsUrl.searchParams.get("state")!)
+    const alice = yield* connect.token("alice.test", true)
+    const before = { alice: yield* connect.connected("alice.test"), refreshes: oauth.grants("refresh_token").length }
+    // client-a's secret lapses.
+    clients[0] = { ...clients[0]!, expiresAt: days(0) - 1 }
+    const after = {
+      connected: yield* connect.connected("alice.test"),
+      token: yield* connect.token("alice.test", true),
+      carol: yield* connect.token("carol.test"),
+      refreshes: oauth.grants("refresh_token").length
+    }
+    yield* connect.disconnect("bob.test")
+    const sql = yield* SqlClient.SqlClient
+    return { bobsClient: bobsUrl.searchParams.get("client_id"), alice, before, after, rows: yield* sql<{ account_id: string }>`SELECT account_id FROM bitrefill_connections ORDER BY account_id` }
+  }), clients)
+  const codes = oauth.grants("authorization_code").map(sent)
+  assert.deepEqual(codes, [["client-a", "secret-a"], ["client-a", "secret-a"], ["client-b", "secret-b"]], "Carol's login finishes under the client it started with; Bob's starts with the newest")
+  assert.equal(r.bobsClient, "client-b")
+  assert.deepEqual(sent(oauth.grants("refresh_token")[0]!), ["client-a", "secret-a"], "Alice's is refreshed with her own client after the renewal")
+  assert.deepEqual(r.before, { alice: true, refreshes: 1 })
+  assert.equal(r.alice, "access-4")
+  assert.deepEqual(r.after, { connected: false, token: undefined, carol: undefined, refreshes: 1 }, "once client-a lapses its Connections end, with no refresh tried")
+  assert.deepEqual(sent(oauth.calls.find((c) => c.path === "/oauth/mcp/revoke")!), ["client-b", "secret-b"])
+  assert.deepEqual(r.rows, [], "Alice's and Carol's forgotten, Bob's disconnected")
+})
+
+test("Bitrefill refusing a Connection's client on a refresh ends that Connection, as a refused refresh does", async () => {
+  const oauth = fakeBitrefillOAuth(60)
+  const refusing = ((input: RequestInfo | URL, init?: RequestInit) =>
+    new URLSearchParams(String(init?.body)).get("grant_type") === "refresh_token"
+      ? Promise.resolve(Response.json({ error: "invalid_client", error_description: "Invalid client_id" }, { status: 400 }))
+      : oauth.fetch(input, init)) as typeof fetch
+  const r = await run({ ...oauth, fetch: refusing }, Effect.gen(function*() {
+    const connect = yield* Connect
+    yield* connect.finish("alice.test", "the-code", new URL(yield* connect.url("alice.test")).searchParams.get("state")!)
+    return { token: yield* connect.token("alice.test"), connected: yield* connect.connected("alice.test") }
+  }))
+  assert.deepEqual(r, { token: undefined, connected: false })
 })

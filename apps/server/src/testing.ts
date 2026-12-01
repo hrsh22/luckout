@@ -6,7 +6,9 @@ import { SqlClient } from "effect/sql"
 import { FailedTransactionMetadata, LiteSVM, type TransactionMetadata } from "litesvm"
 import { createHash, randomBytes } from "node:crypto"
 import { readFileSync } from "node:fs"
+import { Alerts } from "./Alerts.ts"
 import { Bitrefill } from "./Bitrefill.ts"
+import { type Client, GuestClient } from "./GuestClient.ts"
 import { base58, IDL_PROGRAM_ID, type Mode, type Program, programAt, VRF_ORACLE, VRF_PROGRAM, VRF_QUEUE } from "./Program.ts"
 import { Chain, type Ran, Refused, Solana, type TxError } from "./Solana.ts"
 
@@ -28,6 +30,21 @@ export const fakeBitrefill = (overrides: Partial<Bitrefill["Service"]> = {}) =>
     orderLimit: () => Effect.succeed({ used: 0, reopensAt: undefined }),
     ...overrides
   })
+
+/**
+ * Our guest clients, faked: these, the newest last (push one to stand for a renewal), each logging in as "guest-login".
+ * One past its `expiresAt` is gone, as in GuestClient.ts. Nothing is registered.
+ */
+export const fakeGuestClient = (clients: Array<Client> = [{ id: "luckout-client", secret: "client-secret", expiresAt: 0 }]) =>
+  GuestClient.of({
+    newest: () => clients.at(-1),
+    byId: (id) => clients.find((c) => c.id === id && !(c.expiresAt && c.expiresAt * 1000 <= Date.now())),
+    token: () => Effect.succeed("guest-login")
+  })
+
+/** Alerts that only keep what the admins would hear, in `said`. */
+export const alertsInto = (said: Array<string> = []) =>
+  Layer.succeed(Alerts, Alerts.of({ admin: (t) => Effect.sync(() => void said.push(t)), customer: () => Effect.succeed(true) }))
 
 /**
  * Bitrefill's OAuth endpoints, faked at fetch (Connect.ts). A code, or a refresh token, buys the next tokens:
