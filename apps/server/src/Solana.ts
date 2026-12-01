@@ -356,6 +356,8 @@ export class Solana extends Context.Service<Solana, {
    * the co-signs a day we pay for an account (SOLANA_DAILY_COSIGNS), then signs as fee payer, sends and waits.
    */
   cosign(transaction: string, token: string, account: string): Effect.Effect<Outcome, ProgramRejected | SolanaUnavailable | NotOurs>
+  /** Each account's co-signs so far today (UTC), as `cosign` counts them. */
+  readonly cosignsToday: Effect.Effect<ReadonlyArray<readonly [account: string, count: number]>>
   /**
    * Sends a transaction its signers paid for themselves, as they signed it, and waits: the owner's (prepared with
    * `payer`). We sign nothing, so a wallet that adds its own instructions before signing (Phantom's Lighthouse checks)
@@ -481,6 +483,7 @@ export class Solana extends Context.Service<Solana, {
         cosigned.set(account, n + 1)
         return true
       }
+      const cosignsToday = Effect.sync(() => (today === Math.floor(Date.now() / 86_400_000) ? [...cosigned] : []))
 
       // Legacy and v0 alike: the message's bytes are what the token binds and what every signature signs.
       const cosign: Solana["Service"]["cosign"] = (transaction, token, account) =>
@@ -571,7 +574,8 @@ export class Solana extends Context.Service<Solana, {
           ),
         prepare,
         inspect: (transaction, watch) => chain.simulate(Buffer.from(transaction, "base64"), watch),
-        cosign
+        cosign,
+        cosignsToday
       })
     })
   )

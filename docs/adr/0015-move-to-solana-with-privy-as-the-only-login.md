@@ -97,7 +97,7 @@ Balance, Spending Limits, Default Mode, Game Versions, Lucky Amount, Cashback Ca
 ## Keys
 
 - **Operator:** on the VM. It may admit and settle Checkouts, and pays for nothing.
-- **Fee payer:** on the VM. It holds only SOL and has no rights in the program. It pays the fees of transactions the server built itself and never signs one a client built, so a crafted transaction can't borrow anyone's authority or drain its SOL. It pays for at most 50 of a customer's transactions a day (2026-12-01, `SOLANA_DAILY_COSIGNS`), and only when the signed-in account is the one that signed.
+- **Fee payer:** on the VM. It holds only SOL and has no rights in the program. It pays the fees of transactions the server built itself and never signs one a client built, so a crafted transaction can't borrow anyone's authority or drain its SOL. It pays for at most 50 of a customer's transactions a day (2026-12-01, `SOLANA_DAILY_COSIGNS`), and only when the signed-in account is the one that signed. Past 2,000 across all accounts in a day the owner gets an alert; there's no cap across all accounts, since one would stop everyone's withdrawals.
 - **Pay Wallet:** on the VM, holding the USDC float.
 - **Owner and upgrade authority:** one key in our own wallet, kept off the VM. A Squads multisig with a time lock can take over later (above).
 - **Guardian:** on the operator's Mac, never on the VM. It can only pause.
