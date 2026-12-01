@@ -386,9 +386,16 @@ export const replaceCheckoutEmail = (
     return `Done: your cards are now also emailed to ${saved.email}. Tell me what you'd like to buy and I'll set it up.`
   }).pipe(Effect.catch((e) => Effect.succeed(e.message)))
 
-/** Disconnects Telegram here. Privy keeps its own link: the next sign-in with it connects the chat again (Auth.ts). */
+/**
+ * Disconnects Telegram here, with any Buy tap it held. Privy keeps its own link: the next sign-in with it connects the
+ * chat again (Auth.ts).
+ */
 export const unlinkAccount = (accountId: string) =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) => sql`DELETE FROM telegram_links WHERE account_id = ${accountId}`).pipe(Effect.asVoid, Effect.orDie)
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    sql.withTransaction(Effect.andThen(
+      sql`DELETE FROM telegram_links WHERE account_id = ${accountId}`,
+      sql`DELETE FROM pending_buys WHERE account_id = ${accountId}`
+    ))).pipe(Effect.asVoid, Effect.orDie)
 
 /** A Buy tap waiting for the money its Balance lacks (waitingRound). */
 export interface Waiting {
@@ -428,9 +435,16 @@ export const waitingRound = (deps: {
     // Read on every round: the same Effect runs again and again.
     const now = at ?? Date.now()
     const sql = yield* SqlClient.SqlClient
-    const rows = yield* sql<{ id: string; account_id: string; chat_id: string; cards: ReadonlyArray<Pending>; balance: string; expires_at: Date | string }>`
-      SELECT id, account_id, chat_id::text AS chat_id, cards, balance::text AS balance, expires_at FROM pending_buys ORDER BY created_at`
+    const rows = yield* sql<{ id: string; account_id: string; chat_id: string; cards: ReadonlyArray<Pending>; balance: string; expires_at: Date | string; linked: boolean }>`
+      SELECT p.id, p.account_id, p.chat_id::text AS chat_id, p.cards, p.balance::text AS balance, p.expires_at,
+             EXISTS (SELECT 1 FROM telegram_links t WHERE t.account_id = p.account_id AND t.chat_id = p.chat_id) AS linked
+      FROM pending_buys p ORDER BY p.created_at`
     for (const r of rows) {
+      // A tap belongs to its chat's link: once that chat isn't the account's, it ends unsaid.
+      if (!r.linked) {
+        yield* sql`DELETE FROM pending_buys WHERE id = ${r.id}`
+        continue
+      }
       const w = { id: r.id, accountId: r.account_id, chatId: r.chat_id, cards: r.cards }
       const total = r.cards.reduce((s, c) => s + c.maxPrice, 0)
       const what = r.cards.length === 1 ? `your ${r.cards[0]!.voucherName} ${r.cards[0]!.value}` : `your ${r.cards.length} cards`
@@ -571,6 +585,9 @@ export class Telegram extends Context.Service<Telegram, {
       }
       /** Buys an offer's cards (keyed by its id, so a repeat buys nothing new) and sends the chat each card's lines. */
       const buy = async (w: { readonly id: string; readonly accountId: string; readonly chatId: string; readonly cards: ReadonlyArray<Pending> }) => {
+        // Only while the chat is still the account's: it may have been disconnected while this waited its turn.
+        const [linked] = await db(sql`SELECT 1 FROM telegram_links WHERE account_id = ${w.accountId} AND chat_id = ${w.chatId}`)
+        if (!linked) return
         const items = purchaseItems(w.id, w.cards)
         const lost = `I couldn't send all of your purchase details here. See them, and any codes, at ${webOrigin}/purchases`
         // Something unexpected: whether it went through is unknown, so send them to their purchases rather than say it failed.

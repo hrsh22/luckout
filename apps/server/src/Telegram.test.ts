@@ -55,12 +55,33 @@ test("a card's code and PIN are labelled from wherever Bitrefill puts them", () 
   assert.deepEqual(redemptionFields(undefined).secrets, [])
 })
 
-test("disconnecting Telegram here removes only that account's link", () =>
+test("disconnecting Telegram here removes only that account's link, and ends its held Buy taps", () =>
   run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     yield* sql`INSERT INTO telegram_links (telegram_user_id, account_id, chat_id) VALUES (1, 'alice', 1), (2, 'bob', 2)`
+    yield* holdBuy({ id: "offer-a", accountId: "alice", chatId: 1, cards: [card()], expiresAt: new Date(Date.now() + QUOTE_TTL_MS), balance: 0 })
+    yield* holdBuy({ id: "offer-b", accountId: "bob", chatId: 2, cards: [card()], expiresAt: new Date(Date.now() + QUOTE_TTL_MS), balance: 0 })
     yield* unlinkAccount("alice")
     assert.deepEqual((yield* sql<{ account_id: string }>`SELECT account_id FROM telegram_links`).map((r) => r.account_id), ["bob"])
+    assert.deepEqual((yield* sql<{ id: string }>`SELECT id FROM pending_buys`).map((r) => r.id), ["offer-b"])
+    // Money that lands for alice now buys nothing, and her old chat hears nothing.
+    const bought: Array<string> = []
+    const said: Array<string> = []
+    yield* waitingRound({ balance: () => Effect.succeed(100_000_000), buy: (w) => Effect.sync(() => void bought.push(w.id)), say: (c) => Effect.sync(() => void said.push(c)) })
+    assert.deepEqual(bought, ["offer-b"])
+    assert.deepEqual(said, [])
+  })))
+
+test("a held Buy tap whose chat is no longer linked to its account is dropped, and buys nothing", () =>
+  run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    // Alice's Telegram now belongs to bob (signed in to his account with it in Privy).
+    yield* sql`INSERT INTO telegram_links (telegram_user_id, account_id, chat_id) VALUES (1, 'bob', 1)`
+    yield* holdBuy({ id: "offer-a", accountId: "alice", chatId: 1, cards: [card()], expiresAt: new Date(Date.now() + QUOTE_TTL_MS), balance: 0 })
+    const bought: Array<string> = []
+    yield* waitingRound({ balance: () => Effect.succeed(100_000_000), buy: (w) => Effect.sync(() => void bought.push(w.id)), say: () => Effect.void })
+    assert.deepEqual(bought, [])
+    assert.equal((yield* sql`SELECT id FROM pending_buys`).length, 0)
   })))
 
 test("each Telegram user gets so many messages a minute", () => {
@@ -361,6 +382,8 @@ const T = Date.UTC(2026, 10, 28, 12)
 const waitThenLook = (looks: ReadonlyArray<{ readonly now: number; readonly balance: number }>) =>
   run(Effect.gen(function*() {
     const lucky = card({ voucherName: "Amazon", value: "10", mode: { lucky: 2 }, requestedMode: { lucky: 2 }, maxPrice: 15_000_000, referencePrice: 10_000_000, luckyAmount: 10_000_000 })
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`INSERT INTO telegram_links (telegram_user_id, account_id, chat_id) VALUES (101, 'alice', 101)`
     yield* holdBuy({ id: "offer-0001", accountId: "alice", chatId: 101, cards: [lucky], expiresAt: new Date(T + QUOTE_TTL_MS), balance: 500_000 })
     yield* holdBuy({ id: "offer-0001", accountId: "alice", chatId: 101, cards: [lucky], expiresAt: new Date(T + QUOTE_TTL_MS), balance: 500_000 })
     const bought: Array<{ id: string; accountId: string; chatId: string; items: ReadonlyArray<{ maxPrice: number; luckyAmount?: number | undefined; idempotencyKey: string }> }> = []
@@ -376,7 +399,6 @@ const waitThenLook = (looks: ReadonlyArray<{ readonly now: number; readonly bala
       balance = look.balance
       yield* waitingRound(deps, look.now)
     }
-    const sql = yield* SqlClient.SqlClient
     const waiting = (yield* sql`SELECT id FROM pending_buys`).length > 0
     return { bought, said, waiting }
   }))
@@ -443,6 +465,7 @@ test("the bot's repeating round reads the clock each time it runs", () =>
     const said: Array<string> = []
     // Built once and run again and again, as the bot repeats it.
     const look = waitingRound({ balance: () => Effect.succeed(0), buy: () => Effect.void, say: (_, text) => Effect.sync(() => void said.push(text)) })
+    yield* Effect.flatMap(SqlClient.SqlClient, (sql) => sql`INSERT INTO telegram_links (telegram_user_id, account_id, chat_id) VALUES (101, 'alice', 101)`)
     yield* holdBuy({ id: "offer-0002", accountId: "alice", chatId: 101, cards: [card()], expiresAt: new Date(Date.now() + 100), balance: 0 })
     yield* look
     assert.deepEqual(said, [])
