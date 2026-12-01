@@ -26,8 +26,9 @@ import {
 } from "./Program.ts"
 import { GAVE_UP_AT, guestLimitRefusal, Purchases, retryPurchase } from "./Purchases.ts"
 import { Sales } from "./Sales.ts"
-import { Chain, type Outcome, type Refused, type Signed, type SignerName, Solana, SolanaUnavailable } from "./Solana.ts"
+import { Chain, type Cosigner, type Outcome, type Refused, type Signed, type SignerName, Solana, SolanaUnavailable } from "./Solana.ts"
 import { fakeBitrefill, fakeBitrefillOAuth, solanaLayer, solanaWorld, type SolanaWorld } from "./testing.ts"
+import { Verifier, VerifierRefused, VerifierUnavailable } from "./Verifier.ts"
 
 // The purchase workflow end to end on an in-memory database and the real program on LiteSVM (MagicBlock's VRF program
 // and queue too, with its answers stood in for: testing.ts), with Bitrefill faked.
@@ -99,6 +100,8 @@ const world = (opts: {
   drawWait?: number
   /** The chain's clock, in seconds after the real time (where it starts). */
   clock?: number
+  /** The owner names a verifier (ADR-0018), which signs, refuses, or doesn't answer. */
+  verifier?: "signs" | "refuses" | "down"
 } = {}) => {
   const sw = solanaWorld()
   const p = sw.program
@@ -142,6 +145,8 @@ const world = (opts: {
     void sw.send([p.instruction(name, { owner: sw.owner.publicKey, config: p.config, ...accounts }, args)], [sw.owner])
   const config = () => decodeAccount<ProgramConfig>("Config", account(p.config)!)
   if (opts.repayCap !== undefined) owner("set_repay_cap", { daily: BigInt(opts.repayCap) })
+  const verifierKey = Keypair.generate()
+  if (opts.verifier) owner("set_verifier", { verifier: verifierKey.publicKey }, { verifier: p.verifier })
 
   /** Every transaction sent to the chain, by its instruction, once however often it's sent: "pay" is a Pay Wallet payment. */
   const calls: Array<string> = []
@@ -196,7 +201,7 @@ const world = (opts: {
       const real = yield* Solana
       return Solana.of({
         ...real,
-        send: <E>(ixs: ReadonlyArray<TransactionInstruction>, signers: ReadonlyArray<SignerName>, persist: (s: Signed) => Effect.Effect<void, E>) =>
+        send: <E, C>(ixs: ReadonlyArray<TransactionInstruction>, signers: ReadonlyArray<SignerName>, persist: (s: Signed) => Effect.Effect<void, E>, cosign?: Cosigner<C>) =>
           Effect.gen(function*() {
             const name = ixs.map((ix) => nameOf(ix.programId, ix.data)).find(Boolean) ?? "?"
             yield* Effect.sleep(delays.get(name) ?? 0)
@@ -207,12 +212,27 @@ const world = (opts: {
             const keep: (s: Signed) => Effect.Effect<void, E | SolanaUnavailable> = fault === "crash"
               ? (s) => Effect.andThen(persist(s), Effect.fail(new SolanaUnavailable({ message: "the server died before sending it" })))
               : (s) => Effect.andThen(persist(s), Effect.ignore(chain.submit(Buffer.from(s.bytes, "base64"))))
-            return observe(yield* real.send(ixs, signers, keep))
+            return observe(yield* real.send(ixs, signers, keep, cosign))
           }),
         resume: (signed) => Effect.map(real.resume(signed), observe)
       })
     })
   ).pipe(Layer.provide(solanaLayer({ ...sw, chain, env: { ...sw.env, SOLANA_CLUSTER: opts.real ? "mainnet" : "localnet" } })))
+
+  /** What the verifier was asked to sign: the instruction its signature is for, and the invoice token it read with. */
+  const cosigned: Array<string> = []
+  let verifierMode = opts.verifier
+  const verifier = Verifier.of({
+    cosigner: (key, invoice) => (transaction) =>
+      Effect.suspend((): Effect.Effect<{ readonly key: PublicKey; readonly signature: Uint8Array }, VerifierRefused | VerifierUnavailable> => {
+        const tx = Transaction.from(Buffer.from(transaction, "base64"))
+        cosigned.push(`${tx.instructions.map((ix) => nameOf(ix.programId, ix.data)).find((n) => n === "settle" || n === "advance")}:${invoice?.token}`)
+        if (verifierMode === "down") return Effect.fail(new VerifierUnavailable({ message: "the verifier didn't answer: TimeoutError" }))
+        if (verifierMode === "refuses") return Effect.fail(new VerifierRefused({ reason: "no payment of this invoice names this checkout" }))
+        tx.partialSign(verifierKey)
+        return Effect.succeed({ key, signature: tx.signatures.find((x) => x.publicKey.equals(key))!.signature! })
+      })
+  })
 
   const alerts: Array<string> = []
   /** Telegram notices to customers. */
@@ -300,6 +320,7 @@ const world = (opts: {
     Layer.provide(Layer.mergeAll(
       solana,
       Layer.succeed(Bitrefill, bitrefill),
+      Layer.succeed(Verifier, verifier),
       Layer.succeed(Sales, Sales.of({ status: Effect.sync(() => shop), setOpen: () => Effect.die("not used") })),
       Layer.succeed(Alerts, Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(t)), customer: (_, t) => Effect.sync(() => (notices.push(t), telegramDown-- <= 0)) }))
     )),
@@ -328,6 +349,8 @@ const world = (opts: {
     calls,
     alerts,
     notices,
+    cosigned,
+    setVerifier: (m: typeof verifierMode) => void (verifierMode = m),
     ordered,
     payees,
     faults,
@@ -852,7 +875,7 @@ test("a stuck card the customer reclaimed is closed as failed; if we had deliver
   assert.match(w.alerts.at(-1) ?? "", new RegExp(`purchase ${r.p.id} was delivered but closed onchain as Reclaimed; its voucher cost is ours`))
 })
 
-test("a refused settlement whose cards are still open onchain stays pending, and the next try signs afresh", async () => {
+test("a refused settlement whose cards are still open onchain waits with their codes showing, and the next try signs afresh", async () => {
   // The owner moves the operator role away while the card is on its way; then back.
   const stranger = Keypair.generate().publicKey
   const w = world({ onOrder: (sw) => setOperator(sw, stranger) })
@@ -863,7 +886,7 @@ test("a refused settlement whose cards are still open onchain stays pending, and
     yield* reconcilePass
     return { p, step, after: yield* get(w.alice.id, p.id) }
   }))
-  assert.equal(r.p.status, "pending")
+  assert.deepEqual([r.p.status, r.p.redemption?.code], ["delivered", "ABC-123"], "Bitrefill delivered it (ADR-0018)")
   assert.equal(r.p.settleTx, undefined)
   assert.equal(r.step, "confirm", "left for the reconciler")
   assert.equal(r.after.status, "delivered")
@@ -915,6 +938,89 @@ test("two checkouts can never count on the same float, nor on the same room in t
     return ps.map((p) => p.status).sort()
   }))
   assert.deepEqual(statuses, ["delivered", "waiting"])
+})
+
+// ---------- the verifier (ADR-0018) ----------
+
+const asGuest = (w: World) => withEmail("alice@example.com", w.alice.id)
+
+test("every payment names its Checkout; with a verifier, a settlement that confirms a card is signed by it too, with the invoice", async () => {
+  const w = world({ real: true, guest: true, verifier: "signs" })
+  const r = await w.run(Effect.gen(function*() {
+    yield* asGuest(w)
+    const p = yield* w.buy()
+    const co = yield* checkoutOf(p.id)
+    const paid = Effect.runSync(w.sw.chain.landed(co.pay_tx!.signature))!
+    return { p, address: co.address, transfer: paid.outer!.find((ix) => ix.program.equals(TOKEN_PROGRAM))! }
+  }))
+  assert.equal(r.p.status, "delivered")
+  assert.deepEqual(r.transfer.accounts.slice(4).map(String), [r.address], "read-only, after the transfer's own four accounts")
+  assert.deepEqual(w.cosigned, ["settle:secret-token"], "the float paid alone: only the settlement")
+  assert.equal(w.float(), 1_000_000_000n, "repaid")
+})
+
+test("with a verifier, a payment that advances is signed by it too; if it refuses, nothing is paid and the customer gets it all back", async () => {
+  const w = world({ real: true, guest: true, price: 12 * USDC, float: 5 * USDC, verifier: "signs" })
+  const p = await w.run(Effect.andThen(asGuest(w), w.buy()))
+  assert.equal(p.status, "delivered")
+  assert.deepEqual(w.cosigned, ["advance:secret-token", "settle:secret-token"])
+  assert.deepEqual(w.advances(), [7 * USDC])
+
+  const no = world({ real: true, guest: true, price: 12 * USDC, float: 5 * USDC, verifier: "refuses" })
+  const q = await no.run(Effect.gen(function*() {
+    yield* asGuest(no)
+    const q = yield* no.buy()
+    yield* settled(q.id)
+    return yield* get(no.alice.id, q.id)
+  }))
+  assert.equal(q.status, "failed")
+  assert.deepEqual(no.calls, ["admit", "order:alice@example.com", "settle"], "never paid; failing it needed no verifier")
+  assert.deepEqual([no.advances(), no.float(), balanceOf(no)], [[], 5_000_000n, 500 * USDC])
+  assert.match(no.alerts.join(" "), /the verifier refused its payment's advance \(no payment of this invoice names this checkout\)/)
+})
+
+test("the verifier down: the settlement waits with the code showing, and goes through once it answers", async () => {
+  const w = world({ real: true, guest: true, verifier: "down" })
+  const r = await w.run(Effect.gen(function*() {
+    yield* asGuest(w)
+    const p = yield* w.buy()
+    const waiting = { p, co: yield* checkoutOf(p.id), float: w.float() }
+    yield* reconcilePass
+    const still = (yield* checkoutOf(p.id)).step
+    w.setVerifier("signs")
+    yield* reconcilePass
+    return { ...waiting, still, after: yield* settled(p.id) }
+  }))
+  assert.deepEqual([r.p.status, r.p.redemption?.code], ["delivered", "ABC-123"], "the code shows while the settlement waits")
+  assert.equal(r.co.step, "settle")
+  assert.match(r.co.error ?? "", /the verifier didn't answer/)
+  assert.equal(r.float, 990_000_000n, "paid, not yet repaid")
+  assert.equal(r.still, "settle", "tried again, still waiting")
+  assert.equal(r.after, "settled")
+  assert.equal(w.float(), 1_000_000_000n)
+  assert.deepEqual(w.alerts, [], "the Monitor speaks up after 10 minutes, not each try")
+})
+
+test("the verifier refuses a settlement: its cards wait for a human, the admins hear at once, and Retry now settles them once the owner removes the verifier", async () => {
+  const w = world({ real: true, guest: true, verifier: "refuses" })
+  const r = await w.run(Effect.gen(function*() {
+    yield* asGuest(w)
+    const p = yield* w.buy()
+    const stuck = (yield* rowOf(p.id)).step
+    const asked = w.cosigned.length
+    yield* reconcilePass
+    const still = { step: (yield* rowOf(p.id)).step, asked: w.cosigned.length }
+    w.owner("set_verifier", { verifier: null }, { verifier: w.sw.program.verifier })
+    const back = yield* retryPurchase(p.id)
+    yield* reconcilePass
+    return { stuck, asked, still, back, after: yield* settled(p.id) }
+  }))
+  assert.equal(r.stuck, "stuck")
+  assert.deepEqual(r.still, { step: "stuck", asked: r.asked }, "never sent again as it is")
+  assert.match(w.alerts.join(" "), /the verifier refused its settlement \(no payment of this invoice names this checkout\), so nothing was repaid/)
+  assert.equal(r.back, "confirm")
+  assert.equal(r.after, "settled")
+  assert.equal(w.float(), 1_000_000_000n)
 })
 
 // ---------- advances (ADR-0016) ----------

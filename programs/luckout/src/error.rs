@@ -90,4 +90,6 @@ pub enum LuckoutError {
     BadRefund,
     #[msg("MagicBlock's queue doesn't hold the request just made")]
     NotQueued,
+    #[msg("The verifier must sign this too")]
+    NotVerified,
 }

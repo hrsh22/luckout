@@ -328,6 +328,36 @@
         {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "verifier",
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  114,
+                  105,
+                  102,
+                  105,
+                  101,
+                  114
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "verifier_signer",
+          "signer": true,
+          "optional": true
+        },
+        {
+          "name": "verifier_binding",
+          "optional": true
         }
       ],
       "args": [
@@ -1794,6 +1824,86 @@
       ]
     },
     {
+      "name": "set_verifier",
+      "docs": [
+        "Names the verifier, or removes it with `None` (ADR-0018). While one is named, a `settle` that confirms a card and",
+        "every `advance` need its signature as well as the operator's; without one, both work as before. Its key lives in",
+        "its own account, which the owner opens the first time."
+      ],
+      "discriminator": [
+        186,
+        247,
+        191,
+        131,
+        148,
+        158,
+        213,
+        63
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "verifier",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  114,
+                  105,
+                  102,
+                  105,
+                  101,
+                  114
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "verifier",
+          "type": {
+            "option": "pubkey"
+          }
+        }
+      ]
+    },
+    {
       "name": "settle",
       "docs": [
         "Confirms delivery of `delivered` and fails `failed`. Delivered cards' Reference Prices are owed to the Pay",
@@ -1974,6 +2084,36 @@
         {
           "name": "randomness",
           "writable": true,
+          "optional": true
+        },
+        {
+          "name": "verifier",
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  114,
+                  105,
+                  102,
+                  105,
+                  101,
+                  114
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "verifier_signer",
+          "signer": true,
+          "optional": true
+        },
+        {
+          "name": "verifier_binding",
           "optional": true
         }
       ],
@@ -2334,6 +2474,19 @@
         49,
         112
       ]
+    },
+    {
+      "name": "Verifier",
+      "discriminator": [
+        195,
+        177,
+        185,
+        71,
+        72,
+        61,
+        77,
+        112
+      ]
     }
   ],
   "events": [
@@ -2452,6 +2605,19 @@
         124,
         145,
         238
+      ]
+    },
+    {
+      "name": "VerifierSet",
+      "discriminator": [
+        127,
+        200,
+        69,
+        52,
+        190,
+        16,
+        199,
+        53
       ]
     },
     {
@@ -2688,6 +2854,11 @@
       "code": 6043,
       "name": "NotQueued",
       "msg": "MagicBlock's queue doesn't hold the request just made"
+    },
+    {
+      "code": 6044,
+      "name": "NotVerified",
+      "msg": "The verifier must sign this too"
     }
   ],
   "types": [
@@ -3066,11 +3237,26 @@
             "type": "u64"
           },
           {
+            "name": "verifier_set",
+            "docs": [
+              "While true, a `settle` that confirms a card and every `advance` also need the verifier's signature: its key is in",
+              "the Verifier account (ADR-0018). False: both work as before."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "verified_advances",
+            "docs": [
+              "Advances the verifier has signed for so far: each one's signature is for the next number (`advance_binding`)."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "spare",
             "type": {
               "array": [
                 "u8",
-                16
+                7
               ]
             }
           },
@@ -3634,6 +3820,57 @@
           },
           {
             "name": "Reclaimed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Verifier",
+      "docs": [
+        "The verifier's key (ADR-0018), at [VERIFIER_SEED]: a key off our VM that co-signs once it has checked, with Bitrefill",
+        "and the chain, that the money leaving the Vault for the Pay Wallet paid for cards. In force only while Config's",
+        "`verifier_set` is true."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "layout",
+            "type": "u8"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "key",
+            "type": "pubkey"
+          },
+          {
+            "name": "spare",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "VerifierSet",
+      "docs": [
+        "The owner named the verifier, or removed it (`None`)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "verifier",
+            "type": {
+              "option": "pubkey"
+            }
           }
         ]
       }

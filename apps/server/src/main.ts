@@ -23,6 +23,7 @@ import { Sales } from "./Sales.ts"
 import { Swap, swapAssetId } from "./Swap.ts"
 import { Telegram } from "./Telegram.ts"
 import { TopUp } from "./TopUp.ts"
+import { Verifier } from "./Verifier.ts"
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -385,7 +386,7 @@ const Services = Layer.mergeAll(Telegram.layer, Monitor, Admin.layer).pipe(
   Layer.provideMerge(Layer.mergeAll(Auth.layer, Purchases.layer, Deposits.layer)),
   // Swap builds on Solana (prepare, simulate), as Deposits does, which prices a new USDC account at Swap's SOL price.
   Layer.provideMerge(Layer.mergeAll(Sales.layer, Connect.layer, Swap.layer)),
-  Layer.provideMerge(Layer.mergeAll(Bitrefill.layer, Solana.layer.pipe(Layer.provide(Chain.layer)), OneClick.layer, Alerts.layer)),
+  Layer.provideMerge(Layer.mergeAll(Bitrefill.layer, Solana.layer.pipe(Layer.provide(Chain.layer)), OneClick.layer, Alerts.layer, Verifier.layer)),
   Layer.provideMerge(DbLive)
 )
 

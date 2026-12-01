@@ -501,6 +501,18 @@ test("the owner names a guardian, who shows in the overview, and removes it", ()
       assert.equal((yield* admin.overview).program.guardian, undefined)
     })))
 
+test("the owner names a verifier, who shows in the overview, and removes it", () =>
+  asOwner((_, sign) =>
+    Effect.gen(function*() {
+      const admin = yield* Admin
+      const verifier = Keypair.generate().publicKey.toBase58()
+      assert.equal((yield* admin.overview).program.verifier, undefined)
+      yield* sign({ _tag: "set_verifier", verifier })
+      assert.equal((yield* admin.overview).program.verifier, verifier)
+      yield* sign({ _tag: "set_verifier", verifier: null })
+      assert.equal((yield* admin.overview).program.verifier, undefined)
+    })))
+
 test("an upgrade shows the buffer's hash first, takes only one the upgrade authority holds, and returns its rent to it", () =>
   asOwner((w, sign) =>
     Effect.gen(function*() {

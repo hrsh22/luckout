@@ -4,6 +4,7 @@
  * program derives. Borsh coding is done here, for the types the IDL uses.
  */
 import { PublicKey, TransactionInstruction } from "@solana/web3.js"
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 
 type IdlType = string | { vec: IdlType } | { option: IdlType } | { array: [IdlType, number] } | { defined: { name: string } }
@@ -205,6 +206,10 @@ export interface Config {
   /** Checkouts' outstanding advances, and refunds owed to customers that the Vault doesn't hold (ADR-0016). */
   readonly advanced: bigint
   readonly refunds_pending: bigint
+  /** A verifier co-signs every `settle` that confirms a card and every `advance` (ADR-0018); its key is in the Verifier account. */
+  readonly verifier_set: boolean
+  /** Advances the verifier has signed for so far (`advanceBinding`). */
+  readonly verified_advances: bigint
   readonly versions: ReadonlyArray<GameVersion>
 }
 
@@ -253,6 +258,22 @@ export const refundLeft = (co: Checkout, delivered: ReadonlyArray<number>, faile
   const backed = co.cards.reduce((s, c, i) => (c.status.kind === "Pending" && !delivered.includes(i) && !failed.includes(i) ? s + c.reference_price : s), 0n)
   return left > backed ? left - backed : 0n
 }
+
+/**
+ * What the verifier's signature on a `settle` is for (ADR-0018): the Checkout as it stands, by how many of its cards are
+ * delivered and what it has advanced and owes. The settle names it as an account, and the program lands it only on that
+ * state (state.rs `settle_binding`), so one check can't be spent twice.
+ */
+export const settleBinding = (address: PublicKey, co: Pick<Checkout, "cards" | "advanced" | "refund_pending">) => {
+  const state = Buffer.alloc(17)
+  state[0] = co.cards.filter((c) => c.status.kind === "Delivered" || c.status.kind === "Drawing").length
+  state.writeBigUInt64LE(co.advanced, 1)
+  state.writeBigUInt64LE(co.refund_pending, 9)
+  return new PublicKey(createHash("sha256").update("luckout-settle").update(address.toBuffer()).update(state).digest())
+}
+/** The same for an `advance`: the next verified advance (state.rs `advance_binding`). */
+export const advanceBinding = (verifiedAdvances: bigint) =>
+  new PublicKey(createHash("sha256").update("luckout-advance").update(u64le(verifiedAdvances)).digest())
 
 export interface Quote {
   readonly mode: Mode
@@ -318,6 +339,8 @@ export const programAt = (id: PublicKey) => {
     vaultAuthority: pda(Buffer.from("vault")),
     vault: pda(Buffer.from("vault-usdc")),
     eventAuthority: pda(Buffer.from("__event_authority")),
+    /** Holds the verifier's key (ADR-0018). */
+    verifier: pda(Buffer.from("verifier")),
     programData: PublicKey.findProgramAddressSync([id.toBuffer()], new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111"))[0],
     customer: (wallet: PublicKey) => pda(Buffer.from("customer"), wallet.toBuffer()),
     checkout: (wallet: PublicKey, number: bigint) => pda(Buffer.from("checkout"), wallet.toBuffer(), u64le(number)),
@@ -390,7 +413,7 @@ const instruction = (
 
 const startsWith = (data: Uint8Array, prefix: ReadonlyArray<number>) => prefix.every((b, i) => data[i] === b)
 
-export const decodeAccount = <T>(name: "Config" | "Customer" | "Checkout" | "Randomness", data: Uint8Array): T => {
+export const decodeAccount = <T>(name: "Config" | "Customer" | "Checkout" | "Randomness" | "Verifier", data: Uint8Array): T => {
   const def = idl.accounts.find((a) => a.name === name)!
   if (!startsWith(data, def.discriminator)) throw new Error(`not a ${name} account`)
   return decodeWith({ defined: { name } }, data.subarray(8)) as T

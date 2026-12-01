@@ -1,6 +1,7 @@
 //! Luckout on Solana (ADR-0015): customer Balances in USDC, Spending Limits and Default Mode, Game Versions,
 //! the Cashback Reserve, Checkouts of up to 15 cards, Draws from MagicBlock's VRF that can't be re-rolled (ADR-0017), and
-//! advances of a Checkout's own money to the Pay Wallet when its float is short (ADR-0016).
+//! advances of a Checkout's own money to the Pay Wallet when its float is short (ADR-0016), co-signed by a verifier off
+//! our VM once the owner names one (ADR-0018).
 //! See CONTEXT.md for the domain language. All amounts are USDC base units; all rates are basis points.
 
 use anchor_lang::prelude::*;
@@ -167,6 +168,12 @@ pub struct Drawn {
     pub cashback: u64,
 }
 
+/// The owner named the verifier, or removed it (`None`).
+#[event]
+pub struct VerifierSet {
+    pub verifier: Option<Pubkey>,
+}
+
 #[event]
 pub struct OwnerMoved {
     pub what: String,
@@ -211,7 +218,9 @@ pub mod luckout {
             guardian: Pubkey::default(),
             advanced: 0,
             refunds_pending: 0,
-            spare: [0; 16],
+            verifier_set: false,
+            verified_advances: 0,
+            spare: [0; 7],
             versions: default_game_versions(),
         });
         Ok(())
@@ -515,6 +524,11 @@ pub mod luckout {
             seen |= 1 << i;
             Ok(i as usize)
         };
+        // Only a confirmation repays the Pay Wallet: failing cards needs no verifier.
+        if !delivered.is_empty() {
+            let binding = settle_binding(&checkout_key, &a.checkout);
+            verified(&a.config, &a.verifier, &a.verifier_signer, &a.verifier_binding, binding)?;
+        }
         let (mut owed, mut lucky) = (0u64, false);
         let round = a.checkout.rounds;
         for &i in &delivered {
@@ -582,6 +596,10 @@ pub mod luckout {
         fresh(a.config.layout)?;
         fresh(a.checkout.layout)?;
         require!(!a.config.paused, LuckoutError::Paused);
+        verified(&a.config, &a.verifier, &a.verifier_signer, &a.verifier_binding, advance_binding(a.config.verified_advances))?;
+        if a.config.verifier_set {
+            a.config.verified_advances += 1;
+        }
         let room = a.checkout.pending_value().saturating_sub(a.checkout.advanced);
         require!(amount > 0 && amount <= room, LuckoutError::BadAdvance);
         let now = Clock::get()?.unix_timestamp;
@@ -638,6 +656,28 @@ pub mod luckout {
 
     pub fn set_pay_wallet(ctx: Context<SetPayWallet>) -> Result<()> {
         ctx.accounts.config.pay_wallet = ctx.accounts.pay_wallet.key();
+        Ok(())
+    }
+
+    /// Names the verifier, or removes it with `None` (ADR-0018). While one is named, a `settle` that confirms a card and
+    /// every `advance` need its signature as well as the operator's; without one, both work as before. Its key lives in
+    /// its own account, which the owner opens the first time.
+    pub fn set_verifier(ctx: Context<SetVerifier>, verifier: Option<Pubkey>) -> Result<()> {
+        let c = &mut ctx.accounts.config;
+        if let Some(v) = verifier {
+            require!(
+                v != c.owner && Some(v) != c.pending_owner && v != c.operator && v != crate::ID && v != Pubkey::default(),
+                LuckoutError::BadRole
+            );
+        }
+        c.verifier_set = verifier.is_some();
+        ctx.accounts.verifier.set_inner(Verifier {
+            layout: LAYOUT,
+            bump: ctx.bumps.verifier,
+            key: verifier.unwrap_or_default(),
+            spare: [0; 32],
+        });
+        emit!(VerifierSet { verifier });
         Ok(())
     }
 
@@ -787,6 +827,25 @@ fn known_mode(config: &Config, mode: Mode) -> Result<()> {
         version(&config.versions, v)?;
     }
     Ok(())
+}
+
+/// While the owner has named a verifier (ADR-0018), `signer` must be it, read from its account, and the transaction must
+/// name `expected`, the state it checked (`settle_binding`, `advance_binding`). Without one, all three may be left out,
+/// as a server from before ADR-0018 does.
+fn verified(
+    config: &Config,
+    verifier: &Option<Account<Verifier>>,
+    signer: &Option<Signer>,
+    binding: &Option<UncheckedAccount>,
+    expected: Pubkey,
+) -> Result<()> {
+    if !config.verifier_set {
+        return Ok(());
+    }
+    match (verifier, signer, binding) {
+        (Some(v), Some(s), Some(b)) if v.key == s.key() && b.key() == expected => Ok(()),
+        _ => err!(LuckoutError::NotVerified),
+    }
 }
 
 /// The card's lock returns to Free Reserve, and everything debited for it is due back to the customer (`refund`).
@@ -1199,6 +1258,13 @@ pub struct Settle<'info> {
         bump,
     )]
     pub randomness: Option<Account<'info, Randomness>>,
+    // The verifier's account and signature, and what it checked (ADR-0018): needed only while one is named and a card
+    // is confirmed.
+    #[account(seeds = [VERIFIER_SEED], bump = verifier.bump)]
+    pub verifier: Option<Account<'info, Verifier>>,
+    pub verifier_signer: Option<Signer<'info>>,
+    /// CHECK: never read; its address is `settle_binding`.
+    pub verifier_binding: Option<UncheckedAccount<'info>>,
 }
 
 #[derive(Accounts)]
@@ -1221,6 +1287,12 @@ pub struct Advance<'info> {
     #[account(mut, address = config.pay_wallet)]
     pub pay_wallet: Account<'info, TokenAccount>,
     pub token_program: Program<'info, Token>,
+    // The verifier's account and signature, and what it checked (ADR-0018): needed only while one is named.
+    #[account(seeds = [VERIFIER_SEED], bump = verifier.bump)]
+    pub verifier: Option<Account<'info, Verifier>>,
+    pub verifier_signer: Option<Signer<'info>>,
+    /// CHECK: never read; its address is `advance_binding`.
+    pub verifier_binding: Option<UncheckedAccount<'info>>,
 }
 
 #[derive(Accounts)]
@@ -1265,6 +1337,17 @@ pub struct Pause<'info> {
         constraint = guardian.key() == config.guardian || guardian.key() == config.owner @ LuckoutError::NotGuardian
     )]
     pub config: Account<'info, Config>,
+}
+
+#[derive(Accounts)]
+pub struct SetVerifier<'info> {
+    #[account(mut)]
+    pub owner: Signer<'info>,
+    #[account(mut, seeds = [CONFIG_SEED], bump = config.bump, has_one = owner @ LuckoutError::NotOwner)]
+    pub config: Account<'info, Config>,
+    #[account(init_if_needed, payer = owner, space = 8 + Verifier::INIT_SPACE, seeds = [VERIFIER_SEED], bump)]
+    pub verifier: Account<'info, Verifier>,
+    pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]

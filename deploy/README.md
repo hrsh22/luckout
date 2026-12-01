@@ -42,6 +42,7 @@ SSH (22) and CloudPanel (8443) are open only to our Tailscale tailnet; only 80 a
 | Operator | admits and settles Checkouts, and advances a Checkout's own money to the Pay Wallet when its float is short (ADR-0016), within the daily repay cap | the VM's `.env` (`SOLANA_OPERATOR_SECRET_KEY`) |
 | Fee payer | pays every transaction's fee and the rent of customers' accounts | the VM's `.env` (`SOLANA_FEE_PAYER_SECRET_KEY`); holds SOL |
 | Pay Wallet | pays Bitrefill's invoices in USDC; `settle` repays it; pays customers the refunds it owes for cards that failed after an advance | the VM's `.env` (`SOLANA_PAY_WALLET_SECRET_KEY`); holds USDC (the fee payer pays its fees) |
+| Verifier (ADR-0018) | once the owner names it, co-signs every `settle` that confirms a card and every `advance`, after checking Bitrefill and the chain itself; nothing else | the verifier Worker's `VERIFIER_SECRET_KEY` on Cloudflare, [below](#the-verifier-adr-0018); never on the VM (the server refuses to start with it). Holds nothing and pays nothing. |
 
 The VM's keys are made on the VM, so their secrets never travel: an ed25519 key in Solana's 64-byte form, base58, in `.env` (mode 600). Print only public keys when checking them.
 
@@ -93,6 +94,7 @@ The `.env` in the repo root on the site user (mode 600). On mainnet the server r
 - `JUPITER_API_KEY` (USDT and ORE swaps; each environment its own), `ONECLICK_API_KEY` (Top-Ups from other chains)
 - `TELEGRAM_BOT_TOKEN`, `ALERT_TELEGRAM_CHAT_ID` (alerts reach a human), `NEAR_AI_API_KEY` (the bot's model)
 - `ADMIN_ACCOUNTS`: the Privy wallet addresses (comma-separated) that may open `/admin`
+- `VERIFIER_URL` (the Worker's `https://…/cosign`) and `VERIFIER_TOKEN` (`openssl rand -hex 32`, the Worker's too): needed once the owner names a verifier ([below](#the-verifier-adr-0018)). Without them, settlements that confirm cards wait, and the admins hear after 10 minutes.
 
 The database records its cluster and program on first start and refuses another (`DeploymentLock`), so a NEAR database or another program's can't be reused by mistake. It checks before running any migration, so a database it refuses is left as it was.
 
@@ -129,6 +131,25 @@ The database records its cluster and program on first start and refuses another 
 Staging and production each buy as a guest through their own Bitrefill client. **Registering one:** at `https://api.bitrefill.com/oauth/mcp/register`, client name `Luckout` (staging: `Luckout (staging)`), `redirect_uris: ["https://api.luckout.wtf/bitrefill/callback"]` (staging: `https://staging-api.luckout.wtf/bitrefill/callback`), `grant_types: ["client_credentials", "authorization_code", "refresh_token"]`, `token_endpoint_auth_method: "client_secret_post"`. The reply holds the secret. The `.env` takes `BITREFILL_CLIENT_ID`, `BITREFILL_CLIENT_SECRET`, `BITREFILL_CLIENT_SECRET_EXPIRES_AT` (the reply's seconds since 1970, as given) and `BITREFILL_REDIRECT_URI`.
 
 **Every 90 days** the secret expires; the server alerts daily from two weeks before. Register a new client, replace the three values, restart. Customers' Bitrefill Connections belong to the old client, so they connect again.
+
+## The verifier (ADR-0018)
+
+A Cloudflare Worker (`apps/verifier`) per environment holds the verifier's key and co-signs what repays the Pay Wallet once it has checked it. It needs the owner's Cloudflare account; `wrangler` comes with `pnpm dlx`.
+
+1. **Its key**, on the owner's machine, never the VM: `solana-keygen new --no-bip39-passphrase -o verifier.json`. `solana-keygen pubkey verifier.json` is the address the owner names. The Worker takes the base58 of the file's 64 bytes: `node -e 'const b=require("./verifier.json"),A="123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";let n=b.reduce((a,x)=>a*256n+BigInt(x),0n),s="";for(;n;n/=58n)s=A[n%58n]+s;console.log("1".repeat(b.indexOf(b.find(x=>x))) + s)'`. Delete the file once the secret is set below (or keep it offline): the Worker is where the key lives.
+2. **Its own Bitrefill guest client**, registered like the server's ([above](#a-bitrefill-client-for-guest-checkout-adr-0012)) but named `Luckout verifier` (staging: `Luckout verifier (staging)`), with `grant_types: ["client_credentials"]` and no redirect. Its secret lasts 90 days: note the date, and replace the two secrets before then. A lapsed one makes the Worker answer 503, so settlements wait and the admins hear after 10 minutes.
+3. **Log in and set its secrets**, from `apps/verifier`, by name, once per environment (`--env staging` or `--env production`): `pnpm dlx wrangler@4.162.0 login`, then `pnpm dlx wrangler@4.162.0 secret put <NAME> --env staging` for each of
+   - `VERIFIER_SECRET_KEY`: the key from step 1;
+   - `VERIFIER_TOKEN`: the same value as the server's `VERIFIER_TOKEN`;
+   - `SOLANA_RPC_URL`: a paid mainnet RPC (its own API key, if the provider allows);
+   - `BITREFILL_CLIENT_ID`, `BITREFILL_CLIENT_SECRET`: step 2's client;
+   - `TELEGRAM_BOT_TOKEN`, `ALERT_TELEGRAM_CHAT_ID`: the environment's bot and admin chat, so it reports refusals itself.
+   `PROGRAM_ID` is set per environment in `wrangler.jsonc`.
+4. **Deploy:** `pnpm deploy:staging` (or `pnpm deploy:production`) in `apps/verifier`. It prints the Worker's address; `curl -X POST https://<it>/cosign` answers 401. `pnpm dlx wrangler@4.162.0 tail --env staging` follows its answers.
+5. **The server:** add `VERIFIER_URL=https://<it>/cosign` and `VERIFIER_TOKEN` to the `.env`, then `pm2 reload`.
+6. **The owner names it** in the Admin panel: Program → Name a verifier, with step 1's address.
+
+**If the Worker breaks** (or refuses something it shouldn't), the owner removes the verifier in the Admin panel, one wallet transaction: everything settles as before at once. Settlements it refused are `stuck`; press **Retry now** on each (deploy/RUNBOOK.md).
 
 ## Updating
 
@@ -180,6 +201,20 @@ Draws take their randomness from MagicBlock's VRF instead of ORAO's. Config, Cus
 6. **Prove it** with small money: a Lucky card answers with its code and its result together; its Draw Proof names MagicBlock's answer and checks; and the fee payer spent about 0.0005 SOL on the Draw beyond the transactions' fees. Note how long MagicBlock took (the settle's and the answer's slots, on Solana Explorer).
 
 Going back means the ORAO build again, after another pause with no Checkout open: a round asked of MagicBlock can't be finished by it.
+
+### The verifier release (ADR-0018)
+
+It adds `set_verifier` and the verifier's three optional accounts on `settle` and `advance`, and takes 9 spare bytes of Config. No layout changes, so every live account loads as it is, and the server running now keeps working on the new program. In order:
+
+1. **Extend** the program: this build is about 23 KB bigger, about 0.12 SOL of rent. Locally, `cargo build-sbf --features staging` gives 506,200 bytes against 482,520. Take the exact figure from CI's build; the panel's Check the build says how many bytes are missing.
+2. **Upgrade** as above.
+3. **Merge** the release into `staging`, so CI deploys the server. From then on every payment names its Checkout. With no verifier named, nothing else changes.
+4. **Set up the Worker** and the server's two settings ([The verifier](#the-verifier-adr-0018), steps 1–5).
+5. **Wait until no Checkout paid before step 3 is still waiting to settle** (its payment names no Checkout, so the verifier would refuse it): on the VM, `psql "$DATABASE_URL" -c "SELECT count(*) FROM checkouts WHERE step IN ('delivery', 'settle') AND updated_at < '<when step 3 deployed>'"` comes back 0.
+6. **The owner names the verifier** in the Admin panel.
+7. **Prove it** with small money: a Normal card (its settle is co-signed: `wrangler tail` shows a 200), and a checkout bigger than the Pay Wallet's float (its advance is co-signed too). The Program card shows the verifier.
+
+Going back: remove the verifier first (Admin panel), then roll back as usual. A rolled-back build ignores the verifier anyway.
 
 ## Pausing in an emergency
 

@@ -372,8 +372,18 @@ export const Monitor = Layer.effectDiscard(
       if (r && r.n > 0) yield* alerts.admin(`${r.n} checkout(s) have a Draw still unfinished after 10 minutes`)
     })
 
+    // A settlement waits only for the chain and, while the owner has named one, the verifier (ADR-0018). Ten minutes means
+    // one of them is down: codes still show, but the Pay Wallet isn't repaid.
+    const settles = Effect.gen(function*() {
+      const [r] = yield* sql<{ n: number }>`SELECT count(*)::int AS n FROM checkouts WHERE step = 'settle' AND updated_at < now() - interval '10 minutes'`.pipe(Effect.orDie)
+      if (r && r.n > 0) {
+        yield* alerts.admin(`${r.n} checkout(s) have waited over 10 minutes to settle, so the Pay Wallet isn't repaid; if the verifier is down, fix it, or remove it in the Admin panel`)
+      }
+    })
+
     const check = Effect.all([
       section("purchases", purchases),
+      section("settles", settles),
       section("gas", gas),
       section("cosigns", cosigns),
       section("solvency", solvency),

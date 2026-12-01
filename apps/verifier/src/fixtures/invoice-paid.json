@@ -1,0 +1,29 @@
+{
+  "invoice_id": "0fe0feb4-5764-44e8-905a-9eb0bc3f76fa",
+  "invoice_status": "complete",
+  "orders_delivery_status": "all_delivered",
+  "created_time": "2026-11-28T19:49:11.566Z",
+  "all_orders_delivered_time": "2026-11-28T19:49:16.663Z",
+  "payment_detected_time": "2026-11-28T19:49:16.519Z",
+  "payment_confirmed_time": "2026-11-28T19:49:16.543Z",
+  "detected_payment_info": {
+    "method": "usdc_solana",
+    "address": "6Ud3JQ25v7HSS5rV57A6fKi5iqFarK5sT9FoB5agwhZJ",
+    "currency": "USDC",
+    "price": "0.56",
+    "status": "complete",
+    "incoming_tx_ids": ["5cBEtXvetZhFVedibG2e4vUiMWnAVEnK1RTSTdNV2XogPgy7zTVPkZ7RjPZ11WuAaa6Le8tTvzqdHDh1nc4KrfX3"],
+    "partial_payment": false
+  },
+  "orders": [
+    {
+      "order_id": "order-1",
+      "invoice_id": "0fe0feb4-5764-44e8-905a-9eb0bc3f76fa",
+      "product": { "id": "swiggy-money-india", "value": "50", "currency": "INR" },
+      "status": "delivered",
+      "delivered_time": "2026-11-28T19:49:16.632Z",
+      "payment_method": "usdc_solana",
+      "refunded": false
+    }
+  ]
+}

@@ -125,7 +125,8 @@ export class Admin extends Context.Service<Admin, {
       const counted = sql.literal(GUEST_COUNTED_AT)
       const overview = Effect.gen(function*() {
         const config = yield* solana.config
-        const [vault, payWallet, feePayerSol, purchases, attention, shop, checkout, paying, undelivered] = yield* Effect.all([
+        const [verifier, vault, payWallet, feePayerSol, purchases, attention, shop, checkout, paying, undelivered] = yield* Effect.all([
+          solana.verifier,
           solana.account(config.vault),
           solana.account(config.pay_wallet),
           solana.feePayer ? solana.balance(solana.feePayer) : Effect.succeed(undefined),
@@ -203,7 +204,8 @@ export class Admin extends Context.Service<Admin, {
             vault: config.vault.toBase58(),
             payWallet: config.pay_wallet.toBase58(),
             paused: config.paused,
-            ...(config.guardian.equals(PublicKey.default) ? {} : { guardian: config.guardian.toBase58() })
+            ...(config.guardian.equals(PublicKey.default) ? {} : { guardian: config.guardian.toBase58() }),
+            ...(verifier ? { verifier: verifier.toBase58() } : {})
           },
           salesStopped: shop.reason === "stopped",
           reserve: {
@@ -501,6 +503,9 @@ export class Admin extends Context.Service<Admin, {
               break
             case "set_guardian":
               ixs = [ix({}, { guardian: action.guardian === null ? null : yield* key(action.guardian) })]
+              break
+            case "set_verifier":
+              ixs = [ix({ verifier: p.verifier }, { verifier: action.verifier === null ? null : yield* key(action.verifier) })]
               break
             case "upgrade": {
               const b = yield* upgradable(action.buffer)
