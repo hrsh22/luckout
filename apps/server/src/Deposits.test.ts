@@ -1,4 +1,9 @@
-import { getAssociatedTokenAddressSync } from "@solana/spl-token"
+import {
+  createAssociatedTokenAccountIdempotentInstruction,
+  createCloseAccountInstruction,
+  createTransferCheckedInstruction,
+  getAssociatedTokenAddressSync
+} from "@solana/spl-token"
 import { Keypair, type PublicKey, Transaction } from "@solana/web3.js"
 import { Effect, Layer, ManagedRuntime } from "effect"
 import { SqlClient } from "effect/sql"
@@ -8,6 +13,7 @@ import { Alerts } from "./Alerts.ts"
 import { DbMemory } from "./Db.ts"
 import { Deposits } from "./Deposits.ts"
 import { Solana } from "./Solana.ts"
+import { Swap } from "./Swap.ts"
 import { solanaLayer, solanaWorld } from "./testing.ts"
 
 const USDC = 1_000_000n
@@ -17,8 +23,10 @@ const setup = () => {
   const told: Array<[string, string]> = []
   const alerted: Array<string> = []
   const alerts = Layer.succeed(Alerts, Alerts.of({ admin: (t) => Effect.sync(() => void alerted.push(t)), customer: (a, t) => Effect.sync(() => (told.push([a, t]), true)) }))
+  // SOL at $150: what opening a USDC account costs a withdrawal.
+  const swap = Layer.succeed(Swap, Swap.of({ tokens: Effect.succeed([]), transaction: () => Effect.die("not expected"), held: () => Effect.succeed([]), solPrice: Effect.succeed(150) }))
   // One database and one Deposits for the whole test, as in the server.
-  const runtime = ManagedRuntime.make(Deposits.layer.pipe(Layer.provideMerge(Layer.mergeAll(solanaLayer(world), DbMemory, alerts))))
+  const runtime = ManagedRuntime.make(Deposits.layer.pipe(Layer.provideMerge(Layer.mergeAll(solanaLayer(world), DbMemory, alerts, swap))))
   const run = <A, E>(f: Effect.Effect<A, E, Deposits | Solana | SqlClient.SqlClient>) => runtime.runPromise(f)
   return { world, told, alerted, run, done: () => runtime.dispose() }
 }
@@ -168,26 +176,101 @@ test("a deposit that keeps failing alerts the admin, in the same words for the a
   await done()
 })
 
-test("a withdrawal goes to any Solana address, its USDC account opened for it; Spending Limits change only as the customer signs", async () => {
+/** A USDC account's rent (lamports): 293 bytes at 5,080 a byte, LiteSVM's rate and mainnet's as ADR-0015 read it. */
+const RENT = 1_488_440n
+const lamportsOf = (world: ReturnType<typeof solanaWorld>, k: PublicKey) => world.svm.getBalance(k.toBase58() as never) ?? 0n
+const messageOf = <A, R>(e: Effect.Effect<A, { readonly message: string }, R>) => Effect.map(Effect.flip(e), (x) => x.message)
+/** The owner of `usdc` empties it and closes it, taking its rent back. */
+const close = (world: ReturnType<typeof solanaWorld>, owner: Keypair, usdc: PublicKey) =>
+  world.send([
+    ...(world.tokens(usdc) > 0n ? [createTransferCheckedInstruction(usdc, world.mint, world.payWalletUsdc, owner.publicKey, world.tokens(usdc), 6)] : []),
+    createCloseAccountInstruction(usdc, owner.publicKey, owner.publicKey)
+  ], [owner])
+
+test("a withdrawal to an address with no USDC account pays for opening it, from the amount, at SOL's price; one with an account pays nothing", async () => {
   const { world, run, done } = setup()
   const wallet = await approved(run)
   world.give(usdcOf(world, wallet.publicKey), 5n * USDC)
   await run(Effect.flatMap(Deposits, (d) => d.sweep))
-  const friend = Keypair.generate().publicKey
-  const customer = await run(Effect.gen(function*() {
+  const id = wallet.publicKey.toBase58()
+  const to = Keypair.generate().publicKey
+  const r = await run(Effect.gen(function*() {
     const deposits = yield* Deposits
     const solana = yield* Solana
-    const w = yield* deposits.withdrawal(wallet.publicKey.toBase58(), 2_000_000, friend.toBase58())
+    const fee = yield* deposits.withdrawalFee(id, to.toBase58())
+    const unagreed = yield* messageOf(deposits.withdrawal(id, 2_000_000, to.toBase58(), 0))
+    const tooSmall = yield* messageOf(deposits.withdrawal(id, fee, to.toBase58(), fee))
+    const before = lamportsOf(world, world.feePayer.publicKey)
+    const w = yield* deposits.withdrawal(id, 2_000_000, to.toBase58(), fee)
     yield* solana.cosign(signAs(wallet, w.transaction), w.token)
-    const l = yield* deposits.limits(wallet.publicKey.toBase58(), 50_000_000n, 2n ** 64n - 1n)
+    const spent = before - lamportsOf(world, world.feePayer.publicKey)
+    const feeNow = yield* deposits.withdrawalFee(id, to.toBase58())
+    const w2 = yield* deposits.withdrawal(id, 1_000_000, to.toBase58(), 0)
+    yield* solana.cosign(signAs(wallet, w2.transaction), w2.token)
+    const l = yield* deposits.limits(id, 50_000_000n, 2n ** 64n - 1n)
     yield* solana.cosign(signAs(wallet, l.transaction), l.token)
-    return yield* solana.customer(wallet.publicKey)
+    return { fee, unagreed, tooSmall, spent, feeNow, customer: yield* solana.customer(wallet.publicKey) }
   }))
-  assert.equal(world.tokens(usdcOf(world, friend)), 2n * USDC)
-  assert.equal(customer?.balance, 3n * USDC)
-  assert.equal(customer?.per_purchase_limit, 50_000_000n)
+  assert.equal(world.svm.minimumBalanceForRentExemption(165n), RENT)
+  assert.equal(r.fee, 230_000, "its rent at $150, rounded up to the cent")
+  assert.match(r.unagreed, /no USDC account yet\. Opening one costs \$0\.23/, "refused unless the customer agreed to it")
+  assert.match(r.tooSmall, /less than the \$0\.23/)
+  assert.equal(world.tokens(usdcOf(world, to)), 1_770_000n + 1_000_000n, "the rest arrived; the second withdrawal paid nothing")
+  assert.equal(world.tokens(world.payWalletUsdc), 230_000n, "the fee went to the Pay Wallet")
+  assert.ok(r.spent >= RENT && r.spent < RENT + 100_000n, `our fee payer put down the rent and the network fee: ${r.spent}`)
+  assert.equal(r.feeNow, 0)
+  assert.equal(r.customer?.balance, 2n * USDC)
+  assert.equal(r.customer?.per_purchase_limit, 50_000_000n, "Spending Limits change as the customer signs")
   // To their own Deposit Address it would only come straight back: refused.
-  const self = await run(Effect.flip(Effect.flatMap(Deposits, (d) => d.withdrawal(wallet.publicKey.toBase58(), 1_000_000, wallet.publicKey.toBase58()))))
-  assert.match(self.message, /your own Deposit Address/)
+  const self = await run(messageOf(Effect.flatMap(Deposits, (d) => d.withdrawal(id, 1_000_000, id, 0))))
+  assert.match(self, /your own Deposit Address/)
+  await done()
+})
+
+test("our fee payer opens no USDC account a withdrawal didn't pay for: one closed for its rent costs the fee again, or fails the withdrawal", async () => {
+  const { world, run, done } = setup()
+  const wallet = await approved(run)
+  world.give(usdcOf(world, wallet.publicKey), 5n * USDC)
+  await run(Effect.flatMap(Deposits, (d) => d.sweep))
+  const id = wallet.publicKey.toBase58()
+  const friend = Keypair.generate()
+  const friendUsdc = usdcOf(world, friend.publicKey)
+  const r = await run(Effect.gen(function*() {
+    const deposits = yield* Deposits
+    const solana = yield* Solana
+    const w = yield* deposits.withdrawal(id, 1_000_000, friend.publicKey.toBase58(), 230_000)
+    yield* solana.cosign(signAs(wallet, w.transaction), w.token)
+    // Prepared while the account is open, so with no fee; then closed for its rent before it's sent.
+    const late = yield* deposits.withdrawal(id, 1_000_000, friend.publicKey.toBase58(), 0)
+    close(world, friend, friendUsdc)
+    const before = lamportsOf(world, world.feePayer.publicKey)
+    const failed = yield* messageOf(solana.cosign(signAs(wallet, late.transaction), late.token))
+    return { failed, spent: before - lamportsOf(world, world.feePayer.publicKey), feeAgain: yield* deposits.withdrawalFee(id, friend.publicKey.toBase58()) }
+  }))
+  assert.ok(r.failed, "the withdrawal failed")
+  assert.ok(r.spent < RENT, "no rent was put down")
+  assert.equal(world.svm.getAccount(friendUsdc.toBase58() as never).exists, false)
+  assert.equal(r.feeAgain, 230_000, "opening it again costs the fee again")
+  await done()
+})
+
+test("a customer who closed their own USDC account isn't given another at our cost: approving again waits for USDC sent there to open it", async () => {
+  const { world, run, done } = setup()
+  const wallet = await approved(run)
+  const usdc = usdcOf(world, wallet.publicKey)
+  close(world, wallet, usdc)
+  const refused = await run(messageOf(Effect.flatMap(Deposits, (d) => d.approval(wallet.publicKey.toBase58(), "normal"))))
+  assert.match(refused, /USDC account was closed\. Send USDC there/)
+  // Someone sends USDC there, opening it at their cost: approving again works, and our fee payer opens nothing.
+  world.send([createAssociatedTokenAccountIdempotentInstruction(world.owner.publicKey, usdc, wallet.publicKey, world.mint)], [world.owner])
+  const before = lamportsOf(world, world.feePayer.publicKey)
+  const status = await run(Effect.gen(function*() {
+    const deposits = yield* Deposits
+    const a = yield* deposits.approval(wallet.publicKey.toBase58(), "normal")
+    yield* (yield* Solana).cosign(signAs(wallet, a.transaction), a.token)
+    return yield* deposits.status(wallet.publicKey.toBase58())
+  }))
+  assert.equal(status.approved, true)
+  assert.ok(before - lamportsOf(world, world.feePayer.publicKey) < RENT, "only the network fee")
   await done()
 })

@@ -1,9 +1,9 @@
+import { MIN_DEPOSIT } from "@luckout/api"
 import { AccountLayout, ASSOCIATED_TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token"
 import { AddressLookupTableAccount, ComputeBudgetProgram, PACKET_DATA_SIZE, PublicKey, TransactionInstruction } from "@solana/web3.js"
 import { Cache, Config, Context, Data, Effect, Exit, Layer, Option, Redacted, Schedule, Schema } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { formatUnits } from "viem"
-import { MIN_DEPOSIT } from "./Deposits.ts"
 import { type Customer, decodeAccount, type Program } from "./Program.ts"
 import { type RawAccount, Solana } from "./Solana.ts"
 
@@ -31,6 +31,8 @@ export const SWAP_TOKENS: ReadonlyArray<SwapToken> = [
   // ore.com. Checked 2026-11-24: about $870k of liquidity on Jupiter; $5 to $500 swaps at 0.31% under the market.
   { symbol: "ORE", mint: "oreoU2P8bN6jkk3jbaiVxYnG1dCXcYxwhwyK9jSybcp", decimals: 11 }
 ]
+/** SOL, by wrapped SOL's mint, for its price only (Deposits charges a new USDC account's rent at it): never swapped. */
+const SOL: SwapToken = { symbol: "SOL", mint: "So11111111111111111111111111111111111111112", decimals: 9 }
 /** How a swap-paid token is named among the Top-Up tokens (1Click's are nep141:…, so they can't collide). */
 export const swapAssetId = (t: SwapToken) => `jupiter:${t.mint}`
 export const swapTokenOf = (assetId: string) => SWAP_TOKENS.find((t) => swapAssetId(t) === assetId)
@@ -259,6 +261,8 @@ export class Swap extends Context.Service<Swap, {
    * Solana doesn't answer: it's only a hint, and the swap itself reads the chain again.
    */
   held(wallet: string): Effect.Effect<ReadonlyArray<{ readonly token: SwapToken; readonly amount: bigint }>>
+  /** SOL's price in USD (Jupiter's, kept 15 seconds); it fails when Jupiter isn't configured or doesn't answer. */
+  readonly solPrice: Effect.Effect<number, SwapUnavailable>
 }>()("luckout/Swap") {
   static readonly layer = Layer.effect(
     Swap,
@@ -304,7 +308,7 @@ export class Swap extends Context.Service<Swap, {
       const prices = yield* Cache.makeWith(
         (_: "all") =>
           told(
-            http.get("/price/v3", { urlParams: { ids: SWAP_TOKENS.map((t) => t.mint).join(",") } }).pipe(
+            http.get("/price/v3", { urlParams: { ids: [...SWAP_TOKENS, SOL].map((t) => t.mint).join(",") } }).pipe(
               Effect.flatMap(read(Schema.Record(Schema.String, Schema.Struct({ usdPrice: Schema.Number }))))
             )
           ),
@@ -489,7 +493,9 @@ export class Swap extends Context.Service<Swap, {
             Effect.orElseSucceed(() => [])
           )
 
-      return Swap.of({ tokens, transaction, held })
+      const solPrice = Option.isNone(key) ? Effect.fail(fail("SOL's price isn't known here: Jupiter isn't set up.")) : priceOf(SOL)
+
+      return Swap.of({ tokens, transaction, held, solPrice })
     })
   ).pipe(Layer.provide(FetchHttpClient.layer))
 }

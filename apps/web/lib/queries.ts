@@ -403,6 +403,13 @@ export const useTransfers = (token: string | undefined) => useAtomValue(orIdle(t
 const depositAddress = readFamily((_token: string) => (c) => c.deposits.address(), { focus: true, keys: { depositAddress: [] }, every: () => 20_000 })
 export const useDepositAddress = (token: string | undefined) => useAtomValue(orIdle(token && depositAddress(token)))
 
+/**
+ * What a withdrawal to `to` pays to open its USDC account (micro-USDC): 0 when it has one. It follows SOL's price, so
+ * it's read again every 30 seconds while on screen; the server refuses a withdrawal whose fee rose past the one shown.
+ */
+const withdrawalFee = readFamily((k: { token: string; to: string }) => (c) => c.deposits.withdrawalFee({ query: { to: k.to } }), { every: () => 30_000 })
+export const useWithdrawalFee = (token: string | undefined, to: string | undefined) => useAtomValue(orIdle(!!token && !!to && withdrawalFee({ token, to })))
+
 /** The tokens a Top-Up takes: 1Click's from other chains, and the swap-paid ones (USDT, ORE) at the Deposit Address. */
 const topUpAssets = readFamily((_token: string) => (c) => c.topup.assets(), { stale: "5 minutes" })
 export const useTopUpAssets = (token: string | undefined) => useAtomValue(orIdle(token && topUpAssets(token)))

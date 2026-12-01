@@ -52,9 +52,9 @@ export function useWalletActions() {
     setLimits: (perPurchase: string, daily: string) =>
       run("Saving your limits", `Limits saved: ${limitsText(perPurchase, daily)}`, () =>
         api((c) => c.deposits.limits({ payload: { perPurchase, daily } }), token)),
-    /** From the Balance to any Solana address (its USDC account is opened if it has none). */
-    withdraw: (micro: number, to: string) =>
-      run(`Withdrawing ${usd(micro)}`, `${usd(micro)} sent`, () => api((c) => c.deposits.withdrawal({ payload: { amount: micro, to } }), token)),
+    /** From the Balance to any Solana address; `fee` of `micro` opens its USDC account if it has none (useWithdrawalFee). */
+    withdraw: (micro: number, to: string, fee: number) =>
+      run(`Withdrawing ${usd(micro)}`, `${usd(micro - fee)} sent`, () => api((c) => c.deposits.withdrawal({ payload: { amount: micro, to, fee } }), token)),
     /**
      * USDT or ORE at the Deposit Address into the Balance: all of it, swapped by Jupiter and deposited in one
      * transaction, with a minimum out the chain enforces (ADR-0014, ADR-0015).

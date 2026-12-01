@@ -10,7 +10,7 @@ import { errorMessage, failure, invalidate } from "@/lib/api"
 import { dollars, toMicro, usd, usdUp } from "@/lib/format"
 import { modeName } from "@/lib/modes"
 import { pendingMode, setPendingMode } from "@/lib/onboarding"
-import { dataOf, useDepositAddress, useProgram, useTopUpAssets } from "@/lib/queries"
+import { dataOf, useDepositAddress, useProgram, useTopUpAssets, useWithdrawalFee } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { solanaPayUri, tapsFor, withdrawProblem } from "@/lib/top-up-quote"
 import { LoaderCircle } from "lucide-react"
@@ -218,14 +218,21 @@ export function DepositPanel({ need, onContinue }: { need?: number | undefined; 
 }
 
 export function WithdrawSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const { account, accountId } = useSession()
+  const { account, accountId, token } = useSession()
   const actions = useWalletActions()
   const [amount, setAmount] = useState("")
   const [to, setTo] = useState("")
   const [busy, setBusy] = useState(false)
   const balance = Number(account?.balance ?? 0)
   const micro = toMicro(amount)
-  const problem = to.trim() ? withdrawProblem(to.trim(), accountId) : undefined
+  const address = to.trim()
+  // A wallet that has never held USDC has no USDC account: opening one comes out of the withdrawal.
+  const feeRead = useWithdrawalFee(token, address && !withdrawProblem(address, accountId) ? address : undefined)
+  const fee = dataOf(feeRead)?.fee
+  const problem = address
+    ? withdrawProblem(address, accountId) ?? (feeRead._tag === "Failure" && fee === undefined ? errorMessage(failure(feeRead)) : undefined)
+    : undefined
+  const short = fee !== undefined && fee > 0 && micro > 0 && micro <= fee
 
   useEffect(() => {
     if (open) setAmount(dollars(balance))
@@ -260,15 +267,24 @@ export function WithdrawSheet({ open, onOpenChange }: { open: boolean; onOpenCha
           />
           {problem
             ? <p role="alert" className="text-sm font-medium text-bad">{problem}</p>
+            : address && fee === undefined
+            ? <p className="text-sm text-muted">Checking this address…</p>
+            : fee
+            ? (
+              <p className={`text-sm ${short ? "font-medium text-bad" : ""}`} aria-live="polite">
+                This wallet has never held USDC: check the address. Opening its USDC account costs <b>{usd(fee)}</b>, taken
+                from this withdrawal{micro > fee ? <>, so {usd(micro - fee)} arrives.</> : ". Withdraw more than that."}
+              </p>
+            )
             : <p className="text-sm text-muted">Check the address: transfers can't be undone. No fee.</p>}
         </div>
         <Button
           size="lg"
           loading={busy}
-          disabled={busy || !(micro > 0) || micro > balance || !to.trim() || !!problem}
+          disabled={busy || !(micro > 0) || micro > balance || !address || !!problem || fee === undefined || short}
           onClick={async () => {
             setBusy(true)
-            if (await actions.withdraw(micro, to.trim())) {
+            if (await actions.withdraw(micro, address, fee ?? 0)) {
               setTo("")
               onOpenChange(false)
             }
