@@ -3,7 +3,7 @@ import { PublicKey } from "@solana/web3.js"
 import { Config, Context, Effect, FiberSet, Layer, Option, Redacted, Schedule } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { SqlClient } from "effect/sql"
-import { Bot, GrammyError, InlineKeyboard } from "grammy"
+import { Bot, GrammyError, InlineKeyboard, type Transformer } from "grammy"
 import type { PhotoSize } from "grammy/types"
 import { randomUUID } from "node:crypto"
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions"
@@ -397,6 +397,13 @@ export const unlinkAccount = (accountId: string) =>
       sql`DELETE FROM pending_buys WHERE account_id = ${accountId}`
     ))).pipe(Effect.asVoid, Effect.orDie)
 
+/**
+ * No message the bot sends shows a link preview: Telegram's servers would fetch any link in it, and the Agent's replies
+ * are the model's own text, which a forwarded message or photo can steer.
+ */
+export const noLinkPreviews: Transformer = (prev, method, payload, signal) =>
+  prev(method, method === "sendMessage" ? { ...payload, link_preview_options: { is_disabled: true } } : payload, signal)
+
 /** A Buy tap waiting for the money its Balance lacks (waitingRound). */
 export interface Waiting {
   /** The offer's id: it keys the purchases, so buying twice buys once. */
@@ -500,6 +507,7 @@ export class Telegram extends Context.Service<Telegram, {
       const testnet = (yield* Cluster) !== "mainnet"
 
       const bot = Option.isSome(token) ? new Bot(Redacted.value(token.value)) : undefined
+      bot?.api.config.use(noLinkPreviews)
 
       const botName = bot ? yield* Effect.promise(() => bot.api.getMe().then((me) => me.username, () => undefined)) : undefined
       const botUrl = botName ? `https://t.me/${botName}` : undefined

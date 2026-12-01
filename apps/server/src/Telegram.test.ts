@@ -1,7 +1,7 @@
 import { CheckoutEmail, Purchase, PurchaseInvalid, redemptionFields } from "@luckout/api"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
-import { GrammyError } from "grammy"
+import { Bot, GrammyError } from "grammy"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { Pending } from "./Agent.ts"
@@ -16,6 +16,7 @@ import {
   holdBuy,
   makeOffers,
   messageLimits,
+  noLinkPreviews,
   photoSize,
   privateOnly,
   purchaseItems,
@@ -42,6 +43,31 @@ test("a failed send is logged without the message it carried", () => {
   assert.equal(describe(e), "sendMessage: 403 Forbidden: bot was blocked by the user")
   assert.equal(describe(new TypeError("fetch failed")), "TypeError: fetch failed")
   assert.equal(describe({ payload: { text: "Code: SECRET-123" } }), "object")
+})
+
+test("the bot's replies never carry a link preview, whatever link the model wrote", async () => {
+  const sent: Array<{ method: string; body: Record<string, unknown> }> = []
+  const bot = new Bot("1:test", {
+    botInfo: { id: 1, is_bot: true, first_name: "Luckout", username: "luckout_test_bot" } as never,
+    client: {
+      fetch: (async (url: string, init: { body: string }) => {
+        sent.push({ method: String(url).split("/").at(-1)!, body: JSON.parse(init.body) })
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 2, date: 0, chat: { id: 101, type: "private" }, text: "" } }))
+      }) as never
+    }
+  })
+  bot.api.config.use(noLinkPreviews)
+  // As the message handler sends the Agent's reply: ctx.reply, with and without the Buy buttons.
+  bot.on("message:text", async (ctx) => {
+    await ctx.reply("See https://example.com/?email=me@example.com")
+    await ctx.reply("Buy it?", { reply_markup: { inline_keyboard: [[{ text: "Buy", callback_data: "buy:1" }]] }, link_preview_options: { is_disabled: false } })
+  })
+  await bot.handleUpdate({ update_id: 1, message: { message_id: 1, date: 0, chat: { id: 101, type: "private", first_name: "A" }, from: { id: 101, is_bot: false, first_name: "A" }, text: "hi" } })
+  assert.deepEqual(sent.map((s) => [s.method, s.body.link_preview_options]), [
+    ["sendMessage", { is_disabled: true }],
+    ["sendMessage", { is_disabled: true }]
+  ])
+  assert.ok(sent[1]!.body.reply_markup, "the rest of the message is as it was")
 })
 
 test("a card's code and PIN are labelled from wherever Bitrefill puts them", () => {
