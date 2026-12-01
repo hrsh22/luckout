@@ -5,6 +5,9 @@
 //! Layout 2 (ADR-0016) put a Checkout's advance and pending refund, and their totals on Config, in what were spare
 //! bytes, so an account layout 1 wrote reads them as 0 and needs no migration. Only a Checkout that advances is written
 //! as layout 2: a rolled-back build refuses those, and keeps working on every other account (`PLAIN_LAYOUT`).
+//!
+//! The verifier (ADR-0018) took one more spare byte of Config, `verifier_set`, which an older build carries through as
+//! spare and ignores; its key sits in an account of its own (`Verifier`), as Config has no room for one.
 
 use anchor_lang::prelude::*;
 
@@ -28,6 +31,7 @@ pub const VAULT_SEED: &[u8] = b"vault-usdc";
 pub const CUSTOMER_SEED: &[u8] = b"customer";
 pub const CHECKOUT_SEED: &[u8] = b"checkout";
 pub const RANDOMNESS_SEED: &[u8] = b"randomness";
+pub const VERIFIER_SEED: &[u8] = b"verifier";
 
 /// Refuses an account written by a newer build, so a rolled-back build never misreads one.
 pub fn fresh(layout: u8) -> Result<()> {
@@ -101,7 +105,10 @@ pub struct Config {
     pub advanced: u64,
     /// Refunds owed to customers whose money had been advanced: the Vault doesn't hold them (`pay_refund`).
     pub refunds_pending: u64,
-    pub spare: [u8; 16],
+    /// While true, a `settle` that confirms a card and every `advance` also need the verifier's signature: its key is in
+    /// the Verifier account (ADR-0018). False: both work as before.
+    pub verifier_set: bool,
+    pub spare: [u8; 15],
     /// Append-only. Grows by one entry with each `add_game_version`.
     #[max_len(0)]
     pub versions: Vec<GameVersion>,
@@ -219,4 +226,16 @@ pub struct Randomness {
     /// sha256 of the VRF output, as MagicBlock's program hands it over once it has checked the proof.
     pub value: [u8; 32],
     pub filled: bool,
+}
+
+/// The verifier's key (ADR-0018), at [VERIFIER_SEED]: a key off our VM that co-signs once it has checked, with Bitrefill
+/// and the chain, that the money leaving the Vault for the Pay Wallet paid for cards. In force only while Config's
+/// `verifier_set` is true.
+#[account]
+#[derive(InitSpace)]
+pub struct Verifier {
+    pub layout: u8,
+    pub bump: u8,
+    pub key: Pubkey,
+    pub spare: [u8; 32],
 }

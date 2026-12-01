@@ -24,7 +24,8 @@ staging = []
 production = []
 
 [dependencies]
-anchor-lang = { version = "1.2.2", features = ["event-cpi"] }
+# allow-missing-optionals: a server built before an optional account was added leaves it out, and still works (ADR-0018).
+anchor-lang = { version = "1.2.2", features = ["event-cpi", "init-if-needed", "allow-missing-optionals"] }
 anchor-spl = { version = "1.2.2", default-features = false, features = ["token", "token_2022", "solana-v3"] }
 ephemeral-vrf-sdk = "=0.20.0"
 solana-sha256-hasher = "3.1"

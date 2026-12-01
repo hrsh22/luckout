@@ -343,6 +343,8 @@ impl Env {
                 oracle_queue: vrf(luckout::VRF_QUEUE),
                 slot_hashes: vrf(SLOT_HASHES),
                 randomness: vrf(randomness(&checkout, round)),
+                verifier: None,
+                verifier_signer: None,
             }
             .to_account_metas(None),
             data: luckout::instruction::Settle { delivered, failed }.data(),
@@ -492,6 +494,8 @@ impl Env {
                 vault_authority: pda(&[VAULT_AUTHORITY_SEED]),
                 pay_wallet: self.pay_wallet,
                 token_program: TOKEN,
+                verifier: None,
+                verifier_signer: None,
             }
             .to_account_metas(None),
             data: luckout::instruction::Advance { amount }.data(),
@@ -1443,6 +1447,138 @@ fn accounts_written_by_layout_1_load_and_work_and_an_advance_marks_its_checkout_
     ok(e.settle(&alice, 1, vec![0], vec![]));
     assert_eq!(e.customer(&alice).balance, 60 * USDC - 15 * USDC);
     e.assert_conserved(&[&alice]);
+}
+
+// ---------- the verifier (ADR-0018) ----------
+
+impl Env {
+    fn set_verifier_ix(&self, signer: &Pubkey, verifier: Option<Pubkey>) -> Instruction {
+        Instruction {
+            program_id: luckout::ID,
+            accounts: luckout::accounts::SetVerifier {
+                owner: *signer,
+                config: pda(&[CONFIG_SEED]),
+                verifier: pda(&[VERIFIER_SEED]),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: luckout::instruction::SetVerifier { verifier }.data(),
+        }
+    }
+
+    fn set_verifier(&mut self, verifier: Option<Pubkey>) -> litesvm::types::TransactionMetadata {
+        let owner = self.owner.insecure_clone();
+        let ix = self.set_verifier_ix(&owner.pubkey(), verifier);
+        ok(self.send(&[ix], &[&owner]))
+    }
+
+    fn verifier(&self) -> (bool, Pubkey) {
+        (self.config().verifier_set, self.read::<Verifier>(&pda(&[VERIFIER_SEED])).key)
+    }
+}
+
+/// A settle or an advance with the verifier's account and `by`'s signature in its last two places.
+fn signed_by(mut ix: Instruction, by: &Pubkey) -> Instruction {
+    let n = ix.accounts.len();
+    ix.accounts[n - 2] = AccountMeta::new_readonly(pda(&[VERIFIER_SEED]), false);
+    ix.accounts[n - 1] = AccountMeta::new_readonly(*by, true);
+    ix
+}
+
+/// A settle or an advance as a server from before ADR-0018 sends it: without the verifier's two accounts at all.
+fn as_before(mut ix: Instruction) -> Instruction {
+    ix.accounts.truncate(ix.accounts.len() - 2);
+    ix
+}
+
+#[test]
+fn without_a_verifier_settle_and_advance_work_as_before_even_from_an_older_server() {
+    let mut e = Env::new();
+    let alice = e.shopper(Mode::Normal);
+    e.deposit(&alice, 100 * USDC);
+    let op = e.operator.insecure_clone();
+    ok(e.admit(&alice, 0, vec![card(10 * USDC, Mode::Normal), card(10 * USDC, Mode::Normal)]));
+    ok(e.send(&[as_before(e.advance_ix(&alice, 0, 5 * USDC))], &[&op]));
+    ok(e.send(&[budget(), as_before(e.settle_ix(&alice, 0, vec![0], vec![1], false))], &[&op]));
+    // A verifier named and removed again is none.
+    let v = Keypair::new();
+    e.set_verifier(Some(v.pubkey()));
+    e.set_verifier(None);
+    ok(e.admit(&alice, 1, vec![card(10 * USDC, Mode::Normal)]));
+    ok(e.send(&[as_before(e.advance_ix(&alice, 1, USDC))], &[&op]));
+    ok(e.settle(&alice, 1, vec![0], vec![]));
+    e.assert_conserved(&[&alice]);
+}
+
+#[test]
+fn with_a_verifier_confirming_a_card_and_advancing_need_its_signature_and_failing_one_does_not() {
+    let mut e = Env::new();
+    e.fund_reserve(1_000 * USDC);
+    let alice = e.shopper(Mode::Normal);
+    e.deposit(&alice, 100 * USDC);
+    let (v, stranger, op) = (Keypair::new(), Keypair::new(), e.operator.insecure_clone());
+    ok(e.admit(&alice, 0, vec![card(10 * USDC, Mode::Normal), card(10 * USDC, Mode::Normal), card(10 * USDC, Mode::Normal)]));
+    e.set_verifier(Some(v.pubkey()));
+    assert_eq!(e.verifier(), (true, v.pubkey()));
+
+    // An advance: refused without the verifier, and with any other key in its place.
+    assert_fails(e.advance(&alice, 0, 5 * USDC), LuckoutError::NotVerified);
+    assert_fails(e.send(&[as_before(e.advance_ix(&alice, 0, 5 * USDC))], &[&op]), LuckoutError::NotVerified);
+    let theirs = signed_by(e.advance_ix(&alice, 0, 5 * USDC), &stranger.pubkey());
+    assert_fails(e.send(&[theirs], &[&op, &stranger]), LuckoutError::NotVerified);
+    let ours = signed_by(e.advance_ix(&alice, 0, 5 * USDC), &v.pubkey());
+    let mut alone = ours.clone();
+    alone.accounts[0] = AccountMeta::new_readonly(v.pubkey(), true);
+    assert_fails(e.send(&[alone], &[&v]), LuckoutError::NotOperator);
+    ok(e.send(&[ours], &[&op, &v]));
+
+    // Confirming a card: the same.
+    assert_fails(e.settle(&alice, 0, vec![0], vec![]), LuckoutError::NotVerified);
+    assert_fails(e.send(&[budget(), as_before(e.settle_ix(&alice, 0, vec![0], vec![1], false))], &[&op]), LuckoutError::NotVerified);
+    let theirs = signed_by(e.settle_ix(&alice, 0, vec![0], vec![], false), &stranger.pubkey());
+    assert_fails(e.send(&[budget(), theirs], &[&op, &stranger]), LuckoutError::NotVerified);
+    ok(e.send(&[budget(), signed_by(e.settle_ix(&alice, 0, vec![0], vec![], false), &v.pubkey())], &[&op, &v]));
+    assert_eq!(e.tokens(&e.pay_wallet), 10 * USDC, "the advance and the rest of the card's price");
+
+    // Failing a card repays nothing, so it needs no verifier; nor does a Reclaim.
+    ok(e.settle(&alice, 0, vec![], vec![1]));
+    e.warp(luckout::RECLAIM_AFTER);
+    ok(e.reclaim(&alice, 0, 2));
+    assert!(e.closed(&alice, 0));
+
+    // A Lucky card: the randomness accounts and the verifier's go together, and the Draw needs no verifier.
+    ok(e.admit(&alice, 1, vec![card(10 * USDC, Mode::Lucky(1))]));
+    let lucky = signed_by(e.settle_ix(&alice, 1, vec![0], vec![], true), &v.pubkey());
+    ok(e.send(&[budget(), lucky], &[&op, &v]));
+    e.answer(&alice.checkout(1), 0);
+    ok(e.finish(&alice, 1, 0));
+    e.assert_conserved(&[&alice]);
+}
+
+#[test]
+fn the_owner_alone_names_changes_or_removes_the_verifier_and_never_a_key_with_another_role() {
+    let mut e = Env::new();
+    let (owner, stranger) = (e.owner.insecure_clone(), Keypair::new());
+    e.svm.airdrop(&stranger.pubkey(), 1_000_000_000).unwrap();
+    assert!(!e.config().verifier_set, "none until the owner names one");
+    let theirs = e.set_verifier_ix(&stranger.pubkey(), Some(stranger.pubkey()));
+    assert_fails(e.send(&[theirs], &[&stranger]), LuckoutError::NotOwner);
+    for k in [owner.pubkey(), e.operator.pubkey(), Pubkey::default(), luckout::ID] {
+        let ix = e.set_verifier_ix(&owner.pubkey(), Some(k));
+        assert_fails(e.send(&[ix], &[&owner]), LuckoutError::BadRole);
+    }
+    let (v, w) = (Keypair::new(), Keypair::new());
+    let named = e.set_verifier(Some(v.pubkey()));
+    let event = named.logs.iter().find_map(|l| l.strip_prefix("Program data: ")).map(base64_decode).unwrap();
+    assert_eq!(&event[..8], luckout::VerifierSet::DISCRIMINATOR);
+    assert_eq!(luckout::VerifierSet::try_from_slice(&event[8..]).unwrap().verifier, Some(v.pubkey()));
+    // Changing it keeps the account it has.
+    e.set_verifier(Some(w.pubkey()));
+    assert_eq!(e.verifier(), (true, w.pubkey()));
+    let theirs = e.set_verifier_ix(&stranger.pubkey(), None);
+    assert_fails(e.send(&[theirs], &[&stranger]), LuckoutError::NotOwner);
+    e.set_verifier(None);
+    assert_eq!(e.verifier(), (false, Pubkey::default()));
 }
 
 // ---------- owner ----------
