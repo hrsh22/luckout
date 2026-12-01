@@ -98,6 +98,8 @@ test("every owner action the server builds passes, byte for byte", async () => {
     [{ _tag: "accept_owner" }, [kit(program.instruction("accept_owner", { new_owner: k(owner), config: program.config }))]],
     [{ _tag: "set_guardian", guardian: attacker }, [kit(program.instruction("set_guardian", ownerOnly, { guardian: k(attacker) }))]],
     [{ _tag: "set_guardian", guardian: null }, [kit(program.instruction("set_guardian", ownerOnly, { guardian: null }))]],
+    [{ _tag: "set_verifier", verifier: attacker }, [kit(program.instruction("set_verifier", { ...ownerOnly, verifier: program.verifier }, { verifier: k(attacker) }))]],
+    [{ _tag: "set_verifier", verifier: null }, [kit(program.instruction("set_verifier", { ...ownerOnly, verifier: program.verifier }, { verifier: null }))]],
     [{ _tag: "upgrade", buffer: attacker }, [upgrade()]]
   ]
   for (const [action, ixs] of cases) assert.equal(await ownerTxProblem(wire(ixs), action, owner, mint), undefined, action._tag)
@@ -112,6 +114,7 @@ test("a transaction that isn't exactly what the admin asked for is refused befor
 
   await refuse([kit(program.instruction("set_operator", ownerOnly, { operator: k(attacker) }))], { _tag: "set_operator", operator: feePayer }, /isn't the one you asked for/)
   await refuse([kit(program.instruction("propose_owner", ownerOnly, { new_owner: k(attacker) }))], { _tag: "propose_owner", newOwner: null }, /isn't the one you asked for/)
+  await refuse([kit(program.instruction("set_verifier", { ...ownerOnly, verifier: program.verifier }, { verifier: k(attacker) }))], { _tag: "set_verifier", verifier: feePayer }, /isn't the one you asked for/)
   await refuse([pause], { _tag: "set_paused", paused: false }, /isn't the one you asked for/)
   await refuse([kit(payout(100))], { _tag: "withdraw_reserve", amount: 10 }, /isn't the one you asked for/)
   // The owner's signature carried into a transfer of their own USDC, or into a look-alike program.

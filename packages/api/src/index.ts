@@ -677,6 +677,8 @@ export const OwnerAction = Schema.Union([
   Schema.TaggedStruct("accept_owner", {}),
   /** The guardian can only pause; null removes it. */
   Schema.TaggedStruct("set_guardian", { guardian: Schema.NullOr(Address) }),
+  /** The verifier co-signs what repays the Pay Wallet (ADR-0018); null removes it. */
+  Schema.TaggedStruct("set_verifier", { verifier: Schema.NullOr(Address) }),
   /** Replaces the program with the build in `buffer`, signed by the upgrade authority, which must hold the buffer (deploy/README.md). */
   Schema.TaggedStruct("upgrade", { buffer: Address })
 ])
@@ -746,7 +748,9 @@ export class AdminOverview extends Schema.Class<AdminOverview>("AdminOverview")(
     payWallet: Schema.String,
     paused: Schema.Boolean,
     /** A key that can only pause, so a pause never waits on the owner. */
-    guardian: Schema.optional(Schema.String)
+    guardian: Schema.optional(Schema.String),
+    /** A key off our VM that co-signs every settle that confirms a card and every advance (ADR-0018). */
+    verifier: Schema.optional(Schema.String)
   }),
   /** An admin stopped new purchases on the server (any admin can, unlike the program's pause). */
   salesStopped: Schema.Boolean,

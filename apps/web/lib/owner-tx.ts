@@ -42,6 +42,8 @@ export async function instructionData(action: OwnerAction): Promise<Uint8Array> 
     ? option(action.newOwner === null ? undefined : key(action.newOwner))
     : action._tag === "set_guardian"
     ? option(action.guardian === null ? undefined : key(action.guardian))
+    : action._tag === "set_verifier"
+    ? option(action.verifier === null ? undefined : key(action.verifier))
     : [] // set_pay_wallet and accept_owner take none; an upgrade isn't the program's
   return Uint8Array.from([...hash.subarray(0, 8), ...args])
 }

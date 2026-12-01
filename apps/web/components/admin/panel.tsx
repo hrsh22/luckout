@@ -100,7 +100,7 @@ function Loading() {
   )
 }
 
-type Open = "fund" | "withdraw-reserve" | "withdraw-proceeds" | "pause" | "cap" | "repay" | "min-lucky" | "operator" | "pay-wallet" | "owner" | "guardian" | "upgrade"
+type Open = "fund" | "withdraw-reserve" | "withdraw-proceeds" | "pause" | "cap" | "repay" | "min-lucky" | "operator" | "pay-wallet" | "owner" | "guardian" | "verifier" | "upgrade"
 
 function Dashboard({ o }: { o: AdminOverview }) {
   const owner = useOwner(o)
@@ -192,6 +192,8 @@ function Dashboard({ o }: { o: AdminOverview }) {
           onOwner={show("owner")}
           onGuardian={show("guardian")}
           onRemoveGuardian={owner.asOwner(() => void owner.sign({ _tag: "set_guardian", guardian: null }, "Removing the guardian", "The guardian can no longer pause"))}
+          onVerifier={show("verifier")}
+          onRemoveVerifier={owner.asOwner(() => void owner.sign({ _tag: "set_verifier", verifier: null }, "Removing the verifier", "Settles and advances no longer need it"))}
           onUpgrade={show("upgrade")}
         />
         <PurchasesCard p={o.purchases} />
@@ -290,6 +292,17 @@ function Dashboard({ o }: { o: AdminOverview }) {
         problem={(v) => (v === o.program.guardian ? "That's the guardian now" : undefined)}
         save={(v) => `Make ${shortAccount(v)} the guardian`}
         onSave={(v) => owner.sign({ _tag: "set_guardian", guardian: v }, "Naming the guardian", `${shortAccount(v)} can pause the program now`)}
+      />
+      <ValueSheet
+        kind="address"
+        open={open === "verifier"}
+        onClose={close}
+        title={o.program.verifier ? "Change the verifier" : "Name a verifier"}
+        description="It must also sign every settle that repays the Pay Wallet, and every advance. Set it up on Cloudflare first (deploy/README.md)."
+        label="Verifier's address"
+        problem={(v) => (v === o.program.verifier ? "That's the verifier now" : undefined)}
+        save={(v) => `Make ${shortAccount(v)} the verifier`}
+        onSave={(v) => owner.sign({ _tag: "set_verifier", verifier: v }, "Naming the verifier", `${shortAccount(v)} co-signs repayments now`)}
       />
       <UpgradeSheet open={open === "upgrade"} onClose={close} owner={owner} />
       <ValueSheet
@@ -403,13 +416,15 @@ function LimitsCard({ o }: { o: AdminOverview }) {
 }
 
 /** The program's keys and accounts, each linked to Solana Explorer, and the owner's rarer changes. */
-function ProgramCard({ o, onOperator, onPayWallet, onOwner, onGuardian, onRemoveGuardian, onUpgrade }: {
+function ProgramCard({ o, onOperator, onPayWallet, onOwner, onGuardian, onRemoveGuardian, onVerifier, onRemoveVerifier, onUpgrade }: {
   o: AdminOverview
   onOperator: () => void
   onPayWallet: () => void
   onOwner: () => void
   onGuardian: () => void
   onRemoveGuardian: () => void
+  onVerifier: () => void
+  onRemoveVerifier: () => void
   onUpgrade: () => void
 }) {
   const p = o.program
@@ -419,6 +434,7 @@ function ProgramCard({ o, onOperator, onPayWallet, onOwner, onGuardian, onRemove
     ["Proposed owner", p.pendingOwner],
     ["Operator", p.operator],
     ["Guardian (pause only)", p.guardian],
+    ["Verifier (co-signs repayments)", p.verifier],
     ["Pay Wallet's USDC", p.payWallet],
     ["Vault", p.vault],
     ["USDC", p.usdcMint]
@@ -443,6 +459,8 @@ function ProgramCard({ o, onOperator, onPayWallet, onOwner, onGuardian, onRemove
         <Button size="sm" variant="light" onClick={onOwner}>Transfer ownership</Button>
         <Button size="sm" variant="light" onClick={onGuardian}>{p.guardian ? "Change the guardian" : "Name a guardian"}</Button>
         {p.guardian && <Button size="sm" variant="light" onClick={onRemoveGuardian}>Remove the guardian</Button>}
+        <Button size="sm" variant="light" onClick={onVerifier}>{p.verifier ? "Change the verifier" : "Name a verifier"}</Button>
+        {p.verifier && <Button size="sm" variant="light" onClick={onRemoveVerifier}>Remove the verifier</Button>}
         <Button size="sm" variant="light" onClick={onUpgrade}>Upgrade the program</Button>
       </div>
     </div>
