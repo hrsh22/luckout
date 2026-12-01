@@ -978,8 +978,19 @@ export class DepositsApi extends HttpApiGroup.make("deposits").add(
   HttpApiEndpoint.get("address", "/deposits/address", { success: DepositAddress, error: PurchaseInvalid }),
   HttpApiEndpoint.post("approval", "/deposits/approval", { payload: Schema.Struct({ mode: Mode }), success: PreparedTransaction, error: PurchaseInvalid }),
   HttpApiEndpoint.post("submit", "/transactions/submit", { payload: PreparedTransaction, success: Submitted, error: PurchaseInvalid }),
+  /** What a withdrawal to `to` pays to open its USDC account, in micro-USDC: 0 when it has one. */
+  HttpApiEndpoint.get("withdrawalFee", "/deposits/withdrawal-fee", {
+    query: { to: Schema.String.check(Schema.isMaxLength(64)) },
+    success: Schema.Struct({ fee: Schema.Int }),
+    error: PurchaseInvalid
+  }),
+  /** `amount` leaves the Balance; `fee`, the most of it the customer agreed to pay for opening `to`'s USDC account. */
   HttpApiEndpoint.post("withdrawal", "/transactions/withdrawal", {
-    payload: Schema.Struct({ amount: Schema.Int.check(Schema.isGreaterThan(0)), to: Schema.String.check(Schema.isMaxLength(64)) }),
+    payload: Schema.Struct({
+      amount: Schema.Int.check(Schema.isGreaterThan(0)),
+      to: Schema.String.check(Schema.isMaxLength(64)),
+      fee: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))
+    }),
     success: PreparedTransaction,
     error: PurchaseInvalid
   }),

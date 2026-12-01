@@ -4,10 +4,13 @@
  * that USDC account's delegate. From then on `deposit_for`, which anyone may call, moves what arrives there into their
  * own Balance and nowhere else. The server calls it in a sweep every two minutes and whenever the RPC's webhook says
  * something moved. Less than 1 USDC waits until more arrives.
+ *
+ * We open a customer's own USDC account only with that approval, and anyone else's only when a withdrawal pays for it:
+ * its owner can close it and take back the rent our fee payer put down.
  */
-import type { CustomerAccount, Mode } from "@luckout/api"
+import { type CustomerAccount, MIN_DEPOSIT, type Mode } from "@luckout/api"
 import { createApproveInstruction, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token"
-import { PublicKey, type TransactionInstruction } from "@solana/web3.js"
+import { PublicKey, SYSVAR_RENT_PUBKEY, type TransactionInstruction } from "@solana/web3.js"
 import { Config, Context, Effect, Layer, Option, Redacted, Schedule } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { SqlClient } from "effect/sql"
@@ -15,10 +18,11 @@ import { createHmac, timingSafeEqual } from "node:crypto"
 import { Alerts } from "./Alerts.ts"
 import type { Customer } from "./Program.ts"
 import { type RawAccount, Solana, SolanaUnavailable } from "./Solana.ts"
+import { Swap } from "./Swap.ts"
 
-/** The program's minimum deposit: what a deposit's fee is worth moving for. */
-export const MIN_DEPOSIT = 1_000_000n
 const MAX_APPROVAL = 2n ** 64n - 1n
+/** A USDC account's size for rent: SPL Token's 165 bytes, and the 128 Solana counts for any account. */
+const USDC_ACCOUNT_BYTES = 165 + 128
 /** Failed deposits in a row before an account's alert: a blip or two (the RPC, a busy minute) isn't one. */
 const FAILURES_BEFORE_ALERT = 3
 
@@ -69,8 +73,13 @@ export class Deposits extends Context.Service<Deposits, {
   readonly sweep: Effect.Effect<void>
   /** Runs a sweep soon, once, however many webhooks ask for one at once. */
   readonly nudge: Effect.Effect<void>
-  /** A withdrawal of `amount` from the Balance to any Solana address (its USDC account opened if it has none). */
-  withdrawal(wallet: string, amount: number, to: string): Effect.Effect<Prepared, SolanaUnavailable>
+  /** What a withdrawal to `to` pays to open its USDC account, in micro-USDC: 0 when it has one. */
+  withdrawalFee(wallet: string, to: string): Effect.Effect<number, SolanaUnavailable>
+  /**
+   * A withdrawal of `amount` from the Balance to any Solana address. One with no USDC account pays for opening it from
+   * `amount` (withdrawalFee, refused above `fee`, what the customer was shown), and the rest arrives.
+   */
+  withdrawal(wallet: string, amount: number, to: string, fee: number): Effect.Effect<Prepared, SolanaUnavailable>
   /** New Spending Limits; u64's maximum is "No limit". */
   limits(wallet: string, perPurchase: bigint, daily: bigint): Effect.Effect<Prepared, SolanaUnavailable>
   defaultMode(wallet: string, mode: Mode): Effect.Effect<Prepared, SolanaUnavailable>
@@ -83,6 +92,7 @@ export class Deposits extends Context.Service<Deposits, {
       const sql = yield* SqlClient.SqlClient
       const solana = yield* Solana
       const alerts = yield* Alerts
+      const swap = yield* Swap
       const program = solana.program
 
       const usdcOf = (wallet: PublicKey) => Effect.map(solana.config, (c) => ({ mint: c.usdc_mint, usdc: getAssociatedTokenAddressSync(c.usdc_mint, wallet) }))
@@ -92,11 +102,17 @@ export class Deposits extends Context.Service<Deposits, {
           const wallet = new PublicKey(walletText)
           if (!solana.feePayer) return yield* new SolanaUnavailable({ message: "the fee payer isn't set" })
           const { mint, usdc } = yield* usdcOf(wallet)
+          const [account, customer] = yield* Effect.all([solana.account(usdc), solana.customer(wallet)])
+          // Their USDC account opens with their Customer account, once. One they've closed since isn't opened again at
+          // our cost: USDC sent to it opens it, at the sender's.
+          if (customer && !account) {
+            return yield* new SolanaUnavailable({ message: "Your Deposit Address's USDC account was closed. Send USDC there to open it again, then approve again." })
+          }
           const ixs: Array<TransactionInstruction> = [
-            createAssociatedTokenAccountIdempotentInstruction(solana.feePayer, usdc, wallet, mint),
+            ...(customer ? [] : [createAssociatedTokenAccountIdempotentInstruction(solana.feePayer, usdc, wallet, mint)]),
             createApproveInstruction(usdc, program.vaultAuthority, wallet, MAX_APPROVAL)
           ]
-          if (!(yield* solana.customer(wallet))) {
+          if (!customer) {
             ixs.push(program.instruction("open", { wallet, payer: solana.feePayer, config: program.config, customer: program.customer(wallet) }, {
               default_mode: programMode(mode)
             }))
@@ -185,19 +201,51 @@ export class Deposits extends Context.Service<Deposits, {
       }).pipe(Effect.asVoid)
 
       const customerAccounts = (wallet: PublicKey) => ({ wallet, config: program.config, customer: program.customer(wallet) })
-      const withdrawal = (walletText: string, amount: number, toText: string) =>
+      /** Where a withdrawal from `walletText` to `toText` lands: `toText`'s USDC account. */
+      const destination = (walletText: string, toText: string) =>
         Effect.gen(function*() {
           const wallet = new PublicKey(walletText)
           const to = yield* Effect.try({ try: () => new PublicKey(toText), catch: () => new SolanaUnavailable({ message: "That isn't a Solana address" }) })
           // USDC sent there moves straight back into the Balance (deposit_for): a withdrawal that only costs fees.
           if (to.equals(wallet)) return yield* new SolanaUnavailable({ message: "That's your own Deposit Address: what lands there moves back into your balance. Send it to another address." })
-          if (!solana.feePayer) return yield* new SolanaUnavailable({ message: "the fee payer isn't set" })
           const { mint } = yield* usdcOf(wallet)
-          const toUsdc = getAssociatedTokenAddressSync(mint, to, true)
+          return { wallet, to, mint, usdc: getAssociatedTokenAddressSync(mint, to, true) }
+        })
+      /**
+       * Opening `usdc`'s account, in micro-USDC: its rent at SOL's price, rounded up to the cent, or 0 when it's open.
+       * Its owner, not us, gets that rent back when it closes, so we never open one for free.
+       */
+      const openingFee = (usdc: PublicKey) =>
+        Effect.gen(function*() {
+          const [account, rent] = yield* solana.accounts([usdc, SYSVAR_RENT_PUBKEY])
+          if (account) return 0
+          if (!rent) return yield* new SolanaUnavailable({ message: "Solana didn't say what rent costs. Try again in a minute." })
+          // The Rent sysvar: lamports per byte-year, then the years of it that make an account rent-exempt (f64).
+          const lamports = USDC_ACCOUNT_BYTES * Number(rent.data.readBigUInt64LE(0)) * rent.data.readDoubleLE(8)
+          const price = yield* swap.solPrice.pipe(Effect.mapError((e) => new SolanaUnavailable({ message: e.message })))
+          return Math.ceil((lamports / 1e9) * price * 100) * 10_000
+        })
+      const withdrawalFee = (walletText: string, toText: string) => Effect.flatMap(destination(walletText, toText), (d) => openingFee(d.usdc))
+      const withdrawal = (walletText: string, amount: number, toText: string, agreed: number) =>
+        Effect.gen(function*() {
+          const feePayer = solana.feePayer
+          if (!feePayer) return yield* new SolanaUnavailable({ message: "the fee payer isn't set" })
+          const d = yield* destination(walletText, toText)
+          const fee = yield* openingFee(d.usdc)
+          const cost = `$${(fee / 1e6).toFixed(2)}`
+          if (fee > agreed) {
+            return yield* new SolanaUnavailable({ message: `That address has no USDC account yet. Opening one costs ${cost} now: check and try again.` })
+          }
+          if (amount <= fee) return yield* new SolanaUnavailable({ message: `That's less than the ${cost} it costs to open that address's USDC account.` })
+          const withdraw = (micro: number, to: PublicKey) =>
+            program.instruction("withdraw", { ...customerAccounts(d.wallet), vault: program.vault, vault_authority: program.vaultAuthority, to }, { amount: BigInt(micro) })
+          const config = yield* solana.config
           return yield* solana.prepare([
-            createAssociatedTokenAccountIdempotentInstruction(solana.feePayer, toUsdc, to, mint),
-            program.instruction("withdraw", { ...customerAccounts(wallet), vault: program.vault, vault_authority: program.vaultAuthority, to: toUsdc }, { amount: BigInt(amount) })
-          ], wallet)
+            // Opened only when paid for, the fee going to the Pay Wallet. Found open but closed before this lands, it
+            // fails instead.
+            ...(fee > 0 ? [createAssociatedTokenAccountIdempotentInstruction(feePayer, d.usdc, d.to, d.mint), withdraw(fee, config.pay_wallet)] : []),
+            withdraw(amount - fee, d.usdc)
+          ], d.wallet)
         })
       const limits = (walletText: string, perPurchase: bigint, daily: bigint) => {
         const wallet = new PublicKey(walletText)
@@ -228,7 +276,7 @@ export class Deposits extends Context.Service<Deposits, {
           Effect.map(accountOf)
         )
 
-      return Deposits.of({ approval, status, account, sweep, nudge, withdrawal, limits, defaultMode, reclaim })
+      return Deposits.of({ approval, status, account, sweep, nudge, withdrawalFee, withdrawal, limits, defaultMode, reclaim })
     })
   )
 }
