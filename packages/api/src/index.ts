@@ -136,9 +136,15 @@ export class Draw extends Schema.Class<Draw>("Draw")({
   finalBps: Schema.Int,
   finalPrice: MicroUsdc,
   cashback: MicroUsdc,
-  /** Its Draw Proof: the transaction that finished it and the card's place in its Checkout (`/draw/{tx}?card={card}`). */
-  proof: Schema.optional(Schema.Struct({ tx: Schema.String, card: Schema.Int }))
+  /** Its Draw Proof: the transaction that finished it, its Checkout's address and the card's place in it (drawProofPath). */
+  proof: Schema.optional(Schema.Struct({ tx: Schema.String, checkout: Schema.String, card: Schema.Int }))
 }) {}
+
+/**
+ * A Draw Proof page's path. One transaction may finish several Checkouts' Draws, each numbering its cards from 0, so a
+ * card is named by its Checkout and its place in it.
+ */
+export const drawProofPath = (tx: string, checkout: string, card: number) => `/draw/${tx}?checkout=${checkout}&card=${card}`
 
 /** "waiting": we're topping up our Bitrefill credit for this card; the customer isn't charged until it's ordered. */
 export const PurchaseStatus = Schema.Literals(["pending", "waiting", "delivered", "failed", "rejected"])
@@ -344,10 +350,10 @@ export class SystemApi extends HttpApiGroup.make("system", { topLevel: true }).a
   HttpApiEndpoint.get("health", "/health", { success: HttpApiSchema.NoContent }),
   HttpApiEndpoint.get("status", "/status", { success: ShopStatus }),
   HttpApiEndpoint.get("program", "/program", { success: ProgramInfo, error: ChainUnavailable }),
-  /** NotFound for anything that isn't a landed transaction with a Draw (of that card, if one is named). */
+  /** NotFound for anything that isn't a landed transaction with a Draw (of that Checkout and card, if named). */
   HttpApiEndpoint.get("drawProof", "/draws/:signature", {
     params: { signature: Schema.String },
-    query: { card: Schema.optional(Schema.NumberFromString) },
+    query: { checkout: Schema.optional(Schema.String), card: Schema.optional(Schema.NumberFromString) },
     success: DrawProof,
     error: [NotFound, ChainUnavailable]
   }),
@@ -435,8 +441,9 @@ export class CheckoutEmail extends Schema.Class<CheckoutEmail>("CheckoutEmail")(
   email: Schema.optional(Schema.String),
   bitrefill: Schema.optional(Schema.Boolean),
   /**
-   * What this email has used of a guest's limits (GUEST_LIMITS) through Luckout: cards in the last 24 hours, and
-   * micro-USDC in the last 24 hours and 30 days. Only with an email that orders need.
+   * What this account's cards with this email have used of a guest's limits (GUEST_LIMITS) through Luckout: cards in
+   * the last 24 hours, and micro-USDC in the last 24 hours and 30 days. Only with an email that orders need. The
+   * server counts every account's cards with the email when it checks a purchase.
    */
   used: Schema.optional(Schema.Struct({ orders: Schema.Int, day: MicroUsdc, month: MicroUsdc }))
 }) {}
@@ -728,8 +735,18 @@ export class UndeliveredCard extends Schema.Class<UndeliveredCard>("UndeliveredC
   /**
    * Bitrefill's refund to the Pay Wallet, once it arrived: its transaction, when, and who said so ("server" when the
    * server found it). `unsure`: the server found it by its amount, but it didn't come from the address we paid.
+   * `short`: what it fell short of what was owed, taken as Bitrefill's fee since Bitrefill said it refunded.
    */
-  claimed: Schema.optional(Schema.Struct({ tx: Schema.String, at: Schema.String, by: Schema.String, unsure: Schema.optional(Schema.Boolean) })),
+  claimed: Schema.optional(Schema.Struct({
+    tx: Schema.String,
+    at: Schema.String,
+    by: Schema.String,
+    unsure: Schema.optional(Schema.Boolean),
+    short: Schema.optional(MicroUsdc)
+  })),
+  /** Bitrefill's own word, from its invoice: whether it refunded the failed cards, and whether it saw our payment (missing until read). */
+  bitrefillRefunded: Schema.Literals(["yes", "no", "unknown"]),
+  paymentSeen: Schema.optional(Schema.Boolean),
   /** No refund yet, REFUND_DUE_DAYS after we paid: time to ask Bitrefill support. */
   overdue: Schema.Boolean
 }) {}
@@ -854,6 +871,15 @@ export class AdminPurchase extends Schema.Class<AdminPurchase>("AdminPurchase")(
   admitTx: Schema.optional(Schema.String),
   settleTx: Schema.optional(Schema.String),
   createdAt: Schema.String,
+  /** When our payment to Bitrefill landed. */
+  paidAt: Schema.optional(Schema.String),
+  /** Bitrefill's own times for its invoice: created, our payment seen and confirmed, every card delivered. */
+  bitrefillTimes: Schema.optional(Schema.Struct({
+    created: Schema.optional(Schema.String),
+    detected: Schema.optional(Schema.String),
+    confirmed: Schema.optional(Schema.String),
+    delivered: Schema.optional(Schema.String)
+  })),
   updatedAt: Schema.String
 }) {}
 
@@ -982,8 +1008,19 @@ export class DepositsApi extends HttpApiGroup.make("deposits").add(
   HttpApiEndpoint.get("address", "/deposits/address", { success: DepositAddress, error: PurchaseInvalid }),
   HttpApiEndpoint.post("approval", "/deposits/approval", { payload: Schema.Struct({ mode: Mode }), success: PreparedTransaction, error: PurchaseInvalid }),
   HttpApiEndpoint.post("submit", "/transactions/submit", { payload: PreparedTransaction, success: Submitted, error: PurchaseInvalid }),
+  /** What a withdrawal to `to` pays to open its USDC account, in micro-USDC: 0 when it has one. */
+  HttpApiEndpoint.get("withdrawalFee", "/deposits/withdrawal-fee", {
+    query: { to: Schema.String.check(Schema.isMaxLength(64)) },
+    success: Schema.Struct({ fee: Schema.Int }),
+    error: PurchaseInvalid
+  }),
+  /** `amount` leaves the Balance; `fee`, the most of it the customer agreed to pay for opening `to`'s USDC account. */
   HttpApiEndpoint.post("withdrawal", "/transactions/withdrawal", {
-    payload: Schema.Struct({ amount: Schema.Int.check(Schema.isGreaterThan(0)), to: Schema.String.check(Schema.isMaxLength(64)) }),
+    payload: Schema.Struct({
+      amount: Schema.Int.check(Schema.isGreaterThan(0)),
+      to: Schema.String.check(Schema.isMaxLength(64)),
+      fee: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))
+    }),
     success: PreparedTransaction,
     error: PurchaseInvalid
   }),

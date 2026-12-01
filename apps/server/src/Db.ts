@@ -452,6 +452,20 @@ export const migrationSteps = {
   "0036_privy_logins": Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE known_accounts ADD COLUMN privy_id TEXT, ADD COLUMN logins TEXT, ADD COLUMN created_with TEXT, ADD COLUMN last_sign_in TIMESTAMPTZ`
+  }),
+  // A Draw Proof link names the card's Checkout as well as its place (drawProofPath): Draws kept before it get theirs.
+  "0037_draw_checkout": Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`UPDATE purchases p SET draw = p.draw || jsonb_build_object('checkout', c.address)
+      FROM checkouts c WHERE c.id = p.checkout_id AND p.draw ? 'finish' AND c.address IS NOT NULL`
+  }),
+  // What Bitrefill says about a checkout's invoice, as last read (Bitrefill.ts: InvoiceFacts, without emails): its
+  // times, the payment it saw, each order's state and refund. Which one-time alerts about it were said; when it first
+  // said the failed orders are refunded; and what a refund the server took short of what was owed fell short by.
+  "0038_bitrefill_invoice": Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE checkouts ADD COLUMN bitrefill JSONB, ADD COLUMN bitrefill_said TEXT[] NOT NULL DEFAULT '{}',
+               ADD COLUMN bitrefill_refunded_at TIMESTAMPTZ, ADD COLUMN refund_short BIGINT`
   })
 }
 const migrations = Migrator.fromRecord(migrationSteps)

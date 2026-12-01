@@ -13,21 +13,26 @@ import { address, getAddressEncoder, getBase64Encoder, getCompiledTransactionMes
 /** The program this site was built for: NEXT_PUBLIC_SOLANA_PROGRAM_ID, or the devnet program the IDL names. */
 export const PROGRAM_ID = process.env.NEXT_PUBLIC_SOLANA_PROGRAM_ID || "4Tziwbh1vEDremxPViXgEa91FP3Nv4hUyNmLXMzRK2Z3"
 
-const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111"
+export const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111"
 const LOADER = "BPFLoaderUpgradeab1e11111111111111111111111"
 
-const u64 = (n: number) => {
+export const u64 = (n: number | bigint | string) => {
   const b = new Uint8Array(8)
   new DataView(b.buffer).setBigUint64(0, BigInt(n), true)
   return [...b]
 }
-const u32 = (n: number) => [n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >>> 24) & 0xff]
+export const u32 = (n: number) => [n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >>> 24) & 0xff]
 const key = (a: string) => [...getAddressEncoder().encode(address(a))]
 const option = (bytes: Array<number> | undefined) => (bytes ? [1, ...bytes] : [0])
 
-/** The instruction's data, as Anchor codes it: sha256("global:<name>")'s first 8 bytes, then the arguments in Borsh. */
+/** An instruction's data, as Anchor codes it: sha256("global:<name>")'s first 8 bytes, then `args` in Borsh. */
+export async function anchorData(name: string, args: ReadonlyArray<number>): Promise<Uint8Array> {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`global:${name}`)))
+  return Uint8Array.from([...hash.subarray(0, 8), ...args])
+}
+
+/** The owner action's instruction data. */
 export async function instructionData(action: OwnerAction): Promise<Uint8Array> {
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`global:${action._tag}`)))
   const args = action._tag === "set_paused"
     ? [action.paused ? 1 : 0]
     : action._tag === "set_cashback_cap"
@@ -45,17 +50,21 @@ export async function instructionData(action: OwnerAction): Promise<Uint8Array> 
     : action._tag === "set_verifier"
     ? option(action.verifier === null ? undefined : key(action.verifier))
     : [] // set_pay_wallet and accept_owner take none; an upgrade isn't the program's
-  return Uint8Array.from([...hash.subarray(0, 8), ...args])
+  return anchorData(action._tag, args)
 }
 
-const same = (a: ArrayLike<number> | undefined, b: ArrayLike<number>) => !!a && a.length === b.length && Array.from(b).every((x, i) => a[i] === x)
+/** A prepared transaction's message (base64, as the server sends it). */
+export const decodeMessage = (transaction: string) =>
+  getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(getBase64Encoder().encode(transaction)).messageBytes)
+
+export const same = (a: ArrayLike<number> | undefined, b: ArrayLike<number>) => !!a && a.length === b.length && Array.from(b).every((x, i) => a[i] === x)
 
 /**
  * Why `transaction` (base64, as the server prepared it) isn't safe for `signer` to sign for `action`, or undefined if it
  * is. `mint` is the program's USDC, for the Pay Wallet's USDC account.
  */
 export async function ownerTxProblem(transaction: string, action: OwnerAction, signer: string, mint: string): Promise<string | undefined> {
-  const message = getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(getBase64Encoder().encode(transaction)).messageBytes)
+  const message = decodeMessage(transaction)
   // Ours are legacy: every account in plain sight, none from a lookup table.
   if (message.version !== "legacy") return "it isn't a plain transaction"
   const keys = message.staticAccounts
@@ -88,6 +97,12 @@ export async function ownerTxProblem(transaction: string, action: OwnerAction, s
   if (!same(ix.data, await instructionData(action))) return "its instruction isn't the one you asked for"
   const accounts = (ix.accountIndices ?? []).map((i) => keys[i])
   if (accounts[0] !== signer) return "it's for another signer"
+  // The program lets Proceeds go to the Pay Wallet too: "to you" means the owner's own USDC account, nowhere else.
+  if (action._tag === "withdraw_reserve" || (action._tag === "withdraw_proceeds" && action.to === "owner")) {
+    // OwnerPayout: owner, config, vault, vault authority, to, token program.
+    const [usdc] = await findAssociatedTokenPda({ owner: address(signer), mint: address(mint), tokenProgram: TOKEN_PROGRAM_ADDRESS })
+    if (accounts[4] !== usdc) return "it sends the money to another account"
+  }
   if (action._tag === "set_pay_wallet") {
     const [usdc] = await findAssociatedTokenPda({ owner: address(action.payWallet), mint: address(mint), tokenProgram: TOKEN_PROGRAM_ADDRESS })
     if (accounts[2] !== usdc) return "it names another Pay Wallet"

@@ -23,8 +23,8 @@ test("a URL is limited as the route the router matches it to, whatever its case,
   const router = FindMyWay.make<string>()
   const limits: Record<string, number> = {
     "/auth/challenge": 20, "/auth/verify": 20, "/auth/verify-evm": 20,
-    "/telegram/link-code": 20, "/telegram/unlink": 20, "/relay": 20, "/relay/intent": 20,
-    "/topup/swap": 20, "/topup/quote": 120,
+    "/telegram/link-code": 20, "/telegram/unlink": 20, "/transactions/submit": 20, "/transactions/withdrawal": 20,
+    "/deposits/approval": 20, "/deposits/address": 120, "/topup/swap": 20, "/topup/quote": 120,
     "/catalog": 60, "/catalog/:id": 60, "/quote": 60, "/quote/cart": 60, "/browse": 60, "/mcp": 60, "/draws/:signature": 60,
     "/telegram": 120, "/purchases": 120, "/purchases/:id": 120
   }
@@ -34,7 +34,7 @@ test("a URL is limited as the route the router matches it to, whatever its case,
     // The last slash doubled, and the first letter percent-encoded ("/%61uth/challenge").
     path.replace(/\/(?=[^/]*$)/, "//"), `/%${path.charCodeAt(1).toString(16)}${path.slice(2)}`, `http://host${path}`
   ]
-  for (const path of ["/auth/challenge", "/auth/verify-evm", "/telegram/link-code", "/relay", "/relay/intent", "/catalog", "/catalog/amazon-us", "/quote", "/quote/cart", "/browse", "/mcp", "/draws/5UfDuX", "/telegram", "/purchases", "/purchases/abc", "/topup/swap", "/topup/quote"]) {
+  for (const path of ["/auth/challenge", "/auth/verify-evm", "/telegram/link-code", "/transactions/submit", "/transactions/withdrawal", "/deposits/approval", "/deposits/address", "/catalog", "/catalog/amazon-us", "/quote", "/quote/cart", "/browse", "/mcp", "/draws/5UfDuX", "/telegram", "/purchases", "/purchases/abc", "/topup/swap", "/topup/quote"]) {
     for (const url of variants(path)) {
       const route = router.find("GET", url)?.handler
       assert.ok(route, `the router matches ${url}`)
@@ -80,7 +80,7 @@ test("a caller on Cloudflare's own network can't choose who its requests count a
 
 test("visitors behind one Cloudflare address are limited apart, and Cloudflare's header counts for nothing on a direct connection", async () => {
   // Two visitors arrive through the same Cloudflare edge: one using up its limit leaves the other alone.
-  const through = (visitor: string) => answered("/relay", { "x-forwarded-for": `${visitor}, ${EDGE}`, "cf-connecting-ip": visitor })
+  const through = (visitor: string) => answered("/transactions/submit", { "x-forwarded-for": `${visitor}, ${EDGE}`, "cf-connecting-ip": visitor })
   for (let i = 0; i < 20; i++) assert.equal(await through("198.51.100.201"), 204)
   assert.equal(await through("198.51.100.201"), 429)
   assert.equal(await through("198.51.100.202"), 204)

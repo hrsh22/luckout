@@ -8,8 +8,8 @@ import { Cluster } from "./Solana.ts"
 
 // On mainnet, cards are bought as a guest through Bitrefill's MCP endpoint with the customer's Checkout
 // Email, or on their own Bitrefill account once they've connected it (Connect.ts), and each invoice is paid
-// in USDC on Solana (`usdc_solana`) from our Pay Wallet (ADR-0015). The API key only reads:
-// the catalog, logos and prices. Devnet and a local validator buy Bitrefill's free test cards on REST with its
+// in USDC on Solana (`usdc_solana`) from our Pay Wallet (ADR-0015). The API key only reads: a copy of
+// the catalog twice a day, which answers browsing, search, the popular cards and logos, and prices. Devnet and a local validator buy Bitrefill's free test cards on REST with its
 // own account, since a guest can't buy those; a mainnet server doesn't start without a guest client (main.ts).
 
 const Product = Schema.Struct({
@@ -28,6 +28,33 @@ const Product = Schema.Struct({
   logo_background: Schema.optional(Schema.String),
   packages: Schema.optional(Schema.Array(Schema.Struct({ value: Schema.String, amount: Schema.optional(Schema.Number) })))
 })
+
+/** A card as our catalog copy keeps it: what browsing, search and the popular cards show. */
+const Listed = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  country_code: Schema.String,
+  country_name: Schema.optional(Schema.String),
+  currency: Schema.String,
+  base_name: Schema.optional(Schema.String),
+  categories: Schema.optional(Schema.Array(Schema.String)),
+  image: Schema.optional(Schema.String),
+  logo_background: Schema.optional(Schema.String)
+})
+type Listed = typeof Listed.Type
+const listedOf = (p: typeof Product.Type): Listed => ({
+  id: p.id,
+  name: p.name,
+  country_code: p.country_code,
+  ...(p.country_name ? { country_name: p.country_name } : {}),
+  currency: p.currency,
+  ...(p.base_name ? { base_name: p.base_name } : {}),
+  ...(p.categories ? { categories: p.categories } : {}),
+  ...(p.image ? { image: p.image } : {}),
+  ...(p.logo_background ? { logo_background: p.logo_background } : {})
+})
+/** Lowercase letters and digits, words split by single spaces: "Amazon.de" and "amazon de" read alike. */
+const searchable = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
 
 const McpProduct = Schema.Struct({
   id: Schema.String,
@@ -135,16 +162,101 @@ const GuestPurchase = Schema.Struct({
 const OrderProduct = Schema.optional(Schema.Struct({ id: Schema.String, value: Schema.optional(Schema.Unknown) }))
 /** An order's Redemption Data: missing or null until it's delivered. One order's null must not fail its whole cart's read. */
 const RedemptionInfo = Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)))
-/** A guest invoice as get-invoice-by-id reads it back. */
+/** One of Bitrefill's times: an ISO string ("2026-11-28T19:49:07.691Z"), missing or null until it happens. */
+const Time = Schema.optional(Schema.NullOr(Schema.String))
+/** A guest invoice as get-invoice-by-id reads it back: an invoice on a customer's own Bitrefill account reads the same. */
 const GuestInvoice = Schema.Struct({
   invoice_status: Schema.String,
+  created_time: Time,
+  payment_detected_time: Time,
+  payment_confirmed_time: Time,
+  all_orders_delivered_time: Time,
+  /** The payment Bitrefill saw; an unpaid invoice has none. `price` is USD as text ("5.53"). */
+  detected_payment_info: Schema.optional(Schema.NullOr(Schema.Struct({
+    address: Schema.optional(Schema.NullOr(Schema.String)),
+    price: Schema.optional(Schema.Unknown),
+    status: Schema.optional(Schema.NullOr(Schema.String)),
+    incoming_tx_ids: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+    partial_payment: Schema.optional(Schema.Unknown)
+  }))),
   orders: Schema.Array(Schema.Struct({
     order_id: Schema.String,
     status: Schema.String,
     product: OrderProduct,
-    redemption_info: RedemptionInfo
+    redemption_info: RedemptionInfo,
+    delivered_time: Time,
+    /** `false` on every order so far; what a refunded one says is unknown, so it's read by `flag`. */
+    refunded: Schema.optional(Schema.Unknown),
+    gift_info: Schema.optional(Schema.NullOr(Schema.Struct({ recipient_email: Schema.optional(Schema.NullOr(Schema.String)) })))
   }))
 })
+
+/** What Bitrefill says about one of our invoices besides its codes. Times are Bitrefill's, as ISO. */
+export interface InvoiceFacts {
+  readonly status: string
+  readonly created?: string | undefined
+  readonly detected?: string | undefined
+  readonly confirmed?: string | undefined
+  readonly delivered?: string | undefined
+  /** The payment it saw: to where, how much (USD, "5.53"), its state, the transactions it counted, and whether it took it as partial. */
+  readonly payment?: {
+    readonly address?: string | undefined
+    readonly price?: string | undefined
+    readonly status?: string | undefined
+    readonly txIds: ReadonlyArray<string>
+    readonly partial: boolean
+  } | undefined
+  readonly orders: ReadonlyArray<{ readonly status: string; readonly delivered?: string | undefined; readonly refunded?: boolean | undefined }>
+  /** Each order's gift recipient (a guest's Checkout Email): to compare, never to keep. */
+  readonly recipients: ReadonlyArray<string>
+}
+
+/** A yes or no Bitrefill may write as a boolean, a number or a word; undefined when it's neither. */
+export const flag = (v: unknown): boolean | undefined =>
+  typeof v === "boolean"
+    ? v
+    : typeof v === "number"
+    ? v !== 0
+    : typeof v === "string"
+    ? /^(true|yes|1|refunded|full|partial)$/i.test(v.trim()) ? true : /^(false|no|0|none|)$/i.test(v.trim()) ? false : undefined
+    : undefined
+
+const when = (t: string | null | undefined) => (t && !Number.isNaN(Date.parse(t)) ? new Date(t).toISOString() : undefined)
+
+export const factsOf = (i: typeof GuestInvoice.Type): InvoiceFacts => {
+  const p = i.detected_payment_info
+  return {
+    status: i.invoice_status,
+    created: when(i.created_time),
+    detected: when(i.payment_detected_time),
+    confirmed: when(i.payment_confirmed_time),
+    delivered: when(i.all_orders_delivered_time),
+    payment: p
+      ? {
+        address: p.address ?? undefined,
+        price: typeof p.price === "string" || typeof p.price === "number" ? String(p.price) : undefined,
+        status: p.status ?? undefined,
+        txIds: p.incoming_tx_ids ?? [],
+        partial: flag(p.partial_payment) === true
+      }
+      : undefined,
+    orders: i.orders.map((o) => ({ status: o.status, delivered: when(o.delivered_time), refunded: flag(o.refunded) })),
+    recipients: i.orders.flatMap((o) => (o.gift_info?.recipient_email ? [o.gift_info.recipient_email] : []))
+  }
+}
+
+/** Bitrefill counted our payment, `signature`, on the invoice. */
+export const paymentSeen = (f: Pick<InvoiceFacts, "payment">, signature: string) => f.payment?.txIds.includes(signature) ?? false
+
+/**
+ * Bitrefill's word on refunding an invoice's failed orders (all its undelivered ones when the invoice itself failed):
+ * "yes" when it says each is refunded, "no" when it says one isn't, else "unknown".
+ */
+export const refundWord = (f: Pick<InvoiceFacts, "status" | "orders">): "yes" | "no" | "unknown" => {
+  const failed = f.orders.filter((o) => (GUEST_FAILED.test(f.status) ? o.status !== "delivered" : GUEST_FAILED.test(o.status)))
+  const said = failed.map((o) => (/^refunded$/i.test(o.status) ? true : o.refunded))
+  return failed.length === 0 ? "unknown" : said.every((r) => r === true) ? "yes" : said.some((r) => r === false) ? "no" : "unknown"
+}
 const Token = Schema.Struct({ access_token: Schema.String, expires_in: Schema.Number })
 /** USDC on Solana: the only coin a guest invoice is paid in (ADR-0015), from the Pay Wallet. */
 const SOLANA_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
@@ -264,7 +376,7 @@ const refusal = (e: unknown) =>
 // MCP allows 30 calls a minute per key. A mainnet server needs a guest client to start (main.ts), so there the key
 // makes only these price lookups (drop that check and the key buys too, and these numbers need another look): orders
 // and delivery polls use the guest login or the customer's own Bitrefill login, each with its own limit. The catalog
-// is read over REST, which we don't count here: the documented 30 is MCP's (docs/research/bitrefill-funding.md).
+// copy is read over REST twice a day (COPY_PAGE_GAP), which isn't counted here: the documented 30 is MCP's.
 // Lookups take at most 27 a minute, leaving 3 spare.
 // A purchase's price check may use 24, browsing (catalog pages, quotes) at most 16, so browsing can never starve a
 // purchase. Of browsing's 16, refreshing a price we could already show stops while 6 are left, kept for cards never
@@ -327,9 +439,16 @@ export const regionsFor = (country: string) => [country, ...(EU_MEMBERS.has(coun
 
 /** "All" is every gift card: these plus the rest, but not phone credit (pin, refill, data), which would fill the first pages. */
 const ALL_GIFT_CARDS = [...Object.values(CATEGORY_MAP).flat(), "pets", "pharmacy", "payment-cards"]
-/** Bitrefill's page size, and the fewest cards a catalog page tries to return after filtering. */
+/** Bitrefill's page size. */
 const PAGE = 50
-const MIN_PAGE_ITEMS = 12
+/**
+ * Between two pages of the catalog copy: about 40 a minute, under Bitrefill's 60 a minute and 1,000 an hour for its
+ * product list, so the copy of about 100 pages takes under 3 minutes.
+ */
+const COPY_PAGE_GAP = "1500 millis"
+/** Cards on one page of browsing, and the most one search returns. */
+const BROWSE_PAGE = 48
+const SEARCH_LIMIT = 50
 
 /**
  * The brands customers look for first, most wanted first. Bitrefill has no popularity data, so this list
@@ -447,10 +566,17 @@ export class Bitrefill extends Context.Service<Bitrefill, {
    */
   order(cards: ReadonlyArray<Card>, buyer?: Buyer): Effect.Effect<Order, BitrefillUnavailable>
   /**
-   * Polls an invoice for up to ~1 minute, until every card is delivered or failed, and says where each of `cards` is.
-   * Nothing settled yet is an error (unknown, not failed). A guest invoice needs its access token.
+   * Polls an invoice for up to ~1 minute, until every card is delivered or failed, and says where each of `cards` is,
+   * with what else Bitrefill said about it (a guest invoice only: one on our own account has no payment of ours).
+   * A guest invoice needs its access token.
    */
-  delivery(invoiceId: string, accessToken: string | undefined, cards: ReadonlyArray<Card>): Effect.Effect<ReadonlyArray<CardDelivery>, BitrefillUnavailable>
+  delivery(
+    invoiceId: string,
+    accessToken: string | undefined,
+    cards: ReadonlyArray<Card>
+  ): Effect.Effect<{ readonly cards: ReadonlyArray<CardDelivery>; readonly invoice?: InvoiceFacts | undefined }, BitrefillUnavailable>
+  /** Reads a guest invoice once: what Bitrefill says about it besides its codes. */
+  invoice(invoiceId: string, accessToken: string): Effect.Effect<InvoiceFacts, BitrefillUnavailable>
   /** Bitrefill's order limit with `inFlight` orders about to be placed (see orderRoom); undefined if its invoices can't be read. */
   orderLimit(inFlight: number): Effect.Effect<OrderRoom | undefined>
 }>()("luckout/Bitrefill") {
@@ -559,9 +685,9 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         ...(p.logo_background && HEX_COLOUR.test(p.logo_background) ? { background: p.logo_background } : {})
       })
 
-      /** Cards a listing showed or Bitrefill priced since the server started: real, whether or not our catalog copy has them yet. */
+      /** Cards Bitrefill priced (or a testnet search showed) since the server started: real, whether or not our catalog copy has them yet. */
       const listed = new Set<string>()
-      const summary = (p: typeof Product.Type) => {
+      const summary = (p: Listed) => {
         listed.add(p.id)
         return new VoucherSummary({
           id: p.id,
@@ -572,85 +698,90 @@ export class Bitrefill extends Context.Service<Bitrefill, {
           ...images(p)
         })
       }
-      // On testnet only test products can be bought, so nothing else is offered (web or bot).
-      const offered = (p: typeof Product.Type) => (testnet ? p.id.startsWith("test-") : sellable(p))
 
-      const search = Effect.fn("Bitrefill.search")(function*(q: string) {
-        // Nothing typed finds nothing: Bitrefill refuses an empty search, which would read as an outage.
-        if (!q.trim()) return []
-        const products = yield* get("/products/search", Schema.Array(Product), { q, include_test_products: String(testnet) })
-        return products.filter(offered).map(summary)
-      })
-
-      const browsePage = Effect.fn("Bitrefill.browse")(function*(opts: BrowseOptions) {
-        const q = opts.q?.trim()
-        // A country shows the cards that work there (regionsFor); nothing else is assumed.
-        const regions = opts.country ? regionsFor(opts.country) : undefined
-        const inCountry = (p: typeof Product.Type) => !regions || regions.includes(p.country_code)
-        const cats = opts.category ? CATEGORY_MAP[opts.category] : undefined
-        const inCategory = (p: typeof Product.Type) => !cats || (p.categories ?? []).some((c) => cats.includes(c))
-        // Testnet sells only a handful of test cards: one search finds them all.
-        if (testnet) return new CatalogPage({ items: (yield* search(q || "test")) })
-        const items: Array<VoucherSummary> = []
-        let start = opts.start ?? 0
-        let next: number | undefined
-        // Filtering drops top-ups, so a thin page is topped up from the next one or two.
-        for (let i = 0; i < 3 && items.length < MIN_PAGE_ITEMS; i++) {
-          const params: Record<string, string> = { start: String(start), limit: String(PAGE) }
-          const products = yield* (q
-            ? get("/products/search", Schema.Array(Product), { ...params, q })
-            : get("/products", Schema.Array(Product), {
-              ...params,
-              ...(regions ? { country: regions.join(",") } : {}),
-              category: (cats ?? ALL_GIFT_CARDS).join(",")
-            }))
-          // Search can't filter by country or category itself, so those are applied here.
-          items.push(...products.filter((p) => offered(p) && inCountry(p) && inCategory(p)).map(summary))
-          next = products.length === PAGE ? start + PAGE : undefined
-          if (next === undefined) break
-          start = next
-        }
-        return new CatalogPage({ items, ...(next !== undefined ? { next } : {}) })
-      })
-      // Pages are cached for 10 minutes: browsing must not use up Bitrefill's product quota.
-      const browseCache = yield* Cache.makeWith((key: string) => browsePage(JSON.parse(key) as BrowseOptions), {
-        capacity: 500,
-        timeToLive: (exit) => (Exit.isSuccess(exit) ? "10 minutes" : "10 seconds")
-      })
-      const browse = (opts: BrowseOptions) =>
-        Cache.get(browseCache, JSON.stringify({ q: opts.q?.trim().toLowerCase() || undefined, country: opts.country, category: opts.category, start: opts.start ?? 0 }))
-
-      // Popular cards come from our own copy of the gift-card catalog (about 100 pages), refreshed twice a
-      // day instead of read on every visit. Testnet sells only test cards, so it has none. What the copy gives
-      // is saved with the settings too, so a restart (every deploy) starts with it instead of waiting for the next copy.
-      const Brands = Schema.Array(Schema.Array(Product))
-      let brands: ReadonlyArray<ReadonlyArray<typeof Product.Type>> = yield* readSetting("popular_brands", Brands, [])
+      // Our own copy of the gift-card catalog (about 100 pages), refreshed twice a day. Browsing, search, the popular
+      // cards and logos are all answered from it, so no visitor's request reaches Bitrefill's product list, whose limits
+      // (60 a minute, 1,000 an hour) every visitor would otherwise share. It's saved with the settings too, so a restart
+      // (every deploy) starts with it instead of waiting for the next copy. Testnet sells only test cards, so it has none.
+      // ponytail: a card Bitrefill adds shows in browsing and search only after the next copy (its own page loads at once).
+      const Catalog = Schema.Array(Listed)
+      let catalog: ReadonlyArray<Listed> = []
+      /** What a search matches for each card of the copy, in the same order: its name, brand, id and country, each word after a space. */
+      let texts: ReadonlyArray<string> = []
+      let brands: ReadonlyArray<ReadonlyArray<Listed>> = []
       /** Each card's logo, from the same copy: Bitrefill's price lookup (MCP) has none. */
-      const Logos = Schema.Record(Schema.String, Schema.Struct({ image: Schema.optionalKey(Schema.String), background: Schema.optionalKey(Schema.String) }))
-      // Saved logos pass the same check as fresh ones: a colour saved before the check existed isn't trusted either.
-      let logos = new Map<string, ReturnType<typeof images>>(
-        Object.entries(yield* readSetting("card_logos", Logos, {})).map(([id, l]) => [id, images({ image: l.image, logo_background: l.background })])
-      )
+      let logos = new Map<string, ReturnType<typeof images>>()
+      const keep = (cards: ReadonlyArray<Listed>) => {
+        catalog = cards
+        texts = cards.map((c) => ` ${searchable(`${c.name} ${c.base_name ?? ""} ${c.id} ${c.country_name ?? ""}`)}`)
+        brands = popularBrands(cards)
+        // A saved copy passes the same check as a fresh one: a colour saved before the check existed isn't trusted either.
+        logos = new Map(cards.map((c) => [c.id, images(c)]))
+      }
+      keep(yield* readSetting("catalog", Catalog, []))
       const copyCatalog = Effect.gen(function*() {
-        const cards: Array<typeof Product.Type> = []
+        const cards: Array<Listed> = []
         for (let start = 0;; start += PAGE) {
+          if (start > 0) yield* Effect.sleep(COPY_PAGE_GAP)
           const page = yield* get("/products", Schema.Array(Product), { start: String(start), limit: String(PAGE), category: ALL_GIFT_CARDS.join(",") })
-          cards.push(...page.filter(sellable))
+          cards.push(...page.filter(sellable).map(listedOf))
           if (page.length < PAGE) break
         }
-        brands = popularBrands(cards)
-        logos = new Map(cards.map((c) => [c.id, images(c)]))
-        yield* writeSetting("popular_brands", Brands, brands, "server")
-        yield* writeSetting("card_logos", Logos, Object.fromEntries(logos), "server")
+        keep(cards)
+        yield* writeSetting("catalog", Catalog, cards, "server")
       })
       if (!testnet && Option.isSome(apiKey)) {
         yield* copyCatalog.pipe(
-          Effect.tapCause((cause) => Effect.logWarning("copying Bitrefill's catalog for popular cards failed", cause)),
+          Effect.tapCause((cause) => Effect.logWarning("copying Bitrefill's catalog failed", cause)),
           Effect.retry({ schedule: Schedule.spaced("5 minutes") }),
           Effect.repeat(Schedule.spaced("12 hours")),
           Effect.forkScoped
         )
       }
+
+      /**
+       * The copy's cards that `keeps`, and, when `q` is given, have a word starting with each word of it ("swig" finds
+       * Swiggy; "amazon de" finds Amazon.de, not Prime Video): those whose brand starts with a word typed first.
+       */
+      const fromCopy = (q: string | undefined, keeps: (c: Listed) => boolean) =>
+        Effect.suspend(() => {
+          if (catalog.length === 0) {
+            return Effect.fail(new BitrefillUnavailable({
+              message: Option.isNone(apiKey) ? "BITREFILL_API_KEY is not set" : "The shop is still loading its cards. Try again in a minute."
+            }))
+          }
+          const typed = searchable(q ?? "")
+          const words = typed.split(" ").filter(Boolean)
+          const found = catalog.filter((c, i) => keeps(c) && words.every((w) => texts[i]!.includes(` ${w}`)))
+          if (words.length === 0) return Effect.succeed(found)
+          const first = (c: Listed) => words.some((w) => searchable(c.base_name ?? c.name).startsWith(w))
+          return Effect.succeed([...found.filter(first), ...found.filter((c) => !first(c))])
+        })
+
+      const search = Effect.fn("Bitrefill.search")(function*(q: string) {
+        // Nothing typed finds nothing.
+        if (!q.trim()) return []
+        // Testnet sells only Bitrefill's test cards, which its own search finds.
+        if (testnet) {
+          const products = yield* get("/products/search", Schema.Array(Product), { q, include_test_products: "true" })
+          return products.filter((p) => p.id.startsWith("test-")).map(summary)
+        }
+        return (yield* fromCopy(q, () => true)).slice(0, SEARCH_LIMIT).map(summary)
+      })
+
+      const browse = Effect.fn("Bitrefill.browse")(function*(opts: BrowseOptions) {
+        const q = opts.q?.trim()
+        // Testnet sells only a handful of test cards: one search finds them all.
+        if (testnet) return new CatalogPage({ items: yield* search(q || "test") })
+        // A country shows the cards that work there (regionsFor); nothing else is assumed.
+        const regions = opts.country ? regionsFor(opts.country) : undefined
+        const cats = opts.category ? CATEGORY_MAP[opts.category] : undefined
+        const cards = yield* fromCopy(q, (c) => (!regions || regions.includes(c.country_code)) && (!cats || (c.categories ?? []).some((x) => cats.includes(x))))
+        const start = Math.max(0, Math.floor(opts.start ?? 0)) || 0
+        const next = start + BROWSE_PAGE
+        return new CatalogPage({ items: cards.slice(start, next).map(summary), ...(next < cards.length ? { next } : {}) })
+      })
+
       const popular = (country?: string, category?: Category) => Effect.sync(() => pickPopular(brands, country, category).map(summary))
 
       // The last 60 seconds' lookups, oldest first: at most 27, so no 60 seconds ever hold more.
@@ -696,8 +827,8 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         )
 
       /**
-       * Whether a listing knows the card: our catalog copy has it, or a search or catalog page showed it. Before the
-       * first copy, every card counts. Only a card newer than the copy and unseen since the server started doesn't.
+       * Whether a listing knows the card: our catalog copy has it, or Bitrefill priced it since the server started. Before
+       * the first copy, every card counts. Only a card newer than the copy and unpriced since the server started doesn't.
        */
       const isListed = (id: string) => logos.size === 0 || logos.has(id) || listed.has(id)
       /** A card's last price while it's under an hour old: one a page or quote could still show. */
@@ -881,48 +1012,53 @@ export class Bitrefill extends Context.Service<Bitrefill, {
        * ended without one), or still pending. Nothing settled at all is an unknown, tried again later.
        */
       const cardsIn = <O extends { readonly product?: { readonly id: string; readonly value?: unknown } | undefined; readonly redemption_info?: Redemption | null | undefined }>(
-        invoiceId: string,
         cards: ReadonlyArray<Card>,
         orders: ReadonlyArray<O>,
         failed: (o: O | undefined) => string | undefined,
-        orderId: (o: O) => string,
-        status: string
-      ): Effect.Effect<ReadonlyArray<CardDelivery>, BitrefillUnavailable> => {
-        const found = matchOrders(cards, orders).map((o): CardDelivery => {
+        orderId: (o: O) => string
+      ) =>
+        matchOrders(cards, orders).map((o): CardDelivery => {
           if (o?.redemption_info) return { _tag: "Delivered", orderId: orderId(o), redemption: o.redemption_info }
           const why = failed(o)
           return why ? { _tag: "Failed", reason: why } : { _tag: "Pending" }
         })
-        return found.every((d) => d._tag === "Pending")
-          ? Effect.fail(unavailable(`invoice ${invoiceId} is still ${status}`))
-          : Effect.succeed(found)
-      }
       const settled = (cards: ReadonlyArray<Card>, orders: ReadonlyArray<{ readonly product?: { readonly id: string; readonly value?: unknown } | undefined; readonly redemption_info?: Redemption | null | undefined; readonly status?: string }>, invoiceFailed: boolean) =>
         invoiceFailed || matchOrders(cards, orders).every((o) => !!o && (!!o.redemption_info || GUEST_FAILED.test(o.status ?? "")))
 
-      // A guest invoice is delivered once Bitrefill sees the Pay Wallet's payment, usually within a minute.
-      const guestDelivery = (invoiceId: string, accessToken: string, cards: ReadonlyArray<Card>) =>
+      // What an order's `refunded` says when it isn't false: never seen yet, so the first one is logged (not sensitive).
+      let refundedShown = false
+      const readGuest = (invoiceId: string, accessToken: string) =>
         Effect.andThen(pollSlot, asGuest("get-invoice-by-id", { invoice_id: invoiceId, invoice_access_token: accessToken }, GuestInvoice)).pipe(
           Effect.mapError((e) => (e instanceof BitrefillUnavailable ? e : unavailable(e.reason))),
           retry,
+          Effect.tap((i) => {
+            const o = i.orders.find((o) => o.refunded !== undefined && o.refunded !== false)
+            if (!o || refundedShown) return Effect.void
+            refundedShown = true
+            return Effect.logWarning(`Bitrefill's order "refunded" reads ${typeof o.refunded} ${JSON.stringify(o.refunded)} (order ${o.status}, invoice ${invoiceId})`)
+          })
+        )
+
+      // A guest invoice is delivered once Bitrefill sees the Pay Wallet's payment, usually within a minute.
+      const guestDelivery = (invoiceId: string, accessToken: string, cards: ReadonlyArray<Card>) =>
+        readGuest(invoiceId, accessToken).pipe(
           Effect.repeat({
             schedule: Schedule.spaced("5 seconds"),
             until: (i) => settled(cards, i.orders, GUEST_FAILED.test(i.invoice_status)),
             times: 12
           }),
-          Effect.flatMap((i) =>
-            cardsIn(
-              invoiceId,
+          Effect.map((i) => ({
+            cards: cardsIn(
               cards,
               i.orders,
               (o) =>
                 GUEST_FAILED.test(i.invoice_status) || GUEST_FAILED.test(o?.status ?? "")
                   ? `invoice ${invoiceId} is ${i.invoice_status}, order ${o?.status ?? "missing"}`
                   : undefined,
-              (o) => o.order_id,
-              i.invoice_status
-            )
-          )
+              (o) => o.order_id
+            ),
+            invoice: factsOf(i)
+          }))
         )
 
       const delivery = Effect.fn("Bitrefill.delivery")(function*(invoiceId: string, accessToken: string | undefined, cards: ReadonlyArray<Card>) {
@@ -935,18 +1071,19 @@ export class Bitrefill extends Context.Service<Bitrefill, {
             times: 60
           })
         )
-        return yield* cardsIn(
-          invoiceId,
-          cards,
-          invoice.orders,
-          () => (invoice.status === "all_error" ? `invoice ${invoiceId} is all_error` : undefined),
-          (o) => o.id,
-          invoice.status
-        )
+        return {
+          cards: cardsIn(
+            cards,
+            invoice.orders,
+            () => (invoice.status === "all_error" ? `invoice ${invoiceId} is all_error` : undefined),
+            (o) => o.id
+          )
+        }
       })
+      const invoice = (invoiceId: string, accessToken: string) => Effect.map(readGuest(invoiceId, accessToken), factsOf)
 
       const logo = (id: string) => logos.get(id) ?? {}
-      return Bitrefill.of({ guest, search, browse, popular, logo, voucher, order, delivery, orderLimit })
+      return Bitrefill.of({ guest, search, browse, popular, logo, voucher, order, delivery, invoice, orderLimit })
     })
   ).pipe(Layer.provide(FetchHttpClient.layer))
 }

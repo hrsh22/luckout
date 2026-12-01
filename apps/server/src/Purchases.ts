@@ -19,7 +19,7 @@ import { Cause, Config, Context, Deferred, Effect, Fiber, FiberSet, Layer, Optio
 import { SqlClient } from "effect/sql"
 import { createHmac, randomUUID } from "node:crypto"
 import { Alerts } from "./Alerts.ts"
-import { Bitrefill, type Card, MIN_PRICE, ORDER_LIMIT } from "./Bitrefill.ts"
+import { Bitrefill, type Card, type InvoiceFacts, MIN_PRICE, ORDER_LIMIT, paymentSeen } from "./Bitrefill.ts"
 import { Connect } from "./Connect.ts"
 import {
   type Card as ChainCard,
@@ -149,6 +149,8 @@ interface CheckoutRow {
   pay_to: string | null
   pay_amount: number | string | bigint | null
   pay_tx: Signed | null
+  /** When its payment landed (or, on our own Bitrefill account, its order went in). */
+  ordered_at: Date | string | null
   /** What its payment advanced from its own money in the Vault (ADR-0016), saved with the payment. */
   advance: number | string | bigint | null
   /** Its Checkout account's number and address, saved with the admission that takes them. */
@@ -195,14 +197,13 @@ export const usd = (micro: number | bigint) => `$${(Number(micro) / 1e6).toFixed
 const WAIT_MINUTES = 60
 /**
  * Why Bitrefill would refuse `count` more cards costing `price` (micro-USDC) in all for a Checkout Email that has
- * `used` this much of its limits (GUEST_LIMITS), if it would; undefined if they fit.
+ * `used` this much of its limits (GUEST_LIMITS), if it would; undefined if they fit. It never says how much the email
+ * has used: that counts other accounts' cards with the same email.
  */
 export const guestLimitRefusal = (used: { readonly orders: number; readonly day: number; readonly month: number }, price: number, count: number) => {
   const these = count === 1 ? "this one" : "this cart"
   return used.orders + count > GUEST_LIMITS.orders
-    ? `Bitrefill allows ${GUEST_LIMITS.orders} cards a day per email, and yours has had ${used.orders} in the last 24 hours. ${
-      used.orders < GUEST_LIMITS.orders ? `This cart can have at most ${GUEST_LIMITS.orders - used.orders}.` : "Try again later."
-    }`
+    ? `Bitrefill allows ${GUEST_LIMITS.orders} cards a day per email; ${these} would go over it. ${count === 1 ? "Try again later." : "Try fewer cards or wait a day."}`
     : used.day + price > GUEST_LIMITS.daily
     ? `Bitrefill allows ${usd(GUEST_LIMITS.daily)} of cards a day per email; ${these} would go over it. Try ${count === 1 ? "a smaller card" : "fewer cards"} or wait a day.`
     : used.month + price > GUEST_LIMITS.monthly
@@ -320,6 +321,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const RECLAIM_MARGIN_MS = 60 * 60 * 1000
 /** A checkout that waited longer than this for money is re-priced before it's admitted. */
 const REPRICE_AFTER_MS = 10 * 60 * 1000
+/** Bitrefill usually sees our payment within seconds; not this long after it landed, the admins hear of it. */
+const UNSEEN_AFTER_MS = 5 * 60 * 1000
 const time = (v: Date | string) => new Date(v).getTime()
 /** When the contract admitted (and so charged) a checkout's cards; its creation for one saved without it. */
 const admittedAt = (co: CheckoutRow, cards: ReadonlyArray<Row>) => {
@@ -346,6 +349,7 @@ const hex = (b: Uint8Array) => Buffer.from(b).toString("hex")
  * the transactions that answered (MagicBlock's) and finished it.
  */
 const proofOf = (d: DrawEvent, finish: string, answer: string | undefined) => ({
+  checkout: d.checkout.toBase58(),
   game_version: d.game_version,
   seed: hex(d.seed),
   random: hex(d.random),
@@ -475,7 +479,8 @@ export class Purchases extends Context.Service<Purchases, {
         Effect.gen(function*() {
           const [e, connected] = yield* Effect.all([Option.isNone(key) ? Effect.succeed(undefined) : emailOf(accountId), connect.connected(accountId)])
           const needed = bitrefill.guest && !connected
-          const used = needed && e ? yield* guestUse(e.key) : undefined
+          // Only this account's own cards: anyone can save any email, so the email's total isn't theirs to see.
+          const used = needed && e ? yield* guestUse(e.key, accountId) : undefined
           return new CheckoutEmail({ needed, ...(e ? { email: e.email } : {}), ...(connect.offered ? { bitrefill: connected } : {}), ...(used ? { used } : {}) })
         })
       const setCheckoutEmail = (accountId: string, input: string) =>
@@ -491,14 +496,18 @@ export class Purchases extends Context.Service<Purchases, {
       // A card is ordered within two days of being placed (a day waiting for the float at most, then refunded before
       // Reclaim), so one placed longer ago than 32 days can't count, and the email's index still narrows the rows.
       const counted = sql.literal(GUEST_COUNTED_AT)
-      /** What an email has used of a guest's limits: every card ordered for it through Luckout, on any account. */
-      const guestUse = (emailKeyValue: string) =>
+      /**
+       * What an email has used of a guest's limits: every card ordered for it through Luckout, on any account, or only
+       * `accountId`'s when it's given.
+       */
+      const guestUse = (emailKeyValue: string, accountId?: string) =>
         sql<{ orders: number; day: string; month: string }>`
           SELECT count(*) FILTER (WHERE ${counted} > now() - interval '1 day')::int AS orders,
                  COALESCE(sum(reference_price) FILTER (WHERE ${counted} > now() - interval '1 day'), 0)::text AS day,
                  COALESCE(sum(reference_price) FILTER (WHERE ${counted} > now() - interval '30 days'), 0)::text AS month
           FROM purchases
           WHERE email_key = ${emailKeyValue} AND created_at > now() - interval '32 days'
+            ${accountId === undefined ? sql`` : sql`AND account_id = ${accountId}`}
             AND step <> 'rejected' AND NOT (step = 'failed' AND invoice_id IS NULL)`.pipe(
           Effect.orDie,
           Effect.map(([u]) => ({ orders: u?.orders ?? 0, day: Number(u?.day ?? 0), month: Number(u?.month ?? 0) }))
@@ -627,7 +636,8 @@ export class Purchases extends Context.Service<Purchases, {
       const refundTx = (address: PublicKey) =>
         Effect.gen(function*() {
           for (const signature of yield* solana.signatures(address, 20)) {
-            if ((yield* solana.transaction(signature))?.events.some((e) => e.name === "RefundPaid")) return signature
+            const events = (yield* solana.transaction(signature))?.events ?? []
+            if (events.some((e) => e.name === "RefundPaid" && (e.data.checkout as PublicKey).equals(address))) return signature
           }
           return undefined
         })
@@ -696,12 +706,13 @@ export class Purchases extends Context.Service<Purchases, {
           const onchain = yield* solana.checkout(address)
           let moved = false
           if (!onchain) {
-            // Closed: someone else finished the last Draws. Their transactions on the account still hold the proofs.
+            // Closed: someone else finished the last Draws. Their transactions on the account still hold the proofs. Any
+            // transaction may list this account, and one may finish several Checkouts' Draws: only this Checkout's count.
             for (const signature of yield* solana.signatures(address, 20)) {
               const tx = yield* solana.transaction(signature)
               for (const e of tx?.events.filter((ev) => ev.name === "Drawn") ?? []) {
                 const d = e.data as unknown as DrawEvent
-                const c = drawing.find((r) => r.position === d.card)
+                const c = d.checkout.equals(address) ? drawing.find((r) => r.position === d.card) : undefined
                 const answer = c ? (yield* solana.vrfAnswer(d.request, d.input))?.signature : undefined
                 if (c && (yield* cards.move(c, { step: "settled", round: d.round, draw: proofOf(d, signature, answer) }))) moved = true
               }
@@ -735,7 +746,7 @@ export class Purchases extends Context.Service<Purchases, {
               const answer = (yield* solana.vrfAnswer(account, request.input))?.signature
               for (const e of out.events.filter((ev) => ev.name === "Drawn")) {
                 const d = e.data as unknown as DrawEvent
-                const c = waiting.find((r) => r.position === d.card)
+                const c = d.checkout.equals(address) ? waiting.find((r) => r.position === d.card) : undefined
                 if (c && (yield* cards.move(c, { step: "settled", round, draw: proofOf(d, out.signature, answer) }))) moved = true
               }
             } else if (request && Date.now() / 1000 >= Number(onchain.requested_at) + ASK_AGAIN_AFTER_S) {
@@ -760,6 +771,33 @@ export class Purchases extends Context.Service<Purchases, {
             }
           }
           return moved
+        })
+
+      /**
+       * What Bitrefill says about a checkout's invoice, read with its delivery: kept for the admin panel (without emails),
+       * and said once to the admins when something's off: it hasn't seen our payment UNSEEN_AFTER_MS after it landed, it
+       * took the payment as partial, or a guest's card is addressed to another email than the checkout's.
+       */
+      const heard = (co: CheckoutRow, invoice: InvoiceFacts) =>
+        Effect.gen(function*() {
+          const { recipients, ...kept } = invoice
+          yield* sql`UPDATE checkouts SET bitrefill = ${JSON.stringify(kept)}::jsonb WHERE id = ${co.id}`.pipe(Effect.orDie)
+          const once = (what: string, text: string) =>
+            sql`UPDATE checkouts SET bitrefill_said = array_append(bitrefill_said, ${what})
+                WHERE id = ${co.id} AND NOT (${what} = ANY(bitrefill_said)) RETURNING id`.pipe(
+              Effect.orDie,
+              Effect.flatMap((r) => (r.length > 0 ? alerts.admin(text) : Effect.void))
+            )
+          const what = `checkout ${co.id}: invoice ${co.invoice_id}`
+          const paid = co.pay_tx?.signature
+          if (paid && co.ordered_at && Date.now() - time(co.ordered_at) > UNSEEN_AFTER_MS && !paymentSeen(invoice, paid)) {
+            yield* once("unseen", `${what}: Bitrefill hasn't seen our payment ${paid}, ${Math.round((Date.now() - time(co.ordered_at)) / 60_000)} minutes after it landed. Ask Bitrefill support (deploy/RUNBOOK.md).`)
+          }
+          if (invoice.payment?.partial) yield* once("partial", `${what}: Bitrefill took our payment as partial. Ask Bitrefill support (deploy/RUNBOOK.md).`)
+          // Emails are kept lower-case: a guest's card went to the email the checkout was placed under (its key) or another.
+          if (co.buyer === "guest" && co.email_key && recipients.some((r) => emailKey(r.trim().toLowerCase()) !== co.email_key)) {
+            yield* once("recipient", `${what}: a card is addressed to another email than the checkout's. Ask Bitrefill support (deploy/RUNBOOK.md).`)
+          }
         })
 
       /** One step forward. Returns false when the checkout is finished or must wait. */
@@ -998,7 +1036,8 @@ export class Purchases extends Context.Service<Purchases, {
               // ordered for keep its id), so each is matched to its own order. Asked about alone, a card still on its
               // way would be matched to the first order for the same card and amount: another copy's, already delivered.
               const invoiced = all.filter((c) => c.invoice_id === co.invoice_id)
-              const found = yield* bitrefill.delivery(co.invoice_id!, token, cardsOf(invoiced))
+              const { cards: found, invoice } = yield* bitrefill.delivery(co.invoice_id!, token, cardsOf(invoiced))
+              if (invoice) yield* heard(co, invoice)
               const each: Array<readonly [Row, Record<string, unknown> & { step: Step }]> = []
               const undelivered: Array<string> = []
               const blank: Array<string> = []
@@ -1324,7 +1363,7 @@ export class Purchases extends Context.Service<Purchases, {
                 finalBps: Number(d.final_bps ?? 0),
                 finalPrice: Number(d.final_price),
                 cashback: Number(d.cashback),
-                ...(d.finish ? { proof: { tx: String(d.finish), card: row.position } } : {})
+                ...(d.finish && d.checkout ? { proof: { tx: String(d.finish), checkout: String(d.checkout), card: row.position } } : {})
               })
             }
             : {}),

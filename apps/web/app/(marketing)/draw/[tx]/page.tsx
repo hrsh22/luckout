@@ -7,32 +7,33 @@ import { VRF_PROGRAM } from "@/lib/draw"
 import { backText, usd, usdDown, usdUp } from "@/lib/format"
 import { cashbackPct } from "@/lib/modes"
 import { loadProof, NotOnChain, pickDraw, SIGNATURE } from "@/lib/proof"
+import { drawProofPath } from "@luckout/api"
 import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { cache } from "react"
 import { PurchasesLink } from "./purchases-link"
 
-/** `card`: which Draw, when the transaction finished several of a Checkout's cards (ADR-0013). */
-type Props = { params: Promise<{ tx: string }>; searchParams: Promise<{ card?: string }> }
+/** `checkout` and `card`: which Draw, when the transaction finished several cards (ADR-0013), or several Checkouts'. */
+type Props = { params: Promise<{ tx: string }>; searchParams: Promise<{ checkout?: string; card?: string }> }
 
-const cardOf = async (searchParams: Props["searchParams"]) => {
-  const c = (await searchParams).card
-  return c && /^\d{1,2}$/.test(c) ? Number(c) : undefined
+const named = async (searchParams: Props["searchParams"]) => {
+  const { checkout, card } = await searchParams
+  return [typeof checkout === "string" ? checkout : undefined, card && /^\d{1,2}$/.test(card) ? Number(card) : undefined] as const
 }
 
 // Once per request: generateMetadata and the page share it.
-const load = cache(async (tx: string, card: number | undefined) => {
+const load = cache(async (tx: string, checkout: string | undefined, card: number | undefined) => {
   if (!SIGNATURE.test(tx)) notFound()
   // No such transaction, Draw or card is a 404; Solana not answering keeps the page, with its words.
   const proof = await loadProof(tx).catch((e: unknown) => (e instanceof NotOnChain ? notFound() : { error: errorMessage(e) }))
   if ("error" in proof) return proof
-  const draw = pickDraw(proof, card)
+  const draw = pickDraw(proof, checkout, card)
   return draw ? { proof, draw } : notFound()
 })
 
 export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
-  const d = await load((await params).tx, await cardOf(searchParams))
+  const d = await load((await params).tx, ...(await named(searchParams)))
   if ("error" in d) return { title: "Draw Proof" }
   const paid = d.draw.finalPrice
   return {
@@ -45,7 +46,7 @@ const external = "underline underline-offset-4 hover:text-ink"
 
 export default async function DrawProofPage({ params, searchParams }: Props) {
   const tx = (await params).tx
-  const d = await load(tx, await cardOf(searchParams))
+  const d = await load(tx, ...(await named(searchParams)))
   if ("error" in d) {
     return (
       <main id="main" className="mx-auto w-full max-w-[1000px] px-6 pt-14 sm:px-10">
@@ -64,6 +65,8 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
   // When only part of the price played (the Lucky Amount), the table's shares are of that part, not of the whole price.
   const part = draw.luckyAmount < ref
   const code = "font-mono text-sm break-all text-ink"
+  // This Checkout's other cards: the transaction may have finished other Checkouts' Draws too.
+  const together = proof.draws.filter((o) => o.checkout === draw.checkout)
 
   return (
     <main id="main" className="relative mx-auto flex w-full max-w-[1000px] flex-col gap-10 px-6 pt-14 sm:px-10">
@@ -167,14 +170,14 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
         <p className="text-sm text-ink-soft">Game Versions never change, and each averages exactly 105.6%.</p>
       </section>
 
-      {proof.draws.length > 1 && (
+      {together.length > 1 && (
         <section className="flex flex-col gap-3">
           <h2 className="font-display text-3xl font-extrabold">Drawn in the same transaction</h2>
           <ul className="flex flex-wrap gap-2">
-            {proof.draws.map((o) => (
+            {together.map((o) => (
               <li key={o.card}>
                 <Link
-                  href={`/draw/${tx}?card=${o.card}`}
+                  href={drawProofPath(tx, o.checkout, o.card)}
                   aria-current={o.card === draw.card ? "page" : undefined}
                   className={`pill ${o.card === draw.card ? "!bg-ink !text-white" : "hover:!bg-line"}`}
                 >

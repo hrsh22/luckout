@@ -2,6 +2,8 @@
 
 /** New accounts' Spending Limits in micro-USDC, as the contract sets them (DEFAULT_*_LIMIT). */
 export const DEFAULT_LIMITS = { perPurchase: 200_000_000, daily: 1_000_000_000 } as const
+/** The program's minimum deposit (1 USDC, in micro-USDC): what a deposit's fee is worth moving for. */
+export const MIN_DEPOSIT = 1_000_000n
 /** "No limit": u64::MAX, so the program's check never binds. Sent as this string, never through a JS number. */
 export const NO_LIMIT = "18446744073709551615"
 /**

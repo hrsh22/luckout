@@ -164,11 +164,14 @@ export class Auth extends Context.Service<Auth, {
         const tg = linked.find((a) => a.type === "telegram" && a.telegram_user_id !== undefined)
         const telegram = tg ? { id: String(tg.telegram_user_id), name: tg.username ?? tg.first_name ?? "" } : undefined
         // The bot knows the customer by the Telegram account they linked in Privy (its private chat has the user's id).
-        // Unlinking it in Privy unlinks it here too.
+        // Unlinking it in Privy unlinks it here too, and ends any Buy tap held in a chat that's no longer its account's.
         yield* sql.withTransaction(Effect.gen(function*() {
-          if (!telegram) return yield* sql`DELETE FROM telegram_links WHERE account_id = ${wallet}`
-          yield* sql`DELETE FROM telegram_links WHERE account_id = ${wallet} OR telegram_user_id = ${telegram.id}`
-          yield* sql`INSERT INTO telegram_links (telegram_user_id, account_id, chat_id, telegram_name) VALUES (${telegram.id}, ${wallet}, ${telegram.id}, ${telegram.name})`
+          if (!telegram) yield* sql`DELETE FROM telegram_links WHERE account_id = ${wallet}`
+          else {
+            yield* sql`DELETE FROM telegram_links WHERE account_id = ${wallet} OR telegram_user_id = ${telegram.id}`
+            yield* sql`INSERT INTO telegram_links (telegram_user_id, account_id, chat_id, telegram_name) VALUES (${telegram.id}, ${wallet}, ${telegram.id}, ${telegram.name})`
+          }
+          yield* sql`DELETE FROM pending_buys p WHERE NOT EXISTS (SELECT 1 FROM telegram_links t WHERE t.account_id = p.account_id AND t.chat_id = p.chat_id)`
         })).pipe(Effect.orDie)
         const signedIn = yield* issue(wallet, "solana")
         // For the admin's Users page. The login they just used is the newest; when their Privy user is new, it's the one

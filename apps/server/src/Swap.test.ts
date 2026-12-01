@@ -61,15 +61,16 @@ test("a route is used only when it swaps exactly what was shown into USDC, near 
   assert.match(check(quote({ otherAmountThreshold: "999999" }))!, /at least 1 USDC/, "the program's smallest deposit")
 })
 
-test("from Jupiter, only opening the wallet's own token accounts on our fee payer's rent, and a swap without the fee payer in it, pass", () => {
+test("from Jupiter, only a swap without the fee payer in it passes: no account opened on our rent, even the wallet's own", () => {
   const [wallet, feePayer, other, mint] = [0, 0, 0, 0].map(() => Keypair.generate().publicKey) as [PublicKey, PublicKey, PublicKey, PublicKey]
   const keys = { wallet, feePayer }
   const own = createAssociatedTokenAccountIdempotentInstruction(feePayer, getAssociatedTokenAddressSync(mint, wallet), wallet, mint)
   const swap = new TransactionInstruction({ programId: new PublicKey(JUPITER_PROGRAM), keys: [{ pubkey: wallet, isSigner: true, isWritable: false }], data: Buffer.from([1]) })
-  const ok = { budget: [ComputeBudgetProgram.setComputeUnitLimit({ units: 200_000 })], setup: [own], swap, rest: [] as Array<TransactionInstruction> }
+  const ok = { budget: [ComputeBudgetProgram.setComputeUnitLimit({ units: 200_000 })], setup: [] as Array<TransactionInstruction>, swap, rest: [] as Array<TransactionInstruction> }
   assert.equal(jupiterProblem(ok, keys), undefined)
   const refused = (j: Partial<typeof ok>, why: string) => assert.match(jupiterProblem({ ...ok, ...j }, keys)!, /doesn't allow/, why)
-  refused({ setup: [own, createApproveInstruction(getAssociatedTokenAddressSync(mint, wallet), other, wallet, 1n)] }, "a delegate on the wallet's account")
+  refused({ setup: [own] }, "the wallet's own account, on our rent: it could close it and keep the rent")
+  refused({ setup: [createApproveInstruction(getAssociatedTokenAddressSync(mint, wallet), other, wallet, 1n)] }, "a delegate on the wallet's account")
   refused({ setup: [createAssociatedTokenAccountIdempotentInstruction(feePayer, getAssociatedTokenAddressSync(mint, other), other, mint)] }, "an account for someone else, on our rent")
   refused({ setup: [createAssociatedTokenAccountIdempotentInstruction(wallet, getAssociatedTokenAddressSync(mint, wallet), wallet, mint)] }, "the wallet holds no SOL to pay rent")
   refused({ swap: new TransactionInstruction({ ...swap, keys: [...swap.keys, { pubkey: feePayer, isSigner: true, isWritable: true }] }) }, "the fee payer as an authority in the swap")
@@ -88,7 +89,7 @@ test("a simulated swap is signed only if it takes exactly the token shown, puts 
   const authorities = ["- -", "Vault -", "- -"]
   // The wallet's own token accounts: its token, its USDC (the Vault's authority its delegate), and one the route passes through.
   const before: Balances = { lamports: 0n, feePayer: 50_000_000n, token: 9_000_000_000n, usdc: 300n, balance: 1_000_000n, others: [40n], authorities, owners: ["W", "W", "W"] }
-  const after: Balances = { ...before, feePayer: 47_900_000n, token: 2_000_000_000n, usdc: 0n, balance: 1_000_000n + 300n + 5_025_000n }
+  const after: Balances = { ...before, feePayer: 49_990_000n, token: 2_000_000_000n, usdc: 0n, balance: 1_000_000n + 300n + 5_025_000n }
   const expect = { spend: 7_000_000_000n, minOut: 5_000_000n, wallet: "W" }
   assert.equal(outcomeProblem(before, after, expect), undefined)
   assert.equal(outcomeProblem(before, { ...after, others: [41n] }, expect), undefined, "a token it routes through may come out ahead")
@@ -103,8 +104,8 @@ test("a simulated swap is signed only if it takes exactly the token shown, puts 
   refused({ owners: ["Mallory", "W", "W"] }, /to someone else/)
   refused({ authorities: ["Mallory -", "Vault -", "- -"] }, /someone else spend/)
   refused({ lamports: -1n }, /spend your wallet's SOL/)
-  refused({ feePayer: 50_000_000n - MAX_FEE_PAYER_SPEND - 1n }, /more in fees and rent/)
-  assert.equal(outcomeProblem(before, { ...after, feePayer: 50_000_000n - MAX_FEE_PAYER_SPEND }, expect), undefined, "rent for three token accounts and the fee")
+  refused({ feePayer: 50_000_000n - MAX_FEE_PAYER_SPEND - 1n }, /more in fees/)
+  assert.equal(outcomeProblem(before, { ...after, feePayer: 50_000_000n - MAX_FEE_PAYER_SPEND }, expect), undefined, "the fee, at any priority we'd set")
 })
 
 test("a failed simulation is told in the customer's words", () => {
@@ -204,7 +205,8 @@ const fake = (o: {
     })
   const honest = () => ({
     computeBudgetInstructions: [ComputeBudgetProgram.setComputeUnitLimit({ units: 250_000 }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 400_000 })].map(asJson),
-    setupInstructions: [asJson(createAssociatedTokenAccountIdempotentInstruction(w.feePayer.publicKey, c.usdc, c.wallet.publicKey, w.mint))],
+    // Jupiter opens only accounts the wallet lacks (seen on mainnet, 2026-12-01), and its USDC is open.
+    setupInstructions: [],
     swapInstruction: asJson(swapIx()),
     cleanupInstruction: null,
     otherInstructions: [],
@@ -292,13 +294,12 @@ test("a swap is one transaction the customer signs and our fee payer pays for: J
   assert.deepEqual(f.to("quote").map((x) => (x.body as Record<string, string>).amount), ["10000000000"], "all the ORE they hold, by default")
   const asked = f.to("swap-instructions")[0]!.body as Record<string, unknown>
   assert.deepEqual([asked.userPublicKey, asked.payer, asked.feeAccount, asked.prioritizationFeeLamports], [f.c.wallet.publicKey.toBase58(), f.w.feePayer.publicKey.toBase58(), undefined, undefined])
-  // Our budget, with room for the deposit; then Jupiter's setup and swap; then the deposit.
+  // Our budget, with room for the deposit; then Jupiter's swap; then the deposit.
   const limit = ixs.find((i) => i.program.equals(ComputeBudgetProgram.programId) && i.data[0] === 2)!
   assert.equal(limit.data.readUInt32LE(1), 310_000)
   const price = ixs.find((i) => i.program.equals(ComputeBudgetProgram.programId) && i.data[0] === 3)!
   assert.equal(price.data.readBigUInt64LE(1), 10_000n, "our own priority price, not Jupiter's")
-  const [setup, swap, deposit] = ixs.slice(-3)
-  assert.ok(setup!.program.equals(ASSOCIATED_TOKEN_PROGRAM_ID) && setup!.accounts[0]!.equals(f.w.feePayer.publicKey), "rent paid by the fee payer")
+  const [swap, deposit] = ixs.slice(-2)
   assert.equal(swap!.program.toBase58(), JUPITER_PROGRAM)
   assert.ok(deposit!.program.equals(f.w.program.id))
   assert.deepEqual(deposit!.accounts.map(String), [f.w.program.config, f.c.customer, f.c.usdc, f.w.program.vault, f.w.program.vaultAuthority, TOKEN].map(String))
@@ -331,6 +332,15 @@ test("refused before Jupiter is asked: no approval, none of the token or not eno
   for (const f of [none, empty, short]) assert.equal(f.jupiter(), 0)
 })
 
+test("an amount worth less than 1 USDC at Jupiter's price is refused before a quote is asked for", async () => {
+  // ORE at $70: one base unit, and $0.99 of it.
+  const f = fake()
+  assert.match(await f.refusal(1n), /less than 1 USDC of ORE/)
+  assert.match(await f.refusal(1_414_285_714n), /less than 1 USDC of ORE/)
+  assert.equal(f.to("price").length, 2, "checked against Jupiter's price, once a build")
+  assert.equal(f.jupiter(), 0, "no quote")
+})
+
 test("an instruction from Jupiter we don't allow is refused before anything is simulated", async () => {
   const fees = fake({
     instructions: (c, w, honest) => ({
@@ -361,7 +371,7 @@ test("a simulation that does other than it says is refused: short of its minimum
       Keypair.generate().publicKey.toBuffer().copy(a.data, 76)
       return { [c.source.toBase58()]: a }
     }],
-    [/more in fees and rent/, (_, w) => {
+    [/more in fees/, (_, w) => {
       const a = raw(w, w.feePayer.publicKey)!
       return { [w.feePayer.publicKey.toBase58()]: { ...a, lamports: a.lamports - MAX_FEE_PAYER_SPEND - 1n } }
     }],
@@ -373,6 +383,22 @@ test("a simulation that does other than it says is refused: short of its minimum
     assert.match(await f.refusal(SPEND), why)
   }
   assert.equal((await fake({ sol: 1_000_000n }).build(SPEND)).spend, SPEND, "and an honest outcome passes")
+})
+
+test("a route through a token the wallet has no account for is asked for again without its markets: our fee payer never opens one", async () => {
+  let asked = 0
+  const throughHop = (count: number) => (c: Customer, w: World, honest: object) => {
+    const hop = Keypair.generate().publicKey
+    const open = createAssociatedTokenAccountIdempotentInstruction(w.feePayer.publicKey, getAssociatedTokenAddressSync(hop, c.wallet.publicKey), c.wallet.publicKey, hop)
+    return asked++ < count ? { ...honest, setupInstructions: [asJson(open)] } : honest
+  }
+  const f = fake({ instructions: throughHop(1) })
+  const tx = await f.build()
+  assert.deepEqual(f.to("quote").map((x) => (x.body as Record<string, string>).excludeDexes), [undefined, "FakeDex"])
+  assert.equal(f.simulated.length, 1, "the route that opens one isn't even simulated")
+  assert.ok(!decoded(tx.transaction).ixs.some((i) => i.program.equals(ASSOCIATED_TOKEN_PROGRAM_ID)), "the one handed out opens nothing")
+  asked = 0
+  assert.match(await fake({ instructions: throughHop(2) }).refusal(), /no route for that much ORE/, "twice: no route")
 })
 
 test("a route whose quote went stale in the simulation is tried once more without its markets, and a busy Jupiter is asked again", async () => {
@@ -389,20 +415,14 @@ test("a route whose quote went stale in the simulation is tried once more withou
 
 // ---------- on the real program: the customer signs, our fee payer pays, the Balance takes the swap's USDC ----------
 // LiteSVM has no Jupiter: a transfer the customer signs stands in for its swap, so what runs is ours: a v0 transaction
-// prepared and co-signed, the fee payer funding a token account for the wallet, and deposit_for after the swap.
+// prepared and co-signed, the fee payer paying its fee, and deposit_for after the swap.
 
-test("on the program: a prepared v0 swap transaction lands once its customer signs it; the fee payer pays fee and rent; the Balance takes the USDC", async () => {
+test("on the program: a prepared v0 swap transaction lands once its customer signs it; the fee payer pays only its fee; the Balance takes the USDC", async () => {
   const w = solanaWorld()
   const c = approved(w, 0n)
-  // Where the stand-in swap's USDC comes from, and a token the route passes through, whose account our fee payer opens.
+  // Where the stand-in swap's USDC comes from.
   const paying = w.tokenAccount(c.wallet.publicKey, 5_000_000n)
-  const hop = Keypair.generate().publicKey
-  put(w, hop, TOKEN, mintData(w.owner.publicKey), 1_461_600n)
-  const hopAccount = getAssociatedTokenAddressSync(hop, c.wallet.publicKey)
-  const jupiter = {
-    setup: [createAssociatedTokenAccountIdempotentInstruction(w.feePayer.publicKey, hopAccount, c.wallet.publicKey, hop)],
-    swap: createTransferInstruction(paying, c.usdc, c.wallet.publicKey, 5_000_000n)
-  }
+  const jupiter = { setup: [], swap: createTransferInstruction(paying, c.usdc, c.wallet.publicKey, 5_000_000n) }
   const feePayerBefore = raw(w, w.feePayer.publicKey)!.lamports
   const r = await Effect.runPromise(Effect.gen(function*() {
     const solana = yield* Solana
@@ -410,7 +430,7 @@ test("on the program: a prepared v0 swap transaction lands once its customer sig
       units: unitsFor([]),
       lookupTables: []
     })
-    const unsigned = yield* Effect.flip(solana.cosign(prepared.transaction, prepared.token))
+    const unsigned = yield* Effect.flip(solana.cosign(prepared.transaction, prepared.token, c.wallet.publicKey.toBase58()))
     // Its wallet signs it, as Privy does, and hands it back.
     const tx = VersionedTransaction.deserialize(Buffer.from(prepared.transaction, "base64"))
     tx.sign([c.wallet])
@@ -418,8 +438,8 @@ test("on the program: a prepared v0 swap transaction lands once its customer sig
     // A byte of its message changed after signing (in the fee payer's key): not the transaction prepared.
     const tampered = Buffer.from(tx.serialize())
     tampered.writeUInt8(tampered.readUInt8(140) ^ 1, 140)
-    const changed = yield* Effect.flip(solana.cosign(tampered.toString("base64"), prepared.token))
-    yield* solana.cosign(signed, prepared.token)
+    const changed = yield* Effect.flip(solana.cosign(tampered.toString("base64"), prepared.token, c.wallet.publicKey.toBase58()))
+    yield* solana.cosign(signed, prepared.token, c.wallet.publicKey.toBase58())
     return { unsigned: unsigned.message, changed: changed.message, customer: yield* solana.customer(c.wallet.publicKey) }
   }).pipe(Effect.provide(solanaLayer(w))))
   assert.match(r.unsigned, /isn't signed by its customer/)
@@ -427,8 +447,6 @@ test("on the program: a prepared v0 swap transaction lands once its customer sig
   assert.equal(r.customer?.balance, 5_000_000n, "the swap's USDC is in the Balance")
   assert.equal(w.tokens(c.usdc), 0n)
   assert.equal(raw(w, c.wallet.publicKey), undefined, "the customer holds no SOL, and spent none")
-  assert.equal(raw(w, hopAccount)?.data.subarray(32, 64).toString("hex"), c.wallet.publicKey.toBuffer().toString("hex"), "the account opened is the wallet's")
   const spent = feePayerBefore - raw(w, w.feePayer.publicKey)!.lamports
-  const rent = raw(w, hopAccount)!.lamports
-  assert.ok(spent >= rent + 10_000n && spent <= MAX_FEE_PAYER_SPEND, `the fee payer paid two signatures' fee and the rent (${rent}): ${spent}`)
+  assert.ok(spent >= 10_000n && spent <= MAX_FEE_PAYER_SPEND, `the fee payer paid two signatures' fee and its priority: ${spent}`)
 })

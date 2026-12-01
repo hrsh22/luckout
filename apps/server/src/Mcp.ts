@@ -1,3 +1,4 @@
+import { drawProofPath } from "@luckout/api"
 import { finalPrice, verifyCard } from "@luckout/api/draw"
 import { Config, Effect, FiberSet, Layer } from "effect"
 import { HttpRouter, HttpServerResponse } from "effect/http"
@@ -202,6 +203,7 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
         type: "object",
         properties: {
           tx_hash: { type: "string", description: "The Solana transaction that finished the Draw" },
+          checkout: { type: "string", description: "Which Checkout, when the transaction drew several Checkouts' cards (its link's ?checkout=)" },
           card: { type: "integer", description: "Which card, when the transaction drew several of a Checkout's cards (its link's ?card=)" }
         },
         required: ["tx_hash"]
@@ -214,7 +216,9 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
         const out = await run(solana.transaction(tx))
         if (!out) throw new ToolError("Solana has no record of that transaction, or it failed.")
         const card = Number.isSafeInteger(args.card) ? Number(args.card) : undefined
-        const draw = out.events.filter((e) => e.name === "Drawn").map((e) => e.data as unknown as DrawEvent).find((d) => card === undefined || d.card === card)
+        const checkout = typeof args.checkout === "string" ? args.checkout : undefined
+        const draw = out.events.filter((e) => e.name === "Drawn").map((e) => e.data as unknown as DrawEvent)
+          .find((d) => (checkout === undefined || d.checkout.toBase58() === checkout) && (card === undefined || d.card === card))
         if (!draw) throw new ToolError("That transaction has no Luckout Draw.")
         const version = (await run(solana.config)).versions[draw.game_version]
         if (!version) throw new ToolError(`Unknown Game Version ${draw.game_version}`)
@@ -237,7 +241,7 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
           mode: version.name,
           all_match: checks.every((c) => c.ok),
           checks: checks.map(({ label, expected, recomputed, ok }) => ({ label, logged: expected, recomputed, ok })),
-          proof_page: `${web}/draw/${tx}?card=${draw.card}`
+          proof_page: `${web}${drawProofPath(tx, draw.checkout.toBase58(), draw.card)}`
         }
       }
     }

@@ -124,18 +124,27 @@ test("a token Privy didn't sign, for another app, expired or about someone else 
     assert.match(yield* refused({ ...ok, accessToken: "junk" }), /isn't from Privy/)
   })))
 
-test("the Telegram account linked in Privy is the bot's link, and unlinking it there unlinks it here", () =>
+test("the Telegram account linked in Privy is the bot's link, and unlinking it there unlinks it here, with its held Buy taps", () =>
   run(Effect.gen(function*() {
     const auth = yield* Auth
     const sql = yield* SqlClient.SqlClient
     const links = sql<{ telegram_user_id: string; account_id: string; chat_id: string; telegram_name: string }>`SELECT * FROM telegram_links`
+    const held = (id: string, account: string) =>
+      sql`INSERT INTO pending_buys (id, account_id, chat_id, cards, balance, expires_at) VALUES (${id}, ${account}, 4242, '[]'::jsonb, 0, now() + interval '30 minutes')`
+    const holding = Effect.map(sql<{ id: string }>`SELECT id FROM pending_buys ORDER BY id`, (r) => r.map((h) => h.id))
     yield* auth.privy(tokens(ALICE, [{ type: "telegram", telegram_user_id: "4242", username: "alice_tg" }]))
     assert.deepEqual((yield* links).map((l) => [String(l.telegram_user_id), l.account_id, String(l.chat_id), l.telegram_name]), [["4242", ALICE, "4242", "alice_tg"]])
-    // The same Telegram account linked to another customer moves to them.
+    yield* held("alice-tap", ALICE)
+    // The same Telegram account linked to another customer moves to them: alice's tap in that chat ends.
     yield* auth.privy(tokens(DAVE, [{ type: "telegram", telegram_user_id: 4242, first_name: "Dave" }]))
     assert.deepEqual((yield* links).map((l) => l.account_id), [DAVE])
+    assert.deepEqual(yield* holding, [])
+    yield* held("dave-tap", DAVE)
+    yield* auth.privy(tokens(DAVE, [{ type: "telegram", telegram_user_id: 4242, first_name: "Dave" }]))
+    assert.deepEqual(yield* holding, ["dave-tap"], "signing in again keeps it")
     yield* auth.privy(tokens(DAVE))
     assert.equal((yield* links).length, 0)
+    assert.deepEqual(yield* holding, [])
   })))
 
 test("a session works only with the cluster and program it was signed in for: staging and production share mainnet", () =>

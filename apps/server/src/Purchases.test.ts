@@ -8,7 +8,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { Alerts } from "./Alerts.ts"
-import { Bitrefill, type CardDelivery, matchOrders, type Order } from "./Bitrefill.ts"
+import { Bitrefill, type CardDelivery, type InvoiceFacts, matchOrders, type Order } from "./Bitrefill.ts"
 import { Connect } from "./Connect.ts"
 import { DbMemory } from "./Db.ts"
 import {
@@ -84,6 +84,8 @@ const world = (opts: {
    * "NoCode": delivered with Redemption Data that holds neither a code nor a link.
    */
   deliveries?: Array<Array<"Delivered" | "Failed" | "Pending" | "NoCode">>
+  /** What else Bitrefill says about the invoice at every delivery poll; nothing unless set. */
+  invoice?: InvoiceFacts
   /** Bitrefill can't be reached (or is rate limiting us) for this call: its outcome is unknown. */
   bitrefillDown?: "order" | "delivery"
   /** Telegram doesn't take this many customer notices first (it's worth sending them again). */
@@ -310,9 +312,7 @@ const world = (opts: {
               ? { _tag: "Failed", reason: `order ${o.order_id} failed` }
               : { _tag: "Pending" }
           )
-          return found.every((d) => d._tag === "Pending")
-            ? Effect.fail(new BitrefillUnavailable({ message: `invoice ${invoiceId} is still pending` }))
-            : Effect.succeed(found)
+          return Effect.succeed({ cards: found, invoice: opts.invoice })
         }).pipe(Effect.delay(opts.deliveryDelay ?? 0))
   })
   const layer = Purchases.layer.pipe(
@@ -741,12 +741,55 @@ test("a Draw someone else finished first is recorded from their transaction, wit
   assert.equal(r.p.status, "delivered")
   assert.equal(r.row.step, "settled")
   assert.equal(r.row.draw.finish, r.finish, "the proof names their transaction")
-  assert.deepEqual(r.p.draw?.proof, { tx: r.finish, card: 0 }, "the customer's link to its Draw Proof")
+  assert.deepEqual(r.p.draw?.proof, { tx: r.finish, checkout: r.address.toBase58(), card: 0 }, "the customer's link to its Draw Proof")
   assert.equal(r.p.draw?.cashback, Number(theirs.cashback))
   assert.equal(r.p.draw?.finalPrice, Number(theirs.final_price))
   assert.equal(r.p.draw?.seed, hex(theirs.seed))
   assert.equal(r.p.draw?.gameVersion, 1)
   assert.ok(!w.calls.includes("finish_draw"), "ours was never needed")
+})
+
+test("a Draw finished in the same transaction as another Checkout's is recorded from its own Checkout's event", async () => {
+  const w = world({ mode: { lucky: 1 }, autoAnswer: false, drawWait: 1_000 })
+  const r = await w.run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const buying = yield* Effect.forkChild(Effect.all([w.buy(), w.buy(undefined, w.bob.id)], { concurrency: 2 }))
+    yield* until(Effect.map(sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step = 'drawing'`, (r) => r[0]?.n === 2), "both drawing")
+    const rows = yield* sql<{ account_id: string; address: string }>`SELECT account_id, address FROM checkouts`
+    const at = (id: string) => new PublicKey(rows.find((c) => c.account_id === id)!.address)
+    const alices = at(w.alice.id)
+    const bobs = at(w.bob.id)
+    const { program } = w.sw
+    const finish = (who: PublicKey, address: PublicKey, output: Uint8Array) => {
+      w.sw.answer(address, 0, output)
+      return program.instruction("finish_draw", {
+        config: program.config,
+        customer: program.customer(who),
+        checkout: address,
+        randomness: program.randomness(address, 0),
+        randomness_payer: w.sw.feePayer.publicKey,
+        checkout_payer: w.checkout(address)!.payer,
+        event_authority: program.eventAuthority,
+        program: program.id
+      }, { round: 0 })
+    }
+    // One transaction finishes bob's card 0 first, then alice's card 0.
+    const tx = w.sw.send([finish(w.bob.wallet.publicKey, bobs, OUTPUT), finish(w.alice.wallet.publicKey, alices, OUTPUT.map((b) => b ^ 0xff))], [])
+    yield* Fiber.join(buying)
+    yield* until(Effect.map(sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step = 'settled'`, (r) => r[0]?.n === 2), "both settled")
+    const drawn = yield* sql<{ account_id: string; draw: { checkout: string; seed: string; finish: string } }>`SELECT account_id, draw FROM purchases`
+    return { tx, alices, bobs, drawn }
+  }))
+  const ran = Effect.runSync(w.sw.chain.landed(r.tx))!
+  const events = decodeEvents(ran.logs, ran.inner).filter((e) => e.name === "Drawn").map((e) => e.data as unknown as DrawEvent)
+  const own = (address: PublicKey) => events.find((d) => d.checkout.equals(address))!
+  const alices = r.drawn.find((d) => d.account_id === w.alice.id)!.draw
+  const bobs = r.drawn.find((d) => d.account_id === w.bob.id)!.draw
+  assert.equal(alices.finish, r.tx)
+  assert.equal(alices.seed, hex(own(r.alices).seed), "alice's card records her own Checkout's Draw")
+  assert.equal(bobs.seed, hex(own(r.bobs).seed))
+  assert.equal(alices.checkout, r.alices.toBase58(), "and names its Checkout, for its Draw Proof link")
+  assert.equal(bobs.checkout, r.bobs.toBase58())
 })
 
 test("a card the customer reclaimed after 24 hours is recorded as reclaimed when we settle, and the rest still settle", async () => {
@@ -1556,13 +1599,16 @@ test("a guest card needs the customer's email first, and a malformed one is refu
 
 test("Bitrefill's limits count per email, across accounts: the 16th card in a day is refused before anything is signed", async () => {
   const w = world({ real: true, guest: true })
-  const e = await w.run(Effect.gen(function*() {
+  const r = await w.run(Effect.gen(function*() {
     yield* withEmail("shared@example.com", w.bob.id)
-    yield* withEmail("SHARED@example.com", w.alice.id)
     yield* boughtFor(w.bob.id, 15)
-    return yield* w.buy().pipe(Effect.flip)
+    // Alice saves the same email: she is shown only her own cards' use of it, and still can't pass its limits.
+    const shown = yield* withEmail("SHARED@example.com", w.alice.id)
+    return { shown, e: yield* w.buy().pipe(Effect.flip) }
   }))
-  assert.match(e.message, /15 cards a day per email/)
+  assert.deepEqual(r.shown.used, { orders: 0, day: 0, month: 0 }, "none of bob's cards")
+  assert.match(r.e.message, /15 cards a day per email; this one would go over it/)
+  assert.doesNotMatch(r.e.message, /\b(has had|at most) \d/, "nor how many the email has had")
   assert.deepEqual(w.calls, [])
 })
 
@@ -2044,7 +2090,7 @@ test("a guest cart counts all its cards against the email's 15 a day", async () 
     yield* boughtFor(w.alice.id, 12)
     return yield* w.cart(keys(4)).pipe(Effect.flip)
   }))
-  assert.match(e.message, /15 cards a day per email, and yours has had 12 in the last 24 hours\. This cart can have at most 3\./)
+  assert.match(e.message, /15 cards a day per email; this cart would go over it\. Try fewer cards or wait a day\./)
   assert.deepEqual(w.calls, [])
 })
 
@@ -2135,7 +2181,7 @@ test("a card counts against its email's day from when it was ordered, not when i
     yield* boughtFor(w.alice.id, 15, { created: "now() - interval '25 hours'", ordered: "now() - interval '1 hour'" })
     return yield* w.buy().pipe(Effect.flip)
   }))
-  assert.match(e.message, /15 cards a day per email, and yours has had 15/)
+  assert.match(e.message, /15 cards a day per email; this one would go over it/)
   assert.deepEqual(w.calls, [])
 })
 
@@ -2330,7 +2376,46 @@ test("cards sent back to delivery by the runbook's restart take their own orders
 
 test("Bitrefill's guest limits, as one rule the shop and the bot share", () => {
   assert.equal(guestLimitRefusal({ orders: 11, day: 0, month: 0 }, 4_000_000, 4), undefined)
-  assert.match(guestLimitRefusal({ orders: 12, day: 0, month: 0 }, 4_000_000, 4) ?? "", /yours has had 12 in the last 24 hours\. This cart can have at most 3\./)
+  assert.equal(guestLimitRefusal({ orders: 12, day: 0, month: 0 }, 4_000_000, 4), "Bitrefill allows 15 cards a day per email; this cart would go over it. Try fewer cards or wait a day.")
   assert.match(guestLimitRefusal({ orders: 0, day: 450_000_000, month: 450_000_000 }, 60_000_000, 1) ?? "", /a day per email; this one would go over it/)
   assert.match(guestLimitRefusal({ orders: 0, day: 0, month: 950_000_000 }, 60_000_000, 2) ?? "", /a month per email; this cart would go over it/)
+})
+
+test("Bitrefill's word on an invoice is kept without emails, and said once: our payment unseen 5 minutes after it landed, taken as partial, a card addressed elsewhere", async () => {
+  const unpaid = (recipients: Array<string>, partial: boolean): InvoiceFacts => ({
+    status: "unpaid",
+    created: "2026-12-01T00:00:00.000Z",
+    payment: { txIds: ["someone-elses"], partial },
+    orders: [{ status: "created" }],
+    recipients
+  })
+  const watch = (invoice: InvoiceFacts) => {
+    const w = world({ real: true, guest: true, deliveries: [["Pending"], ["Pending"], ["Pending"]], invoice })
+    return w.run(Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* withEmail("alice@example.com", w.alice.id)
+      yield* w.buy()
+      const first = [...w.alerts]
+      yield* sql`UPDATE checkouts SET ordered_at = now() - interval '6 minutes'`
+      yield* reconcilePass
+      yield* reconcilePass
+      const [co] = yield* sql<{ bitrefill: unknown; bitrefill_said: ReadonlyArray<string> }>`SELECT bitrefill, bitrefill_said FROM checkouts`
+      return { first, all: w.alerts, co: co! }
+    }))
+  }
+  const off = await watch(unpaid(["mallory@example.com"], true))
+  const about = (alerts: ReadonlyArray<string>) => alerts.filter((a) => / invoice inv-/.test(a)).map((a) => a.replace(/^checkout \S+: invoice \S+: /, ""))
+  assert.deepEqual(about(off.first), [
+    "Bitrefill took our payment as partial. Ask Bitrefill support (deploy/RUNBOOK.md).",
+    "a card is addressed to another email than the checkout's. Ask Bitrefill support (deploy/RUNBOOK.md)."
+  ], "at once; the payment has only just landed")
+  assert.equal(about(off.all).length, 3, "each once, however often the invoice is read")
+  assert.match(about(off.all)[2]!, /^Bitrefill hasn't seen our payment \S+, 6 minutes after it landed\. Ask Bitrefill support/)
+  assert.ok(!off.all.join(" ").includes("mallory") && !off.all.join(" ").includes("alice@"), "no email in an alert")
+  assert.deepEqual([...off.co.bitrefill_said].sort(), ["partial", "recipient", "unseen"])
+  assert.deepEqual(off.co.bitrefill, { status: "unpaid", created: "2026-12-01T00:00:00.000Z", payment: { txIds: ["someone-elses"], partial: true }, orders: [{ status: "created" }] }, "kept, without the recipients")
+
+  // Their own Checkout Email, however Bitrefill writes it, and a whole payment: only the unseen payment is said.
+  const fine = await watch(unpaid([" Alice@Example.com"], false))
+  assert.deepEqual(about(fine.all).map((a) => a.split(" ").slice(0, 4).join(" ")), ["Bitrefill hasn't seen our"])
 })

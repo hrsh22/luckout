@@ -89,12 +89,17 @@ export function UndeliveredList({ cards }: { cards: ReadonlyArray<UndeliveredCar
                       <p className="mt-1 text-sm text-muted">
                         {shortAccount(c.accountId)} · paid {c.paidAt ? ago(c.paidAt) : ""} · <Tx sig={c.payTx}>payment</Tx> · {c.advance > 0 ? `${usd(c.advance)} advanced` : "no advance"}
                       </p>
+                      <p className="mt-1 text-sm text-muted">
+                        Bitrefill says refunded: {c.bitrefillRefunded}
+                        {c.paymentSeen !== undefined && <> · saw our payment: {c.paymentSeen ? "yes" : "no"}</>}
+                      </p>
                     </div>
                     {c.claimed
                       ? (
                         <div className="flex flex-col items-start gap-2 sm:items-end">
                           <p className="text-sm text-muted">
                             {c.claimed.by === "server" ? "Found by the server" : `Marked by ${shortAccount(c.claimed.by)}`} {ago(c.claimed.at)} · <Tx sig={c.claimed.tx}>refund</Tx>
+                            {c.claimed.short ? ` · ${usd(c.claimed.short)} short` : ""}
                           </p>
                           {c.claimed.unsure && <p className="text-sm text-warn">Right amount, but not from the address we paid.</p>}
                           <Button size="sm" variant="light" disabled={clearing === c.checkoutId} onClick={() => clear(c)}>Not the refund? Clear it</Button>

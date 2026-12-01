@@ -65,7 +65,12 @@ const wire = (ixs: ReadonlyArray<Instruction>, payer = owner) =>
 
 const k = (a: string) => new Key(a)
 const ownerOnly = { owner: k(owner), config: program.config }
-const payout = (amount: number) => program.instruction("withdraw_reserve", { ...ownerOnly, vault: program.vault, vault_authority: program.vaultAuthority, to: k(attacker) }, { amount: BigInt(amount) })
+const payout = (amount: number, to = attacker) =>
+  program.instruction("withdraw_reserve", { ...ownerOnly, vault: program.vault, vault_authority: program.vaultAuthority, to: k(to) }, { amount: BigInt(amount) })
+const proceeds = (amount: number, to: string) =>
+  program.instruction("withdraw_proceeds", { ...ownerOnly, vault: program.vault, vault_authority: program.vaultAuthority, to: k(to) }, { amount: BigInt(amount) })
+/** The owner's own USDC account, where Admin.ts pays reserve and Proceeds "to you". */
+const ownerUsdc = async () => (await findAssociatedTokenPda({ owner: address(owner), mint: address(mint), tokenProgram: TOKEN_PROGRAM_ADDRESS }))[0]
 
 const LOADER = "BPFLoaderUpgradeab1e11111111111111111111111"
 /** An upgrade as Admin.ts builds it. */
@@ -82,6 +87,7 @@ const upgrade = (o: { buffer?: string; spill?: string; authority?: string; progr
 
 test("every owner action the server builds passes, byte for byte", async () => {
   const [payWalletUsdc] = await findAssociatedTokenPda({ owner: address(attacker), mint: address(mint), tokenProgram: TOKEN_PROGRAM_ADDRESS })
+  const mine = await ownerUsdc()
   const cases: ReadonlyArray<[OwnerAction, ReadonlyArray<Instruction>]> = [
     [{ _tag: "set_paused", paused: true }, [kit(program.instruction("set_paused", ownerOnly, { paused: true }))]],
     [{ _tag: "set_paused", paused: false }, [kit(program.instruction("set_paused", ownerOnly, { paused: false }))]],
@@ -90,7 +96,8 @@ test("every owner action the server builds passes, byte for byte", async () => {
     [{ _tag: "set_repay_cap", daily: 500_000_000 }, [kit(program.instruction("set_repay_cap", ownerOnly, { daily: 500_000_000n }))]],
     [{ _tag: "set_min_lucky_checkout", amount: 2_500_000 }, [kit(program.instruction("set_min_lucky_checkout", ownerOnly, { amount: 2_500_000n }))]],
     [{ _tag: "fund_reserve", amount: 7 }, [kit(program.instruction("fund_reserve", { ...ownerOnly, from: k(attacker), vault: program.vault }, { amount: 7n }))]],
-    [{ _tag: "withdraw_reserve", amount: 2 ** 40 }, [openUsdc(owner, owner, attacker), kit(payout(2 ** 40))]],
+    [{ _tag: "withdraw_reserve", amount: 2 ** 40 }, [openUsdc(owner, owner, mine), kit(payout(2 ** 40, mine))]],
+    [{ _tag: "withdraw_proceeds", amount: 9, to: "owner" }, [openUsdc(owner, owner, mine), kit(proceeds(9, mine))]],
     [{ _tag: "set_operator", operator: attacker }, [kit(program.instruction("set_operator", ownerOnly, { operator: k(attacker) }))]],
     [{ _tag: "set_pay_wallet", payWallet: attacker }, [openUsdc(owner, attacker, payWalletUsdc), kit(program.instruction("set_pay_wallet", { ...ownerOnly, pay_wallet: k(payWalletUsdc) }))]],
     [{ _tag: "propose_owner", newOwner: attacker }, [kit(program.instruction("propose_owner", ownerOnly, { new_owner: k(attacker) }))]],
@@ -103,8 +110,7 @@ test("every owner action the server builds passes, byte for byte", async () => {
     [{ _tag: "upgrade", buffer: attacker }, [upgrade()]]
   ]
   for (const [action, ixs] of cases) assert.equal(await ownerTxProblem(wire(ixs), action, owner, mint), undefined, action._tag)
-  const withdraw = kit(program.instruction("withdraw_proceeds", { ...ownerOnly, vault: program.vault, vault_authority: program.vaultAuthority, to: k(attacker) }, { amount: 5n }))
-  assert.equal(await ownerTxProblem(wire([withdraw]), { _tag: "withdraw_proceeds", amount: 5, to: "payWallet" }, owner, mint), undefined)
+  assert.equal(await ownerTxProblem(wire([kit(proceeds(5, attacker))]), { _tag: "withdraw_proceeds", amount: 5, to: "payWallet" }, owner, mint), undefined)
 })
 
 test("a transaction that isn't exactly what the admin asked for is refused before the wallet sees it", async () => {
@@ -117,6 +123,9 @@ test("a transaction that isn't exactly what the admin asked for is refused befor
   await refuse([kit(program.instruction("set_verifier", { ...ownerOnly, verifier: program.verifier }, { verifier: k(attacker) }))], { _tag: "set_verifier", verifier: feePayer }, /isn't the one you asked for/)
   await refuse([pause], { _tag: "set_paused", paused: false }, /isn't the one you asked for/)
   await refuse([kit(payout(100))], { _tag: "withdraw_reserve", amount: 10 }, /isn't the one you asked for/)
+  // "To you" pays the owner's own USDC account: not the Pay Wallet's, which the program would also take for Proceeds.
+  await refuse([kit(proceeds(10, attacker))], { _tag: "withdraw_proceeds", amount: 10, to: "owner" }, /another account/)
+  await refuse([kit(payout(10, feePayer))], { _tag: "withdraw_reserve", amount: 10 }, /another account/)
   // The owner's signature carried into a transfer of their own USDC, or into a look-alike program.
   await refuse([pause, raw(tokenProgram, [[attacker, AccountRole.WRITABLE], [feePayer, AccountRole.WRITABLE], [owner, AccountRole.READONLY_SIGNER]], [3, 1, 0, 0, 0, 0, 0, 0, 0])], { _tag: "set_paused", paused: true }, /also calls Tokenkeg/)
   await refuse([{ ...pause, programAddress: address(attacker) }], { _tag: "set_paused", paused: true }, /also calls SysvarC1ock/)
