@@ -1,0 +1,26 @@
+// The verifier (ADR-0018), one Worker per environment: `pnpm deploy:staging` or `pnpm deploy:production` from here.
+// Secrets, set once per environment with `pnpm dlx wrangler@4.162.0 secret put <NAME> --env <environment>` (deploy/README.md):
+//   VERIFIER_SECRET_KEY     the verifier's key, base58 (64 bytes, as solana-keygen exports it); never on the VM
+//   VERIFIER_TOKEN          the server's VERIFIER_TOKEN: keeps strangers out
+//   SOLANA_RPC_URL          a paid mainnet RPC, with its key
+//   BITREFILL_CLIENT_ID     the verifier's own Bitrefill guest client (client_credentials only)
+//   BITREFILL_CLIENT_SECRET
+//   TELEGRAM_BOT_TOKEN      the admins' bot, to report refusals itself
+//   ALERT_TELEGRAM_CHAT_ID
+{
+  "$schema": "https://unpkg.com/wrangler@4.162.0/config-schema.json",
+  "name": "luckout-verifier",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "env": {
+    "staging": {
+      "name": "luckout-verifier-staging",
+      "vars": { "PROGRAM_ID": "FM2mRU3R8jtCArHTK4fYiSseDmR9vjhJfPa9D5A2sv3F" }
+    },
+    "production": {
+      "name": "luckout-verifier",
+      "vars": { "PROGRAM_ID": "GCeZ67ann5G1hzNijYtqFiHyAJ4dJy2mwFA6g2eQfssr" }
+    }
+  }
+}
