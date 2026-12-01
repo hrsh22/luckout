@@ -1,10 +1,10 @@
-import { BITREFILL_ACCOUNT_LIMITS, DEFAULT_LIMITS, GUEST_LIMITS, MAX_CART, minimumOf, type Mode, noLimit, tokenAmount } from "@luckout/api"
+import { BITREFILL_ACCOUNT_LIMITS, DEFAULT_LIMITS, GUEST_LIMITS, MAX_CART, MIN_DEPOSIT as MIN_DEPOSIT_UNITS, minimumOf, type Mode, noLimit, tokenAmount } from "@luckout/api"
 import { Data, Effect, Schema } from "effect"
 import { type LanguageModel, Tool, Toolkit } from "effect/ai"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import type { ChatCompletion, ChatCompletionMessageParam, ChatCompletionTool } from "openai/resources/chat/completions"
 import type { Bitrefill } from "./Bitrefill.ts"
-import { type Account, type Deposits, MIN_DEPOSIT as MIN_DEPOSIT_UNITS } from "./Deposits.ts"
+import type { Account, Deposits } from "./Deposits.ts"
 import { guestLimitRefusal, type Purchases } from "./Purchases.ts"
 import { chainName, type TopUp } from "./TopUp.ts"
 
