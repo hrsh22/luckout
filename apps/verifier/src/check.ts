@@ -135,7 +135,7 @@ class Reader {
   key = () => base58.encode(this.take(32))
 }
 
-/** The bits of Config the checks need: the Pay Wallet's USDC account and the mint. */
+/** The bits of Config the checks need: the mint, the Pay Wallet's USDC account, and the verified advances so far. */
 export const readConfig = (data: Uint8Array) => {
   if (!same(data, discriminator("Config"))) refuse("that isn't the program's Config")
   const r = new Reader(data.subarray(8))
@@ -143,7 +143,16 @@ export const readConfig = (data: Uint8Array) => {
   r.key()
   if (r.u8()) r.key()
   r.key()
-  return { usdcMint: r.key(), vault: r.key(), payWallet: r.key() }
+  const [usdcMint, vault, payWallet] = [r.key(), r.key(), r.key()]
+  r.u8()
+  if (r.u8()) r.u64()
+  r.u32()
+  // From the smallest Lucky Checkout to the Live Average's counters; then the guardian, the advance and refund totals,
+  // and whether a verifier is set.
+  for (let i = 0; i < 10; i++) r.u64()
+  r.key()
+  r.take(17)
+  return { usdcMint, vault, payWallet, verifiedAdvances: r.u64() }
 }
 
 export type CardStatus = "Pending" | "Drawing" | "Delivered" | "Failed" | "Reclaimed"
@@ -171,6 +180,29 @@ export const readCheckout = (data: Uint8Array) => {
   return { advanced, refundPending, cards }
 }
 
+// ---------- what a signature is for (state.rs `settle_binding`, `advance_binding`) ----------
+
+const u64le = (n: bigint) => {
+  const b = new Uint8Array(8)
+  new DataView(b.buffer).setBigUint64(0, n, true)
+  return b
+}
+const sha256 = async (...parts: ReadonlyArray<Uint8Array>) =>
+  base58.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", Uint8Array.from(parts.flatMap((p) => [...p])))))
+const text = (s: string) => new TextEncoder().encode(s)
+
+/** The Checkout as checked: a settle lands only on it, so one check can't be spent twice. */
+export const settleBinding = (checkout: string, co: ReturnType<typeof readCheckout>) =>
+  sha256(text("luckout-settle"), base58.decode(checkout), Uint8Array.of(co.cards.filter((c) => c.status === "Delivered" || c.status === "Drawing").length), u64le(co.advanced), u64le(co.refundPending))
+/** The next verified advance: of advances signed together, only one lands. */
+export const advanceBinding = (verifiedAdvances: bigint) => sha256(text("luckout-advance"), u64le(verifiedAdvances))
+
+/** "0.56" → 560_000; undefined if it isn't an amount. */
+export const usdc = (amount: string | undefined) => {
+  const m = /^(\d+)(?:\.(\d{1,6}))?$/.exec(amount ?? "")
+  return m ? BigInt(m[1]!) * 1_000_000n + BigInt((m[2] ?? "").padEnd(6, "0")) : undefined
+}
+
 // ---------- what the checks read ----------
 
 /** A Bitrefill invoice, as get-invoice-by-id reads it back (only what the checks use). */
@@ -178,9 +210,9 @@ export interface Invoice {
   readonly invoice_status?: string
   /** An unpaid invoice: pay exactly `altBasePrice` base units of the mint `contractAddress` to `address`. */
   readonly payment_info?: { readonly address?: string; readonly contractAddress?: string; readonly altBasePrice?: number } | null
-  /** A paid one: where it was paid, and the transactions that paid it. */
-  readonly detected_payment_info?: { readonly address?: string; readonly incoming_tx_ids?: ReadonlyArray<string> } | null
-  readonly orders?: ReadonlyArray<{ readonly status?: string; readonly refunded?: boolean }>
+  /** A paid one: where it was paid, what it cost (USDC, "0.56"), and the transactions that paid it. */
+  readonly detected_payment_info?: { readonly address?: string; readonly price?: string; readonly incoming_tx_ids?: ReadonlyArray<string> } | null
+  readonly orders?: ReadonlyArray<{ readonly status?: string; readonly refunded?: boolean; readonly product?: { readonly id?: string; readonly value?: unknown } }>
 }
 
 /** A landed transaction as the RPC's getTransaction answers in "json". */
@@ -197,6 +229,8 @@ export interface Io {
   account(key: string): Promise<{ readonly owner: string; readonly data: Uint8Array } | undefined>
   transaction(signature: string): Promise<RpcTransaction | undefined>
   invoice(id: string, token: string): Promise<Invoice>
+  /** What Bitrefill asks for `product`'s `value` card now (micro-USD); undefined if it doesn't sell it. */
+  price(product: string, value: string): Promise<bigint | undefined>
 }
 
 /** One USDC transfer (TransferChecked) in an instruction: from, to, how much, and what it names after its own four accounts. */
@@ -248,9 +282,15 @@ export const check = async (req: Request, program: string, me: string, io: Io): 
     if (checkoutAccount?.owner !== program) refuse("its Checkout isn't open")
     const config = readConfig(configAccount!.data)
     const co = readCheckout(checkoutAccount!.data)
+    // The transaction names the state these checks run on, and the program lands it on nothing else (ADR-0018). Read a
+    // moment apart, the two can differ: then it is built again, never signed.
+    const binding = kind === "settle" ? await settleBinding(checkout, co) : await advanceBinding(config.verifiedAdvances)
+    if (main.accounts[slot(kind, "verifier_binding")] !== binding) {
+      throw new Unavailable("it names another state of the Checkout than the one read now, or another advance went first: build it again")
+    }
     const invoice = await io.invoice(req.invoice.id, req.invoice.token)
     if (kind === "settle") await settle(main, rest.slice(1), checkout, config, co, invoice, req.invoice.id, io, program)
-    else advance(main, rest.slice(1), checkout, config, invoice, req.invoice.id)
+    else await advance(main, rest.slice(1), checkout, config, invoice, req.invoice.id, io)
     return { message: tx.message, kind, checkout }
   } catch (e) {
     throw e instanceof Refusal && !(e instanceof Refused) ? new Refused(kind, checkout, e.message) : e
@@ -304,16 +344,33 @@ const settle = async (
     }
   }
   if (paid === 0n) refuse(`no payment of invoice ${invoiceId} from the Pay Wallet names this Checkout`)
+  // Never more than the invoice cost: paying it twice over buys nothing more.
+  const price = usdc(invoice.detected_payment_info?.price) ?? refuse(`invoice ${invoiceId} doesn't say what it cost`)
+  let bound = paid < price ? paid : price
+  // An order Bitrefill didn't deliver goes back to the payer, so then only what the delivered cards cost stands behind
+  // the confirmed ones, whichever cards they are.
+  const orders = invoice.orders ?? []
+  const kept = orders.filter((o) => o.status === "delivered" && !o.refunded)
+  if (kept.length < orders.length) {
+    let worth = 0n
+    for (const o of kept) {
+      const [id, value] = [String(o.product?.id ?? ""), String(o.product?.value ?? "")]
+      worth += (await io.price(id, value)) ?? refuse(`Bitrefill doesn't sell ${id} ${value} now, so invoice ${invoiceId}'s delivered cards can't be priced`)
+    }
+    if (worth < bound) bound = worth
+  }
 
   // The Vault never sends the Pay Wallet more for this Checkout than that: its delivered cards' prices, and any advance
   // (or pending refund) they don't take.
   const now = confirmed.reduce((s, p) => s + p, 0n)
   const taken = now < co.advanced ? now : co.advanced
   const owed = before.reduce((s, c) => s + c.referencePrice, 0n) + now + co.advanced + co.refundPending - taken
-  if (owed > allowed(paid)) refuse(`the Vault would send the Pay Wallet ${usd(owed)} for this Checkout, more than the ${usd(paid)} it paid invoice ${invoiceId}`)
+  if (owed > allowed(bound)) {
+    refuse(`the Vault would send the Pay Wallet ${usd(owed)} for this Checkout, more than the ${usd(bound)} ${kept.length < orders.length ? "the cards Bitrefill delivered cost on" : "it paid"} invoice ${invoiceId}`)
+  }
 }
 
-const advance = (ix: Ix, after: ReadonlyArray<Ix>, checkout: string, config: ReturnType<typeof readConfig>, invoice: Invoice, invoiceId: string) => {
+const advance = async (ix: Ix, after: ReadonlyArray<Ix>, checkout: string, config: ReturnType<typeof readConfig>, invoice: Invoice, invoiceId: string, io: Io) => {
   const amount = new Reader(ix.data.subarray(8)).u64()
   const pay = invoice.payment_info
   if (invoice.invoice_status !== "unpaid" || !pay?.address) refuse(`invoice ${invoiceId} isn't waiting for its payment`)
@@ -327,6 +384,9 @@ const advance = (ix: Ix, after: ReadonlyArray<Ix>, checkout: string, config: Ret
   if (t!.amount !== BigInt(pay!.altBasePrice ?? -1)) refuse(`its payment of ${usd(t!.amount)} isn't what invoice ${invoiceId} costs`)
   if (t!.names.length !== 1 || t!.names[0] !== checkout) refuse("its payment doesn't name the Checkout it advances")
   if (amount > t!.amount) refuse(`it advances ${usd(amount)}, more than the payment`)
+  // Paid already, and Bitrefill hasn't seen it yet: never twice.
+  const held = await io.account(t!.destination!)
+  if (held?.owner === TOKEN_PROGRAM && held.data.length >= 72 && new Reader(held.data.subarray(64)).u64() > 0n) refuse(`invoice ${invoiceId}'s address already holds USDC`)
 }
 
 const usd = (micro: bigint) => `$${(Number(micro) / 1e6).toFixed(2)}`

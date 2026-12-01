@@ -219,7 +219,8 @@ pub mod luckout {
             advanced: 0,
             refunds_pending: 0,
             verifier_set: false,
-            spare: [0; 15],
+            verified_advances: 0,
+            spare: [0; 7],
             versions: default_game_versions(),
         });
         Ok(())
@@ -525,7 +526,8 @@ pub mod luckout {
         };
         // Only a confirmation repays the Pay Wallet: failing cards needs no verifier.
         if !delivered.is_empty() {
-            verified(&a.config, &a.verifier, &a.verifier_signer)?;
+            let binding = settle_binding(&checkout_key, &a.checkout);
+            verified(&a.config, &a.verifier, &a.verifier_signer, &a.verifier_binding, binding)?;
         }
         let (mut owed, mut lucky) = (0u64, false);
         let round = a.checkout.rounds;
@@ -594,7 +596,10 @@ pub mod luckout {
         fresh(a.config.layout)?;
         fresh(a.checkout.layout)?;
         require!(!a.config.paused, LuckoutError::Paused);
-        verified(&a.config, &a.verifier, &a.verifier_signer)?;
+        verified(&a.config, &a.verifier, &a.verifier_signer, &a.verifier_binding, advance_binding(a.config.verified_advances))?;
+        if a.config.verifier_set {
+            a.config.verified_advances += 1;
+        }
         let room = a.checkout.pending_value().saturating_sub(a.checkout.advanced);
         require!(amount > 0 && amount <= room, LuckoutError::BadAdvance);
         let now = Clock::get()?.unix_timestamp;
@@ -824,14 +829,21 @@ fn known_mode(config: &Config, mode: Mode) -> Result<()> {
     Ok(())
 }
 
-/// While the owner has named a verifier (ADR-0018), `signer` must be it, read from its account. Without one, both may be
-/// left out, as a server from before ADR-0018 does.
-fn verified(config: &Config, verifier: &Option<Account<Verifier>>, signer: &Option<Signer>) -> Result<()> {
+/// While the owner has named a verifier (ADR-0018), `signer` must be it, read from its account, and the transaction must
+/// name `expected`, the state it checked (`settle_binding`, `advance_binding`). Without one, all three may be left out,
+/// as a server from before ADR-0018 does.
+fn verified(
+    config: &Config,
+    verifier: &Option<Account<Verifier>>,
+    signer: &Option<Signer>,
+    binding: &Option<UncheckedAccount>,
+    expected: Pubkey,
+) -> Result<()> {
     if !config.verifier_set {
         return Ok(());
     }
-    match (verifier, signer) {
-        (Some(v), Some(s)) if v.key == s.key() => Ok(()),
+    match (verifier, signer, binding) {
+        (Some(v), Some(s), Some(b)) if v.key == s.key() && b.key() == expected => Ok(()),
         _ => err!(LuckoutError::NotVerified),
     }
 }
@@ -1246,10 +1258,13 @@ pub struct Settle<'info> {
         bump,
     )]
     pub randomness: Option<Account<'info, Randomness>>,
-    // The verifier's account and signature (ADR-0018): needed only while one is named and a card is confirmed.
+    // The verifier's account and signature, and what it checked (ADR-0018): needed only while one is named and a card
+    // is confirmed.
     #[account(seeds = [VERIFIER_SEED], bump = verifier.bump)]
     pub verifier: Option<Account<'info, Verifier>>,
     pub verifier_signer: Option<Signer<'info>>,
+    /// CHECK: never read; its address is `settle_binding`.
+    pub verifier_binding: Option<UncheckedAccount<'info>>,
 }
 
 #[derive(Accounts)]
@@ -1272,10 +1287,12 @@ pub struct Advance<'info> {
     #[account(mut, address = config.pay_wallet)]
     pub pay_wallet: Account<'info, TokenAccount>,
     pub token_program: Program<'info, Token>,
-    // The verifier's account and signature (ADR-0018): needed only while one is named.
+    // The verifier's account and signature, and what it checked (ADR-0018): needed only while one is named.
     #[account(seeds = [VERIFIER_SEED], bump = verifier.bump)]
     pub verifier: Option<Account<'info, Verifier>>,
     pub verifier_signer: Option<Signer<'info>>,
+    /// CHECK: never read; its address is `advance_binding`.
+    pub verifier_binding: Option<UncheckedAccount<'info>>,
 }
 
 #[derive(Accounts)]

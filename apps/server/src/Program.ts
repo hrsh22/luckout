@@ -4,6 +4,7 @@
  * program derives. Borsh coding is done here, for the types the IDL uses.
  */
 import { PublicKey, TransactionInstruction } from "@solana/web3.js"
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 
 type IdlType = string | { vec: IdlType } | { option: IdlType } | { array: [IdlType, number] } | { defined: { name: string } }
@@ -207,6 +208,8 @@ export interface Config {
   readonly refunds_pending: bigint
   /** A verifier co-signs every `settle` that confirms a card and every `advance` (ADR-0018); its key is in the Verifier account. */
   readonly verifier_set: boolean
+  /** Advances the verifier has signed for so far (`advanceBinding`). */
+  readonly verified_advances: bigint
   readonly versions: ReadonlyArray<GameVersion>
 }
 
@@ -255,6 +258,22 @@ export const refundLeft = (co: Checkout, delivered: ReadonlyArray<number>, faile
   const backed = co.cards.reduce((s, c, i) => (c.status.kind === "Pending" && !delivered.includes(i) && !failed.includes(i) ? s + c.reference_price : s), 0n)
   return left > backed ? left - backed : 0n
 }
+
+/**
+ * What the verifier's signature on a `settle` is for (ADR-0018): the Checkout as it stands, by how many of its cards are
+ * delivered and what it has advanced and owes. The settle names it as an account, and the program lands it only on that
+ * state (state.rs `settle_binding`), so one check can't be spent twice.
+ */
+export const settleBinding = (address: PublicKey, co: Pick<Checkout, "cards" | "advanced" | "refund_pending">) => {
+  const state = Buffer.alloc(17)
+  state[0] = co.cards.filter((c) => c.status.kind === "Delivered" || c.status.kind === "Drawing").length
+  state.writeBigUInt64LE(co.advanced, 1)
+  state.writeBigUInt64LE(co.refund_pending, 9)
+  return new PublicKey(createHash("sha256").update("luckout-settle").update(address.toBuffer()).update(state).digest())
+}
+/** The same for an `advance`: the next verified advance (state.rs `advance_binding`). */
+export const advanceBinding = (verifiedAdvances: bigint) =>
+  new PublicKey(createHash("sha256").update("luckout-advance").update(u64le(verifiedAdvances)).digest())
 
 export interface Quote {
   readonly mode: Mode

@@ -204,9 +204,9 @@ Going back means the ORAO build again, after another pause with no Checkout open
 
 ### The verifier release (ADR-0018)
 
-It adds `set_verifier` and the verifier's two optional accounts on `settle` and `advance`, and takes one spare byte of Config. No layout changes, so every live account loads as it is, and the server running now keeps working on the new program. In order:
+It adds `set_verifier` and the verifier's three optional accounts on `settle` and `advance`, and takes 9 spare bytes of Config. No layout changes, so every live account loads as it is, and the server running now keeps working on the new program. In order:
 
-1. **Extend** the program: this build is about 21 KB bigger (503,840 bytes against 482,520 with `cargo build-sbf --features staging`; take the exact figure from CI's build, and the panel's Check the build says how many bytes are missing), about 0.11 SOL of rent.
+1. **Extend** the program: this build is about 23 KB bigger, about 0.12 SOL of rent. Locally, `cargo build-sbf --features staging` gives 506,200 bytes against 482,520. Take the exact figure from CI's build; the panel's Check the build says how many bytes are missing.
 2. **Upgrade** as above.
 3. **Merge** the release into `staging`, so CI deploys the server. From then on every payment names its Checkout. With no verifier named, nothing else changes.
 4. **Set up the Worker** and the server's two settings ([The verifier](#the-verifier-adr-0018), steps 1–5).

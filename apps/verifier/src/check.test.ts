@@ -6,7 +6,7 @@ import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction, t
 import { encode as encodeToon } from "@toon-format/toon"
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { encode, IDL_PROGRAM_ID, idl, programAt } from "../../server/src/Program.ts"
+import { advanceBinding, type Checkout, decodeAccount, encode, IDL_PROGRAM_ID, idl, programAt, settleBinding } from "../../server/src/Program.ts"
 import { allowed, base58, check, type Invoice, type Io, Refusal, type RpcTransaction, Unavailable } from "./check.ts"
 import { type Env, handle, toolAnswer } from "./index.ts"
 import paidInvoice from "./fixtures/invoice-paid.json" with { type: "json" }
@@ -37,7 +37,7 @@ const config = accountData("Config", {
   usdc_mint: USDC, vault: program.vault, pay_wallet: PAY_USDC, paused: false, cashback_cap: { fixed: 50_000_000n, reserve_bps: 2_000 },
   min_lucky_checkout: 500_000n, free_reserve: 0n, locked_reserve: 0n, proceeds: 0n, repay_daily_cap: 500_000_000n, repay_day: 0n, repaid_today: 0n,
   lucky_settled: 0n, lucky_amount_total: 0n, lucky_paid_total: 0n, guardian: PublicKey.default, advanced: 0n, refunds_pending: 0n,
-  verifier_set: true, spare: Buffer.alloc(15), versions: []
+  verifier_set: true, verified_advances: 5n, spare: Buffer.alloc(7), versions: []
 })
 type Status = "Pending" | "Drawing" | "Delivered" | "Failed" | "Reclaimed"
 /** A Checkout of cards at these Reference Prices (micro-USDC), Pending unless said, Lucky where `lucky`. */
@@ -74,13 +74,16 @@ const payment = (o: { names?: ReadonlyArray<PublicKey>; amount?: number; err?: u
   return tx as unknown as RpcTransaction
 }
 
-const world = (o: { checkout?: Buffer; invoice?: Invoice; payments?: Record<string, RpcTransaction> } = {}) => {
+/** What Bitrefill asks for a card now, by product and value: staging's ₹50 Swiggy card and a dear one. */
+const PRICES: Record<string, bigint> = { "swiggy-money-india 50": 560_000n, "amazon-us 500": 500_000_000n }
+const world = (o: { checkout?: Buffer; invoice?: Invoice; payments?: Record<string, RpcTransaction>; accounts?: Record<string, { owner: string; data: Uint8Array }> } = {}) => {
   const asked: Array<string> = []
   const io: Io = {
     account: async (key) => {
       asked.push(`account:${key}`)
-      return key === program.config.toBase58() ? { owner: PROGRAM, data: config } : key === checkout.toBase58() ? { owner: PROGRAM, data: o.checkout ?? checkoutData([560_000]) } : undefined
+      return key === program.config.toBase58() ? { owner: PROGRAM, data: config } : key === checkout.toBase58() ? { owner: PROGRAM, data: o.checkout ?? checkoutData([560_000]) } : o.accounts?.[key]
     },
+    price: async (product, value) => (asked.push(`price:${product} ${value}`), PRICES[`${product} ${value}`]),
     transaction: async (sig) => (asked.push(`tx:${sig}`), (o.payments ?? { [PAYMENT]: payment() })[sig]),
     invoice: async (id) => (asked.push(`invoice:${id}`), o.invoice ?? (paidInvoice as Invoice))
   }
@@ -95,11 +98,12 @@ const wire = (ixs: ReadonlyArray<TransactionInstruction>, payer = feePayer.publi
   )
   return tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64")
 }
-const settleIx = (delivered: ReadonlyArray<number>, failed: ReadonlyArray<number> = [], signer = verifier.publicKey) =>
+/** A settle as the server builds it, naming `co` as the state checked (the Checkout the world has, unless said). */
+const settleIx = (delivered: ReadonlyArray<number>, failed: ReadonlyArray<number> = [], signer = verifier.publicKey, co = checkoutData([560_000])) =>
   program.instruction("settle", {
     operator: operator.publicKey, payer: feePayer.publicKey, config: program.config, customer: program.customer(customer.publicKey), checkout,
     vault: program.vault, vault_authority: program.vaultAuthority, pay_wallet: PAY_USDC, checkout_payer: feePayer.publicKey,
-    verifier: program.verifier, verifier_signer: signer
+    verifier: program.verifier, verifier_signer: signer, verifier_binding: settleBinding(checkout, decodeAccount<Checkout>("Checkout", co))
   }, { delivered: Buffer.from(delivered), failed: Buffer.from(failed) })
 const payRefundIx = (at = checkout) =>
   program.instruction("pay_refund", {
@@ -123,7 +127,7 @@ test("a settle confirming a card the invoice delivered, paid by our Pay Wallet n
   assert.deepEqual(w.asked.sort(), [`account:${checkout.toBase58()}`, `account:${program.config.toBase58()}`, `invoice:${paidInvoice.invoice_id}`, `tx:${PAYMENT}`].sort())
   // With the Pay Wallet's refund of the same Checkout in it (ADR-0016), and with an advance it takes.
   await ask(wire([settleIx([0]), payRefundIx()]))
-  await ask(wire([settleIx([0])]), world({ checkout: checkoutData([560_000], { advanced: 60_000 }) }))
+  await ask(wire([settleIx([0], [], undefined, checkoutData([560_000], { advanced: 60_000 }))]), world({ checkout: checkoutData([560_000], { advanced: 60_000 }) }))
 })
 
 test("a payment that names no Checkout, or another, stands behind none: an invoice paid for one can't settle another", async () => {
@@ -140,36 +144,70 @@ test("the Vault never sends the Pay Wallet more for a Checkout than the Pay Wall
   // Today Reference Prices and the invoice are equal; a price that fell before the order makes the invoice a little cheaper.
   assert.equal(allowed(560_000n), 610_000n, "5 cents on a small card")
   assert.equal(allowed(100_000_000n), 102_000_000n, "2% on a big one")
-  await ask(wire([settleIx([0])]), world({ checkout: checkoutData([610_000]) }))
-  await refused(wire([settleIx([0])]), world({ checkout: checkoutData([610_001]) }), /\$0\.61 for this Checkout, more than the \$0\.56 it paid/)
+  await ask(wire([settleIx([0], [], undefined, checkoutData([610_000]))]), world({ checkout: checkoutData([610_000]) }))
+  await refused(wire([settleIx([0], [], undefined, checkoutData([610_001]))]), world({ checkout: checkoutData([610_001]) }), /\$0\.61 for this Checkout, more than the \$0\.56 it paid/)
   const big = { [PAYMENT]: payment({ amount: 100_000_000 }) }
-  await ask(wire([settleIx([0])]), world({ checkout: checkoutData([102_000_000]), payments: big }))
-  await refused(wire([settleIx([0])]), world({ checkout: checkoutData([102_000_001]), payments: big }), /more than the \$100\.00/)
+  const bigInvoice = { ...paidInvoice, detected_payment_info: { ...paidInvoice.detected_payment_info, price: "100.00" } } as Invoice
+  await ask(wire([settleIx([0], [], undefined, checkoutData([102_000_000]))]), world({ checkout: checkoutData([102_000_000]), payments: big, invoice: bigInvoice }))
+  await refused(wire([settleIx([0], [], undefined, checkoutData([102_000_001]))]), world({ checkout: checkoutData([102_000_001]), payments: big, invoice: bigInvoice }), /more than the \$100\.00/)
   // Cards confirmed before count, and so does an advance (or a pending refund) the confirmed cards don't take.
-  await refused(wire([settleIx([1])]), world({ checkout: checkoutData([[560_000, "Delivered"], 560_000]), payments: big }), /has 1 card\(s\) delivered/)
+  await refused(wire([settleIx([1], [], undefined, checkoutData([[560_000, "Delivered"], 560_000]))]), world({ checkout: checkoutData([[560_000, "Delivered"], 560_000]), payments: big, invoice: bigInvoice }), /has 1 card\(s\) delivered/)
   const two = { ...paidInvoice, orders: [...paidInvoice.orders, { ...paidInvoice.orders[0]!, order_id: "order-2" }] } as Invoice
-  await ask(wire([settleIx([1])]), world({ checkout: checkoutData([[300_000, "Delivered"], 300_000]), invoice: two }))
-  await refused(wire([settleIx([0])]), world({ checkout: checkoutData([100_000, 600_000], { advanced: 700_000 }) }), /\$0\.70 for this Checkout/)
-  await refused(wire([settleIx([0])]), world({ checkout: checkoutData([300_000, 300_000], { refundPending: 400_000 }) }), /\$0\.70 for this Checkout/)
+  await ask(wire([settleIx([1], [], undefined, checkoutData([[300_000, "Delivered"], 300_000]))]), world({ checkout: checkoutData([[300_000, "Delivered"], 300_000]), invoice: two }))
+  await refused(wire([settleIx([0], [], undefined, checkoutData([100_000, 600_000], { advanced: 700_000 }))]), world({ checkout: checkoutData([100_000, 600_000], { advanced: 700_000 }) }), /\$0\.70 for this Checkout/)
+  await refused(wire([settleIx([0], [], undefined, checkoutData([300_000, 300_000], { refundPending: 400_000 }))]), world({ checkout: checkoutData([300_000, 300_000], { refundPending: 400_000 }) }), /\$0\.70 for this Checkout/)
+})
+
+test("a signature is only for the state it checked: a settle or an advance built on another is built again, never signed", async () => {
+  // The server read the Checkout before an advance landed; the verifier reads it after.
+  const now = checkoutData([560_000], { advanced: 60_000 })
+  const e = await ask(wire([settleIx([0])]), world({ checkout: now })).then(() => undefined, (e: unknown) => e)
+  assert.ok(e instanceof Unavailable && /another state of the Checkout/.test(e.message), String(e))
+  const late = await ask(advanceTx({ binding: advanceBinding(4n) }), unpaid()).then(() => undefined, (e: unknown) => e)
+  assert.ok(late instanceof Unavailable && /another advance went first/.test(late.message), String(late))
+})
+
+test("paying an invoice twice over stands behind no more than it cost", async () => {
+  const dear = checkoutData([1_000_000])
+  await refused(wire([settleIx([0], [], undefined, dear)]), world({ checkout: dear, payments: { [PAYMENT]: payment({ amount: 1_000_000 }) } }), /\$1\.00 for this Checkout, more than the \$0\.56 it paid/)
+})
+
+test("when Bitrefill delivers only part of an invoice, the confirmed cards are worth no more than the delivered ones cost now, whichever cards they are", async () => {
+  // A ₹50 Swiggy card delivered and a $500 Amazon card failed: Bitrefill sends the $500 back to the Pay Wallet.
+  const mixed = {
+    ...paidInvoice,
+    detected_payment_info: { ...paidInvoice.detected_payment_info, price: "500.56" },
+    orders: [paidInvoice.orders[0]!, { ...paidInvoice.orders[0]!, order_id: "order-2", product: { id: "amazon-us", value: "500", currency: "USD" }, status: "failed", refunded: true }]
+  } as Invoice
+  const cards = checkoutData([560_000, 500_000_000])
+  const payments = { [PAYMENT]: payment({ amount: 500_560_000 }) }
+  const w = world({ checkout: cards, invoice: mixed, payments })
+  await ask(wire([settleIx([0], [1], undefined, cards)]), w)
+  assert.ok(w.asked.includes("price:swiggy-money-india 50") && !w.asked.some((a) => a.startsWith("price:amazon")), "only the delivered card is priced")
+  await refused(wire([settleIx([1], [0], undefined, cards)]), world({ checkout: cards, invoice: mixed, payments }), /\$500\.00 for this Checkout, more than the \$0\.56 the cards Bitrefill delivered cost on invoice/)
+  const gone = { ...mixed, orders: [{ ...mixed.orders![0]!, product: { id: "swiggy-gone", value: "50" } }, mixed.orders![1]!] } as Invoice
+  await refused(wire([settleIx([0], [1], undefined, cards)]), world({ checkout: cards, invoice: gone, payments }), /doesn't sell swiggy-gone 50 now/)
 })
 
 test("never more cards confirmed than Bitrefill delivered", async () => {
   const half = { ...paidInvoice, orders: [paidInvoice.orders[0]!, { ...paidInvoice.orders[0]!, order_id: "order-2", status: "failed" }] } as Invoice
   const two = checkoutData([280_000, 280_000])
-  await ask(wire([settleIx([0], [1])]), world({ checkout: two, invoice: half }))
-  await refused(wire([settleIx([0, 1])]), world({ checkout: two, invoice: half }), /has 1 card\(s\) delivered, and the Checkout would have 2/)
+  await ask(wire([settleIx([0], [1], undefined, two)]), world({ checkout: two, invoice: half }))
+  await refused(wire([settleIx([0, 1], [], undefined, two)]), world({ checkout: two, invoice: half }), /has 1 card\(s\) delivered, and the Checkout would have 2/)
   const refunded = { ...paidInvoice, orders: [{ ...paidInvoice.orders[0]!, refunded: true }] } as Invoice
   await refused(wire([settleIx([0])]), world({ invoice: refunded }), /has 0 card\(s\) delivered/)
 })
 
 test("only a settle that confirms a card, and exactly that, is signed", async () => {
-  const w = world({ checkout: checkoutData([280_000, 280_000]) })
-  await refused(wire([settleIx([], [0])]), w, /confirms no card, so it needs no verifier/)
-  await refused(wire([settleIx([0]), SystemProgram.transfer({ fromPubkey: feePayer.publicKey, toPubkey: operator.publicKey, lamports: 1 })]), w, /does more than settle/)
-  await refused(wire([settleIx([0]), settleIx([1])]), w, /names the verifier somewhere besides/)
-  await refused(wire([settleIx([0]), payRefundIx(other)]), w, /does more than settle/)
-  await refused(wire([SystemProgram.transfer({ fromPubkey: feePayer.publicKey, toPubkey: operator.publicKey, lamports: 1 }), settleIx([0])]), w, /does something before/)
-  await refused(wire([ComputeBudgetProgram.requestHeapFrame({ bytes: 64 * 1024 }), settleIx([0])]), w, /does something before/)
+  const two = checkoutData([280_000, 280_000])
+  const w = world({ checkout: two })
+  const on = (d: ReadonlyArray<number>, f: ReadonlyArray<number> = []) => settleIx(d, f, undefined, two)
+  await refused(wire([on([], [0])]), w, /confirms no card, so it needs no verifier/)
+  await refused(wire([on([0]), SystemProgram.transfer({ fromPubkey: feePayer.publicKey, toPubkey: operator.publicKey, lamports: 1 })]), w, /does more than settle/)
+  await refused(wire([on([0]), on([1])]), w, /names the verifier somewhere besides/)
+  await refused(wire([on([0]), payRefundIx(other)]), w, /does more than settle/)
+  await refused(wire([SystemProgram.transfer({ fromPubkey: feePayer.publicKey, toPubkey: operator.publicKey, lamports: 1 }), on([0])]), w, /does something before/)
+  await refused(wire([ComputeBudgetProgram.requestHeapFrame({ bytes: 64 * 1024 }), on([0])]), w, /does something before/)
   await refused(wire([program.instruction("set_paused", { owner: verifier.publicKey, config: program.config }, { paused: true })]), w, /neither a settle nor an advance/)
 })
 
@@ -178,7 +216,7 @@ test("the verifier's signature carries only into the program's check of it, and 
   // Not the fee payer, not writable, and named nowhere else.
   await refused(wire([settleIx([0])], verifier.publicKey), w, /read-only signer, or makes it pay/)
   const writable = settleIx([0])
-  writable.keys.at(-1)!.isWritable = true
+  writable.keys.find((k) => k.pubkey.equals(verifier.publicKey))!.isWritable = true
   await refused(wire([writable]), w, /read-only signer, or makes it pay/)
   await refused(wire([settleIx([0]), program.instruction("pay_refund", {
     payer: verifier.publicKey, config: program.config, customer: program.customer(customer.publicKey), checkout, from: PAY_USDC, vault: program.vault, checkout_payer: feePayer.publicKey
@@ -194,7 +232,7 @@ test("the verifier's signature carries only into the program's check of it, and 
 // ---------- advance + payment ----------
 
 const UNPAID_TO = new PublicKey(unpaidInvoice.payment_info.address)
-const advanceTx = (o: { amount?: number; pays?: number; to?: PublicKey; ataOf?: PublicKey; names?: ReadonlyArray<PublicKey>; mint?: PublicKey; extra?: ReadonlyArray<TransactionInstruction> } = {}) => {
+const advanceTx = (o: { amount?: number; pays?: number; to?: PublicKey; ataOf?: PublicKey; names?: ReadonlyArray<PublicKey>; mint?: PublicKey; extra?: ReadonlyArray<TransactionInstruction>; binding?: PublicKey } = {}) => {
   const to = o.to ?? UNPAID_TO
   const ata = getAssociatedTokenAddressSync(USDC, o.ataOf ?? to, true)
   const transfer = createTransferCheckedInstruction(PAY_USDC, o.mint ?? USDC, ata, PAY_WALLET, BigInt(o.pays ?? 560_000), 6)
@@ -202,7 +240,7 @@ const advanceTx = (o: { amount?: number; pays?: number; to?: PublicKey; ataOf?: 
   return wire([
     program.instruction("advance", {
       operator: operator.publicKey, config: program.config, checkout, vault: program.vault, vault_authority: program.vaultAuthority, pay_wallet: PAY_USDC,
-      verifier: program.verifier, verifier_signer: verifier.publicKey
+      verifier: program.verifier, verifier_signer: verifier.publicKey, verifier_binding: o.binding ?? advanceBinding(5n)
     }, { amount: BigInt(o.amount ?? 60_000) }),
     createAssociatedTokenAccountIdempotentInstruction(feePayer.publicKey, getAssociatedTokenAddressSync(USDC, to, true), to, USDC),
     transfer,
@@ -229,6 +267,11 @@ test("an advance is refused unless its payment is exactly the invoice's, to its 
   await refused(advanceTx({ mint: Keypair.generate().publicKey }), w, /isn't USDC from the Pay Wallet/)
   await refused(advanceTx({ extra: [SystemProgram.transfer({ fromPubkey: feePayer.publicKey, toPubkey: operator.publicKey, lamports: 1 })] }), w, /isn't an advance with one payment/)
   await refused(advanceTx(), world({ invoice: paidInvoice as Invoice }), /isn't waiting for its payment/)
+  // Paid a moment ago, before Bitrefill noticed: its address already holds the USDC.
+  const ata = getAssociatedTokenAddressSync(USDC, UNPAID_TO, true).toBase58()
+  const held = Buffer.alloc(165)
+  held.writeBigUInt64LE(560_000n, 64)
+  await refused(advanceTx(), world({ invoice: unpaidInvoice as Invoice, accounts: { [ata]: { owner: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", data: held } } }), /already holds USDC/)
   await refused(advanceTx(), world({ invoice: { ...unpaidInvoice, payment_info: { ...unpaidInvoice.payment_info, contractAddress: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB" } } as Invoice }), /doesn't want USDC/)
 })
 
@@ -265,6 +308,7 @@ test("the Worker answers our server's token only, signs what passes with the ver
     assert.equal((await call(body, w.io, "wrong")).status, 401)
     assert.deepEqual(w.asked, [], "a stranger reads nothing")
     assert.equal((await call({ transaction }, w.io)).status, 400)
+    assert.equal((await call({ ...body, invoice: { ...body.invoice, id: "x".repeat(5_000) } }, w.io)).status, 400, "an id that would break the alert")
 
     const ok = await call(body, w.io)
     assert.equal(ok.status, 200)

@@ -345,6 +345,7 @@ impl Env {
                 randomness: vrf(randomness(&checkout, round)),
                 verifier: None,
                 verifier_signer: None,
+                verifier_binding: None,
             }
             .to_account_metas(None),
             data: luckout::instruction::Settle { delivered, failed }.data(),
@@ -496,6 +497,7 @@ impl Env {
                 token_program: TOKEN,
                 verifier: None,
                 verifier_signer: None,
+                verifier_binding: None,
             }
             .to_account_metas(None),
             data: luckout::instruction::Advance { amount }.data(),
@@ -1475,19 +1477,29 @@ impl Env {
     fn verifier(&self) -> (bool, Pubkey) {
         (self.config().verifier_set, self.read::<Verifier>(&pda(&[VERIFIER_SEED])).key)
     }
+
+    /// What the verifier checks a settle of `number` against, as it stands now.
+    fn settled_as(&self, s: &Shopper, number: u64) -> Pubkey {
+        settle_binding(&s.checkout(number), &self.checkout(s, number))
+    }
+
+    fn next_advance(&self) -> Pubkey {
+        advance_binding(self.config().verified_advances)
+    }
 }
 
-/// A settle or an advance with the verifier's account and `by`'s signature in its last two places.
-fn signed_by(mut ix: Instruction, by: &Pubkey) -> Instruction {
+/// A settle or an advance with the verifier's account, `by`'s signature and `binding` in its last three places.
+fn signed_by(mut ix: Instruction, by: &Pubkey, binding: Pubkey) -> Instruction {
     let n = ix.accounts.len();
-    ix.accounts[n - 2] = AccountMeta::new_readonly(pda(&[VERIFIER_SEED]), false);
-    ix.accounts[n - 1] = AccountMeta::new_readonly(*by, true);
+    ix.accounts[n - 3] = AccountMeta::new_readonly(pda(&[VERIFIER_SEED]), false);
+    ix.accounts[n - 2] = AccountMeta::new_readonly(*by, true);
+    ix.accounts[n - 1] = AccountMeta::new_readonly(binding, false);
     ix
 }
 
-/// A settle or an advance as a server from before ADR-0018 sends it: without the verifier's two accounts at all.
+/// A settle or an advance as a server from before ADR-0018 sends it: without the verifier's three accounts at all.
 fn as_before(mut ix: Instruction) -> Instruction {
-    ix.accounts.truncate(ix.accounts.len() - 2);
+    ix.accounts.truncate(ix.accounts.len() - 3);
     ix
 }
 
@@ -1524,9 +1536,11 @@ fn with_a_verifier_confirming_a_card_and_advancing_need_its_signature_and_failin
     // An advance: refused without the verifier, and with any other key in its place.
     assert_fails(e.advance(&alice, 0, 5 * USDC), LuckoutError::NotVerified);
     assert_fails(e.send(&[as_before(e.advance_ix(&alice, 0, 5 * USDC))], &[&op]), LuckoutError::NotVerified);
-    let theirs = signed_by(e.advance_ix(&alice, 0, 5 * USDC), &stranger.pubkey());
+    let theirs = signed_by(e.advance_ix(&alice, 0, 5 * USDC), &stranger.pubkey(), e.next_advance());
     assert_fails(e.send(&[theirs], &[&op, &stranger]), LuckoutError::NotVerified);
-    let ours = signed_by(e.advance_ix(&alice, 0, 5 * USDC), &v.pubkey());
+    let elsewhere = signed_by(e.advance_ix(&alice, 0, 5 * USDC), &v.pubkey(), Pubkey::new_unique());
+    assert_fails(e.send(&[elsewhere], &[&op, &v]), LuckoutError::NotVerified);
+    let ours = signed_by(e.advance_ix(&alice, 0, 5 * USDC), &v.pubkey(), e.next_advance());
     let mut alone = ours.clone();
     alone.accounts[0] = AccountMeta::new_readonly(v.pubkey(), true);
     assert_fails(e.send(&[alone], &[&v]), LuckoutError::NotOperator);
@@ -1535,9 +1549,11 @@ fn with_a_verifier_confirming_a_card_and_advancing_need_its_signature_and_failin
     // Confirming a card: the same.
     assert_fails(e.settle(&alice, 0, vec![0], vec![]), LuckoutError::NotVerified);
     assert_fails(e.send(&[budget(), as_before(e.settle_ix(&alice, 0, vec![0], vec![1], false))], &[&op]), LuckoutError::NotVerified);
-    let theirs = signed_by(e.settle_ix(&alice, 0, vec![0], vec![], false), &stranger.pubkey());
+    let theirs = signed_by(e.settle_ix(&alice, 0, vec![0], vec![], false), &stranger.pubkey(), e.settled_as(&alice, 0));
     assert_fails(e.send(&[budget(), theirs], &[&op, &stranger]), LuckoutError::NotVerified);
-    ok(e.send(&[budget(), signed_by(e.settle_ix(&alice, 0, vec![0], vec![], false), &v.pubkey())], &[&op, &v]));
+    let elsewhere = signed_by(e.settle_ix(&alice, 0, vec![0], vec![], false), &v.pubkey(), Pubkey::new_unique());
+    assert_fails(e.send(&[budget(), elsewhere], &[&op, &v]), LuckoutError::NotVerified);
+    ok(e.send(&[budget(), signed_by(e.settle_ix(&alice, 0, vec![0], vec![], false), &v.pubkey(), e.settled_as(&alice, 0))], &[&op, &v]));
     assert_eq!(e.tokens(&e.pay_wallet), 10 * USDC, "the advance and the rest of the card's price");
 
     // Failing a card repays nothing, so it needs no verifier; nor does a Reclaim.
@@ -1548,10 +1564,45 @@ fn with_a_verifier_confirming_a_card_and_advancing_need_its_signature_and_failin
 
     // A Lucky card: the randomness accounts and the verifier's go together, and the Draw needs no verifier.
     ok(e.admit(&alice, 1, vec![card(10 * USDC, Mode::Lucky(1))]));
-    let lucky = signed_by(e.settle_ix(&alice, 1, vec![0], vec![], true), &v.pubkey());
+    let lucky = signed_by(e.settle_ix(&alice, 1, vec![0], vec![], true), &v.pubkey(), e.settled_as(&alice, 1));
     ok(e.send(&[budget(), lucky], &[&op, &v]));
     e.answer(&alice.checkout(1), 0);
     ok(e.finish(&alice, 1, 0));
+    e.assert_conserved(&[&alice]);
+}
+
+#[test]
+fn a_verified_settle_or_advance_lands_only_on_the_state_the_verifier_checked_so_none_is_spent_twice() {
+    let mut e = Env::new();
+    let alice = e.shopper(Mode::Normal);
+    e.deposit(&alice, 100 * USDC);
+    let (v, op) = (Keypair::new(), e.operator.insecure_clone());
+    ok(e.admit(&alice, 0, vec![card(10 * USDC, Mode::Normal), card(10 * USDC, Mode::Normal), card(10 * USDC, Mode::Normal)]));
+    ok(e.admit(&alice, 1, vec![card(10 * USDC, Mode::Normal)]));
+    e.set_verifier(Some(v.pubkey()));
+
+    // Settles of two different cards, both checked against the Checkout with none delivered: only the first lands.
+    let state = e.settled_as(&alice, 0);
+    let (first, second) = (e.settle_ix(&alice, 0, vec![0], vec![], false), e.settle_ix(&alice, 0, vec![1], vec![], false));
+    ok(e.send(&[budget(), signed_by(first, &v.pubkey(), state)], &[&op, &v]));
+    assert_fails(e.send(&[budget(), signed_by(second.clone(), &v.pubkey(), state)], &[&op, &v]), LuckoutError::NotVerified);
+    ok(e.send(&[budget(), signed_by(second, &v.pubkey(), e.settled_as(&alice, 0))], &[&op, &v]));
+    // An advance, or a refund paid, changes it too.
+    let state = e.settled_as(&alice, 0);
+    ok(e.send(&[signed_by(e.advance_ix(&alice, 0, USDC), &v.pubkey(), e.next_advance())], &[&op, &v]));
+    let stale = signed_by(e.settle_ix(&alice, 0, vec![2], vec![], false), &v.pubkey(), state);
+    assert_fails(e.send(&[budget(), stale], &[&op, &v]), LuckoutError::NotVerified);
+
+    // Advances signed together, even for different Checkouts: only the first lands.
+    let next = e.next_advance();
+    ok(e.send(&[signed_by(e.advance_ix(&alice, 0, USDC), &v.pubkey(), next)], &[&op, &v]));
+    assert_fails(e.send(&[signed_by(e.advance_ix(&alice, 1, USDC), &v.pubkey(), next)], &[&op, &v]), LuckoutError::NotVerified);
+    assert_eq!(e.config().verified_advances, 2);
+    ok(e.send(&[signed_by(e.advance_ix(&alice, 1, USDC), &v.pubkey(), e.next_advance())], &[&op, &v]));
+    // Without a verifier, advances aren't counted.
+    e.set_verifier(None);
+    ok(e.advance(&alice, 0, USDC));
+    assert_eq!(e.config().verified_advances, 3);
     e.assert_conserved(&[&alice]);
 }
 

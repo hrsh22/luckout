@@ -5,7 +5,7 @@
  * what keeps money safe is the checks, which read Bitrefill and the chain for themselves.
  */
 import { decode as decodeToon } from "@toon-format/toon"
-import { base58, check, type Invoice, type Io, Refusal, Refused, type RpcTransaction, Unavailable } from "./check.ts"
+import { base58, check, type Invoice, type Io, Refusal, Refused, type RpcTransaction, Unavailable, usdc } from "./check.ts"
 
 export interface Env {
   /** This environment's program. */
@@ -98,21 +98,22 @@ export const liveIo = (env: Env): Io => {
     login = { token: t.access_token, until: Date.now() + (t.expires_in - 300) * 1000 }
     return t.access_token
   }
-  const invoice = async (id: string, token: string, renew = false): Promise<Invoice> => {
+  const tool = async (name: string, args: object, renew = false): Promise<unknown> => {
     const res = await fetch(MCP, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await guestToken(renew)}` },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get-invoice-by-id", arguments: { invoice_id: id, invoice_access_token: token } } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
       signal: AbortSignal.timeout(20_000)
     }).catch((e) => {
       throw new Unavailable(`Bitrefill didn't answer (${e?.name})`)
     })
-    if (res.status === 401 && !renew) return invoice(id, token, true)
+    if (res.status === 401 && !renew) return tool(name, args, true)
     if (!res.ok) throw new Unavailable(`Bitrefill answered HTTP ${res.status}`)
     const read = toolAnswer(await res.text())
     if (read instanceof Unavailable) throw read
-    return read as Invoice
+    return read
   }
+  const invoice = async (id: string, token: string) => await tool("get-invoice-by-id", { invoice_id: id, invoice_access_token: token }) as Invoice
   return {
     account: async (key) => {
       const r = await rpc<{ value: { owner: string; data: [string, string] } | null }>("getAccountInfo", [key, { encoding: "base64", commitment: "confirmed" }])
@@ -120,7 +121,11 @@ export const liveIo = (env: Env): Io => {
     },
     transaction: async (signature) =>
       (await rpc<RpcTransaction | null>("getTransaction", [signature, { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }])) ?? undefined,
-    invoice
+    invoice,
+    price: async (product, value) => {
+      const p = await tool("get-product-details", { product_id: product, currency: "USD" }) as { packages?: ReadonlyArray<{ package_value?: unknown; payment_price?: unknown }> }
+      return usdc(String(p.packages?.find((x) => String(x.package_value) === value)?.payment_price ?? ""))
+    }
   }
 }
 
@@ -129,7 +134,8 @@ export const handle = async (req: Request, env: Env, ctx: Ctx, io: Io): Promise<
   const auth = req.headers.get("authorization") ?? ""
   if (!env.VERIFIER_TOKEN || !(await sameSecret(auth, `Bearer ${env.VERIFIER_TOKEN}`))) return answer(401, { error: "unauthorized" })
   const body = await req.json().catch(() => undefined) as { transaction?: unknown; invoice?: { id?: unknown; token?: unknown } } | undefined
-  if (typeof body?.transaction !== "string" || typeof body.invoice?.id !== "string" || typeof body.invoice.token !== "string") {
+  // An invoice id is Bitrefill's UUID; anything else (say, a long one to break the alert below) is turned away.
+  if (typeof body?.transaction !== "string" || typeof body.invoice?.id !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(body.invoice.id) || typeof body.invoice.token !== "string") {
     return answer(400, { error: "expected { transaction, invoice: { id, token } }" })
   }
   const request = { transaction: body.transaction, invoice: { id: body.invoice.id, token: body.invoice.token } }
@@ -142,7 +148,7 @@ export const handle = async (req: Request, env: Env, ctx: Ctx, io: Io): Promise<
   } catch (e) {
     if (e instanceof Refusal) {
       const what = e instanceof Refused ? `a ${e.kind}${e.checkout ? ` for Checkout ${e.checkout}` : ""}` : "a transaction"
-      ctx.waitUntil(alert(env, `⛔ Luckout verifier [${where}]: refused to sign ${what} (invoice ${request.invoice.id}): ${e.message}`))
+      ctx.waitUntil(alert(env, `⛔ Luckout verifier [${where}]: refused to sign ${what} (invoice ${request.invoice.id}): ${e.message}`.slice(0, 3_000)))
       return answer(422, { refused: e.message })
     }
     if (e instanceof Unavailable) return answer(503, { error: e.message })

@@ -354,6 +354,10 @@
           "name": "verifier_signer",
           "signer": true,
           "optional": true
+        },
+        {
+          "name": "verifier_binding",
+          "optional": true
         }
       ],
       "args": [
@@ -2107,6 +2111,10 @@
           "name": "verifier_signer",
           "signer": true,
           "optional": true
+        },
+        {
+          "name": "verifier_binding",
+          "optional": true
         }
       ],
       "args": [
@@ -3237,11 +3245,18 @@
             "type": "bool"
           },
           {
+            "name": "verified_advances",
+            "docs": [
+              "Advances the verifier has signed for so far: each one's signature is for the next number (`advance_binding`)."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "spare",
             "type": {
               "array": [
                 "u8",
-                15
+                7
               ]
             }
           },

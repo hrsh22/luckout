@@ -9,12 +9,16 @@ Customer signatures, a per-customer allowance for the bot and a limit on bursts 
 - **The owner names it, changes it or removes it** (`set_verifier`), as with the guardian. The `VerifierSet` event records each change.
 - **While one is named,** a `settle` that confirms any card, and every `advance`, need its signature as well as the operator's. A `settle` that only fails cards, Reclaim, Draws, `pay_refund` and everything else don't: they send nothing to the Pay Wallet.
 - **With none, everything is as before.** That is the rollout path, and the way back if the verifier breaks: the owner removes it, in one wallet transaction.
+- **A signature is good for one state only.** The verifier checks the chain as it stands, and remembers nothing. So each signed transaction also names, as one more account, a hash of what was checked, and the program lands it only if that still holds:
+  - for a `settle`, the Checkout: how many of its cards are delivered, and what it has advanced and owes;
+  - for an `advance`, the number of verified advances so far, which Config counts.
+  Without this, a server that was broken into could have several settles of one Checkout signed against the same state, each passing alone, and land them all. With it, only the first lands, and the rest fail and are built again. Advances share one count because two Checkouts could pay one invoice. The server makes one payment at a time anyway, so it never waits on that count.
 
 **Where its key lives.** Config's spare bytes are 16, and a key is 32.
 - Growing Config was rejected. It ends with the Game Versions list. A field put before the list moves it, so Config would need a new layout, and a rolled-back build would refuse Config and stop everything. A field put after the list moves with it, and an older build adding a Game Version would write over it.
-- So one spare byte of Config, `verifier_set`, says whether a verifier is named, and its key sits in an account of its own, `Verifier` (seed `verifier`). The owner's wallet pays its rent, about 0.0014 SOL, the first time.
-- **The server running now keeps working.** `settle` and `advance` take the verifier's account and signature as optional accounts at the end, which an older server may leave out altogether (Anchor's `allow-missing-optionals`). They are needed only once a verifier is named, so the program can go first.
-- **A rolled-back build keeps working too.** It reads the byte as spare and carries it through, and doesn't ask for the verifier, so it settles as before. No layout changes.
+- So 9 spare bytes of Config hold whether a verifier is named (`verifier_set`) and the verified advances so far (`verified_advances`). Its key sits in an account of its own, `Verifier` (seed `verifier`). The owner's wallet pays its rent, about 0.0014 SOL, the first time.
+- **The server running now keeps working.** `settle` and `advance` take three optional accounts at the end: the verifier's account, its signature and the state it checked. An older server may leave them out altogether (Anchor's `allow-missing-optionals`). They are needed only once a verifier is named, so the program can go first.
+- **A rolled-back build keeps working too.** It reads the new bytes as spare and carries them through. It doesn't ask for the verifier, so it settles as before. No layout changes.
 
 ## What the verifier checks
 
@@ -24,8 +28,15 @@ A Cloudflare Worker (`apps/verifier`) holds the key, with its own copy of the se
 - **A `settle` that confirms cards** when:
   - Bitrefill has delivered at least as many of the invoice's cards (not refunded) as the Checkout will have delivered;
   - among the invoice's `incoming_tx_ids`, our Pay Wallet's USDC transfers to the invoice's address each name this Checkout; one naming another Checkout, or none, is refused;
-  - the Vault never sends the Pay Wallet more for the Checkout than those transfers paid: its delivered cards' Reference Prices, plus any advance or pending refund they don't take, within the price rule below.
-- **An `advance` with its payment** when the invoice is unpaid and wants USDC, and the payment goes to its address's USDC account, is exactly its `altBasePrice`, comes from the Pay Wallet and names the Checkout advanced. The advance is never more than the payment.
+  - the Vault never sends the Pay Wallet more for the Checkout than those transfers paid, and never more than the invoice cost, so paying it twice over buys nothing. What the Vault sends is the delivered cards' Reference Prices, plus any advance or pending refund they don't take, within the price rule below;
+  - if Bitrefill didn't deliver every card of the invoice, the undelivered ones go back to the payer. So then the bound is also what the delivered cards cost now, priced by Bitrefill. Marking a dear card delivered in place of a cheap one, then keeping Bitrefill's refund too, gains nothing.
+- **An `advance` with its payment** when:
+  - the invoice is unpaid and wants USDC;
+  - the payment goes to its address's USDC account, is exactly its `altBasePrice`, comes from the Pay Wallet and names the Checkout advanced;
+  - that address doesn't already hold USDC, so a payment made a moment before Bitrefill noticed it isn't made again.
+
+  The advance is never more than the payment.
+- **The state it checked** is the one the transaction names (above). If they differ, the server read the chain a moment apart from the Worker: the Worker answers "build it again", not a refusal.
 
 **Every refusal** goes back to the server with its reason, and to the admins' Telegram chat from the Worker itself, so a server that was broken into can't hide it. The server's calls carry a shared token, which only keeps strangers out: the checks are what keep the money safe.
 
@@ -47,7 +58,6 @@ A Cloudflare Worker (`apps/verifier`) holds the key, with its own copy of the se
 ## What it doesn't stop
 
 - A stolen VM can still spend customers' Balances on real cards of its choosing, since customers don't sign. The Vault repays only what the Pay Wallet paid Bitrefill for cards it delivered.
-- The count and the total of delivered cards are checked, not which card is which.
 - We trust Bitrefill's answers and our RPC's.
 
 ## Later

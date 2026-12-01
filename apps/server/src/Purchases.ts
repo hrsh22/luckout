@@ -22,6 +22,7 @@ import { Alerts } from "./Alerts.ts"
 import { Bitrefill, type Card, type InvoiceFacts, MIN_PRICE, ORDER_LIMIT, paymentSeen } from "./Bitrefill.ts"
 import { Connect } from "./Connect.ts"
 import {
+  advanceBinding,
   type Card as ChainCard,
   type Checkout as ChainCheckout,
   decodeReturn,
@@ -29,7 +30,8 @@ import {
   type Mode as ProgramMode,
   purgeQueue,
   type Quote as ChainQuote,
-  refundLeft
+  refundLeft,
+  settleBinding
 } from "./Program.ts"
 import { json, stepRows } from "./Rows.ts"
 import { closedMessage, Sales } from "./Sales.ts"
@@ -550,8 +552,9 @@ export class Purchases extends Context.Service<Purchases, {
       /** What the verifier reads for itself (ADR-0018): the checkout's invoice, by its id and access token. */
       const invoiceOf = (co: CheckoutRow): Invoice | undefined =>
         co.invoice_id && co.invoice_token ? { id: co.invoice_id, token: String(unseal(`invoice:${co.id}`, co.invoice_token)) } : undefined
-      /** The verifier's account and signature on a `settle` or an `advance`, while the program names one. */
-      const verifierAccounts = (key: PublicKey | undefined) => (key ? { verifier: program.verifier, verifier_signer: key } : {})
+      /** The verifier's account and signature on a `settle` or an `advance`, and the state it checks, while the program names one. */
+      const verifierAccounts = (key: PublicKey | undefined, binding: PublicKey) =>
+        key ? { verifier: program.verifier, verifier_signer: key, verifier_binding: binding } : {}
       const cosignerFor = (key: PublicKey | undefined, co: CheckoutRow) => (key ? { cosign: verifier.cosigner(key, invoiceOf(co)) } : {})
 
       /** Sends (or resumes) one operator transaction whose signed bytes live in the checkout's `column`. */
@@ -982,7 +985,7 @@ export class Purchases extends Context.Service<Purchases, {
                       vault: program.vault,
                       vault_authority: program.vaultAuthority,
                       pay_wallet: config.pay_wallet,
-                      ...verifierAccounts(key)
+                      ...verifierAccounts(key, advanceBinding(config.verified_advances))
                     }, { amount: advance })]
                     : []),
                   createAssociatedTokenAccountIdempotentInstruction(feePayer, payeeUsdc, payee, config.usdc_mint),
@@ -1116,7 +1119,7 @@ export class Purchases extends Context.Service<Purchases, {
                     pay_wallet: config.pay_wallet,
                     checkout_payer: onchain.payer,
                     ...randomness,
-                    ...verifierAccounts(key)
+                    ...verifierAccounts(key, settleBinding(address, onchain))
                   }, { delivered: Buffer.from(delivered.map((c) => c.position)), failed: Buffer.from(failed.map((c) => c.position)) })
                   // A failed card whose money had been advanced is refunded from the Pay Wallet (ADR-0016): in this same
                   // transaction when it holds the money beyond the refunds it already owes, which come first; else later,
