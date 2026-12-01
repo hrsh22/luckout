@@ -173,8 +173,8 @@ export const SystemHandlers = HttpApiBuilder.group(Api, "system", (handlers) =>
         Effect.gen(function*() {
           if (!isSignature(params.signature)) return yield* new NotFound()
           const all = yield* proof(params.signature)
-          if (query.card === undefined) return all
-          const draws = all.draws.filter((d) => d.card === query.card)
+          if (query.checkout === undefined && query.card === undefined) return all
+          const draws = all.draws.filter((d) => (query.checkout === undefined || d.checkout === query.checkout) && (query.card === undefined || d.card === query.card))
           return draws.length > 0 ? new DrawProof({ ...all, draws }) : yield* new NotFound()
         }).pipe(Effect.catchTag("SolanaUnavailable", (e) => Effect.flatMap(chainUnavailable(e), Effect.fail))),
       attestation: () => telegram.attestation

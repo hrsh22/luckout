@@ -347,7 +347,8 @@ export const makeAgent = (deps: {
         // Bitrefill's limits, so "what are my limits?" gets the real figures (it has no API for an account's level).
         ...(e.used
           ? {
-            bitrefill_guest_limits_for_this_email: {
+            // Their own cards only; Bitrefill counts every card with the email, and the server checks that at Buy.
+            bitrefill_guest_limits_used_by_their_cards: {
               cards_last_24h: `${e.used.orders} of ${GUEST_LIMITS.orders}`,
               spent_last_24h: `${usd(e.used.day)} of ${usd(GUEST_LIMITS.daily)}`,
               spent_last_30_days: `${usd(e.used.month)} of ${usd(GUEST_LIMITS.monthly)}`,

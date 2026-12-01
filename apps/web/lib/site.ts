@@ -18,6 +18,6 @@ export const testnet = cluster !== "mainnet"
 /**
  * A Draw Proof to show, linked from the landing page, Fairness and the footer, where this build's program has one. The
  * Draws drawn from ORAO no longer read as Draws (ADR-0017), so the links stay hidden until the first one drawn from
- * MagicBlock; then put it here, as `/draw/<finish_draw signature>?card=<n>`, for its cluster.
+ * MagicBlock; then put it here, as `/draw/<finish_draw signature>?checkout=<address>&card=<n>`, for its cluster.
  */
 export const EXAMPLE_DRAW_HREF: string | undefined = undefined

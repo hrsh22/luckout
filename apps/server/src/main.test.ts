@@ -305,12 +305,13 @@ test("/draws/:signature gives a finished Draw's proof, with our request and Magi
     assert.notEqual(proof.draws[0]!.random, proof.draws[1]!.random, "cards drawn together are independent")
 
     const before = reads
-    const one = await get(`${finish}?card=1`)
+    const one = await get(`${finish}?checkout=${checkout.toBase58()}&card=1`)
     assert.equal(one.status, 200)
     assert.deepEqual(Schema.decodeUnknownSync(DrawProof)(await one.json()).draws.map((d) => d.card), [1])
     assert.equal(reads, before, "a landed proof is read from Solana once")
 
     assert.equal((await get(`${finish}?card=7`)).status, 404, "no such card in it")
+    assert.equal((await get(`${finish}?checkout=${customer.toBase58()}&card=1`)).status, 404, "no Draw of that Checkout in it")
     assert.equal((await get("not-a-signature")).status, 404)
     assert.equal((await get(settle)).status, 404, "a transaction with no Draw")
     assert.equal((await get(sig(9))).status, 404, "one Solana doesn't have")
