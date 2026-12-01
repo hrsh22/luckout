@@ -122,7 +122,8 @@ export const renew = async (env: Env, why: string): Promise<Client> => {
     const res = await fetch(`${BITREFILL}/oauth/mcp/register`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ client_name: env.BITREFILL_CLIENT_NAME, grant_types: ["client_credentials"], token_endpoint_auth_method: "client_secret_post" }),
+      // The exact request Bitrefill took for our first client (2026-12-01): no callback, as an empty list.
+      body: JSON.stringify({ client_name: env.BITREFILL_CLIENT_NAME, grant_types: ["client_credentials"], token_endpoint_auth_method: "client_secret_post", redirect_uris: [] }),
       signal: AbortSignal.timeout(10_000)
     }).catch((e) => {
       throw new Unavailable(`Bitrefill's registration didn't answer (${e?.name})`)

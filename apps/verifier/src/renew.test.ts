@@ -77,7 +77,7 @@ test("the secrets seed the client until KV holds one; the first daily check rene
   assert.equal((await logIn(env)).access_token, "login-client-seed", "the seed logs in as it is")
 
   await daily(env)
-  assert.deepEqual(b.registered, [{ client_name: "Luckout verifier (staging)", grant_types: ["client_credentials"], token_endpoint_auth_method: "client_secret_post" }])
+  assert.deepEqual(b.registered, [{ client_name: "Luckout verifier (staging)", grant_types: ["client_credentials"], token_endpoint_auth_method: "client_secret_post", redirect_uris: [] }])
   assert.deepEqual(b.logins.slice(1), ["client-1"], "the new client is checked before it's kept")
   assert.deepEqual({ ...kv.client(), expiresAt: undefined }, { id: "client-1", secret: "secret-1", expiresAt: undefined })
   assert.equal((await currentClient(env)).id, "client-1", "KV wins over the secrets from then on")

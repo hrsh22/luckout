@@ -107,7 +107,7 @@ export class GuestClient extends Context.Service<GuestClient, {
           // With our callback registered, customers can connect their own Bitrefill accounts through it (Connect.ts).
           ...(Option.isSome(redirectUri)
             ? { grant_types: ["client_credentials", "authorization_code", "refresh_token"], redirect_uris: [redirectUri.value] }
-            : { grant_types: ["client_credentials"] })
+            : { grant_types: ["client_credentials"], redirect_uris: [] })
         }),
         http.execute,
         Effect.flatMap((r) =>
