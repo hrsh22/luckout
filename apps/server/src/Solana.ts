@@ -279,6 +279,12 @@ const DEFAULT_PRIORITY = 10_000
 
 export type SignerName = "operator" | "payWallet"
 
+/**
+ * A signature from a key we don't hold, on a transaction we built and signed: the verifier's (ADR-0018). Given the
+ * transaction (base64, with our signatures), it answers with its key and its signature of the message.
+ */
+export type Cosigner<E> = (transaction: string) => Effect.Effect<{ readonly key: PublicKey; readonly signature: Uint8Array }, E>
+
 /** How a prepared transaction is built: its compute limit, and lookup tables, which make it a v0 transaction. */
 export interface PrepareOptions {
   readonly units?: number
@@ -288,7 +294,7 @@ export interface PrepareOptions {
 }
 
 /** Whether `signature` is `key`'s Ed25519 signature of `message`. */
-const signedBy = (key: PublicKey, message: Uint8Array, signature: Uint8Array) =>
+export const signedBy = (key: PublicKey, message: Uint8Array, signature: Uint8Array) =>
   verify(null, message, createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), key.toBuffer()]), format: "der", type: "spki" }), signature)
 
 const rejected = (error: TxError, logs: ReadonlyArray<string>) => {
@@ -307,6 +313,8 @@ export class Solana extends Context.Service<Solana, {
   account(key: PublicKey): Effect.Effect<RawAccount | undefined, SolanaUnavailable>
   accounts(keys: ReadonlyArray<PublicKey>): Effect.Effect<Array<RawAccount | undefined>, SolanaUnavailable>
   readonly config: Effect.Effect<ProgramConfig, SolanaUnavailable>
+  /** The verifier's key while the owner has named one (ADR-0018): it co-signs every `settle` that confirms a card and every `advance`. */
+  readonly verifier: Effect.Effect<PublicKey | undefined, SolanaUnavailable>
   customer(wallet: PublicKey): Effect.Effect<Customer | undefined, SolanaUnavailable>
   checkout(address: PublicKey): Effect.Effect<Checkout | undefined, SolanaUnavailable>
   /** A round's Randomness account (ADR-0017), while it's open. */
@@ -321,12 +329,16 @@ export class Solana extends Context.Service<Solana, {
   ): Effect.Effect<{ readonly signature: string; readonly answer: VrfAnswer } | undefined, SolanaUnavailable>
   /** Runs instructions without sending them, paid by the fee payer: quotes. */
   simulate(ixs: ReadonlyArray<TransactionInstruction>): Effect.Effect<Outcome, ProgramRejected | SolanaUnavailable>
-  /** Signs with the fee payer and `signers`, lets `persist` save it, sends it and waits until it lands. */
-  send<E>(
+  /**
+   * Signs with the fee payer and `signers` (and `cosign`, the verifier, last), lets `persist` save it, sends it and waits
+   * until it lands.
+   */
+  send<E, C = never>(
     ixs: ReadonlyArray<TransactionInstruction>,
     signers: ReadonlyArray<SignerName>,
-    persist: (signed: Signed) => Effect.Effect<void, E>
-  ): Effect.Effect<Outcome, ProgramRejected | SolanaUnavailable | E>
+    persist: (signed: Signed) => Effect.Effect<void, E>,
+    cosign?: Cosigner<C>
+  ): Effect.Effect<Outcome, ProgramRejected | SolanaUnavailable | E | C>
   /** The outcome of a transaction signed earlier, sending its bytes again while its blockhash is still valid. */
   resume(signed: Signed): Effect.Effect<Outcome, ProgramRejected | SolanaUnavailable | TxExpired>
   balance(key: PublicKey): Effect.Effect<bigint, SolanaUnavailable>
@@ -370,8 +382,12 @@ export class Solana extends Context.Service<Solana, {
       const bind = (message: Buffer) => createHmac("sha256", prepareSecret).update(message).digest("base64url")
 
       const account = (key: PublicKey) => chain.accounts([key]).pipe(Effect.map((a) => a[0]))
-      const decoded = <T>(name: "Config" | "Customer" | "Checkout" | "Randomness", key: PublicKey) =>
+      const decoded = <T>(name: "Config" | "Customer" | "Checkout" | "Randomness" | "Verifier", key: PublicKey) =>
         account(key).pipe(Effect.map((a) => (a && a.owner.equals(program.id) && a.data.length > 0 ? decodeAccount<T>(name, a.data) : undefined)))
+
+      const config = decoded<ProgramConfig>("Config", program.config).pipe(
+        Effect.flatMap((c) => (c ? Effect.succeed(c) : Effect.fail(new SolanaUnavailable({ message: `the program at ${program.id.toBase58()} isn't initialized` }))))
+      )
 
       const need = <A>(key: A | undefined, name: string) =>
         key ? Effect.succeed(key) : Effect.fail(new SolanaUnavailable({ message: `${name} isn't set` }))
@@ -414,12 +430,18 @@ export class Solana extends Context.Service<Solana, {
           }
         })
 
-      const send: Solana["Service"]["send"] = (ixs, signers, persist) =>
+      const send: Solana["Service"]["send"] = (ixs, signers, persist, cosign) =>
         Effect.gen(function*() {
           const keys = yield* Effect.forEach(signers, (s) =>
             s === "operator" ? need(operator, "SOLANA_OPERATOR_SECRET_KEY") : need(payWallet, "SOLANA_PAY_WALLET_SECRET_KEY"))
           const { tx, lastValidBlockHeight } = yield* build(ixs, keys)
-          const signed = { signature: base58.encode(tx.signature!), bytes: tx.serialize().toString("base64"), lastValidBlockHeight }
+          if (cosign) {
+            const { key, signature } = yield* cosign(tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64"))
+            tx.addSignature(key, Buffer.from(signature))
+          }
+          // Every signature must be there and check, the cosigner's too.
+          const bytes = yield* Effect.try({ try: () => tx.serialize().toString("base64"), catch: (e) => new SolanaUnavailable({ message: `not fully signed: ${e}` }) })
+          const signed = { signature: base58.encode(tx.signature!), bytes, lastValidBlockHeight }
           yield* persist(signed)
           return yield* deliver(signed).pipe(
             // Freshly signed, it can't have expired before its first send: only an hour-long outage gets here.
@@ -505,9 +527,11 @@ export class Solana extends Context.Service<Solana, {
         payWallet: payWallet?.publicKey,
         account,
         accounts: chain.accounts,
-        config: decoded<ProgramConfig>("Config", program.config).pipe(
-          Effect.flatMap((c) => (c ? Effect.succeed(c) : Effect.fail(new SolanaUnavailable({ message: `the program at ${program.id.toBase58()} isn't initialized` }))))
-        ),
+        config,
+        verifier: Effect.flatMap(config, (c) =>
+          c.verifier_set
+            ? decoded<{ readonly key: PublicKey }>("Verifier", program.verifier).pipe(Effect.map((v) => v?.key))
+            : Effect.succeed(undefined)),
         customer: (wallet) => decoded<Customer>("Customer", program.customer(wallet)),
         checkout: (address) => decoded<Checkout>("Checkout", address),
         randomness: (address) => decoded<Randomness>("Randomness", address),
@@ -554,11 +578,14 @@ export class Solana extends Context.Service<Solana, {
 export const checkKeys = Effect.gen(function*() {
   const solana = yield* Solana
   const config = yield* solana.config.pipe(Effect.catch((e) => Effect.die(`couldn't read the program's Config (${e.message})`)))
-  // The owner's key never goes on the server (ADR-0015): a server that was broken into would hold every owner power.
+  const verifier = yield* solana.verifier.pipe(Effect.orDie)
+  // The owner's key never goes on the server (ADR-0015): a server that was broken into would hold every owner power. Nor
+  // does the verifier's (ADR-0018), which checks what the server asks.
   for (const [name, key] of [["SOLANA_FEE_PAYER_SECRET_KEY", solana.feePayer], ["SOLANA_OPERATOR_SECRET_KEY", solana.operator], ["SOLANA_PAY_WALLET_SECRET_KEY", solana.payWallet]] as const) {
     if (key && (config.owner.equals(key) || config.pending_owner?.equals(key))) {
       return yield* Effect.die(`${name} is the program's ${config.owner.equals(key) ? "owner" : "proposed owner"}. The owner's key stays in the owner's wallet, never on the server.`)
     }
+    if (key && verifier?.equals(key)) return yield* Effect.die(`${name} is the program's verifier. Its key stays with the verifier, never on the server.`)
   }
   if (solana.operator && !config.operator.equals(solana.operator)) {
     return yield* Effect.die(`SOLANA_OPERATOR_SECRET_KEY is ${solana.operator.toBase58()}, but the program's operator is ${config.operator.toBase58()}`)

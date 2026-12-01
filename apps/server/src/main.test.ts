@@ -87,6 +87,12 @@ test("checkKeys refuses an operator, or a Pay Wallet, that isn't the program's",
   const owner = await check({ SOLANA_FEE_PAYER_SECRET_KEY: base58.encode(world.owner.secretKey) })
   assert.ok(owner._tag === "Failure")
   assert.match(String(Cause.squash(owner.cause)), /SOLANA_FEE_PAYER_SECRET_KEY is the program's owner/)
+  // Nor does the verifier's (ADR-0018).
+  const p = world.program
+  world.send([p.instruction("set_verifier", { owner: world.owner.publicKey, config: p.config, verifier: p.verifier }, { verifier: world.feePayer.publicKey })], [world.owner])
+  const verifier = await check({})
+  assert.ok(verifier._tag === "Failure")
+  assert.match(String(Cause.squash(verifier.cause)), /SOLANA_FEE_PAYER_SECRET_KEY is the program's verifier/)
 })
 
 // The catalog endpoints exactly as main.ts handles them, with Bitrefill faked.

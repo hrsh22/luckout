@@ -205,6 +205,8 @@ export interface Config {
   /** Checkouts' outstanding advances, and refunds owed to customers that the Vault doesn't hold (ADR-0016). */
   readonly advanced: bigint
   readonly refunds_pending: bigint
+  /** A verifier co-signs every `settle` that confirms a card and every `advance` (ADR-0018); its key is in the Verifier account. */
+  readonly verifier_set: boolean
   readonly versions: ReadonlyArray<GameVersion>
 }
 
@@ -318,6 +320,8 @@ export const programAt = (id: PublicKey) => {
     vaultAuthority: pda(Buffer.from("vault")),
     vault: pda(Buffer.from("vault-usdc")),
     eventAuthority: pda(Buffer.from("__event_authority")),
+    /** Holds the verifier's key (ADR-0018). */
+    verifier: pda(Buffer.from("verifier")),
     programData: PublicKey.findProgramAddressSync([id.toBuffer()], new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111"))[0],
     customer: (wallet: PublicKey) => pda(Buffer.from("customer"), wallet.toBuffer()),
     checkout: (wallet: PublicKey, number: bigint) => pda(Buffer.from("checkout"), wallet.toBuffer(), u64le(number)),
@@ -390,7 +394,7 @@ const instruction = (
 
 const startsWith = (data: Uint8Array, prefix: ReadonlyArray<number>) => prefix.every((b, i) => data[i] === b)
 
-export const decodeAccount = <T>(name: "Config" | "Customer" | "Checkout" | "Randomness", data: Uint8Array): T => {
+export const decodeAccount = <T>(name: "Config" | "Customer" | "Checkout" | "Randomness" | "Verifier", data: Uint8Array): T => {
   const def = idl.accounts.find((a) => a.name === name)!
   if (!startsWith(data, def.discriminator)) throw new Error(`not a ${name} account`)
   return decodeWith({ defined: { name } }, data.subarray(8)) as T

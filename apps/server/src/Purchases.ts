@@ -34,7 +34,8 @@ import {
 import { json, stepRows } from "./Rows.ts"
 import { closedMessage, Sales } from "./Sales.ts"
 import { SealKey, sealWith, unsealWith } from "./Seal.ts"
-import { type Outcome, ProgramRejected, type Signed, type SignerName, Solana, SolanaUnavailable, type TxExpired } from "./Solana.ts"
+import { type Cosigner, type Outcome, ProgramRejected, type Signed, type SignerName, Solana, SolanaUnavailable, type TxExpired } from "./Solana.ts"
+import { type Invoice, Verifier, VerifierRefused, type VerifierUnavailable } from "./Verifier.ts"
 
 // A checkout is the cards a customer confirmed together: one card for Buy, up to 15 for a Cart. It is one numbered
 // Checkout account in the program (ADR-0015), and each card in it has its own Draw, refund and Reclaim:
@@ -58,6 +59,10 @@ import { type Outcome, ProgramRejected, type Signed, type SignerName, Solana, So
 // meanwhile) waits as "restock" (charged, not yet ordered) and is refunded in full if the money doesn't come in time. A
 // failed card whose money had been advanced is refunded from the Pay Wallet instead of the Vault: in its settlement if
 // the Pay Wallet holds the money, else as soon as it does (payRefunds), before anything else the float pays for.
+// While the owner has named a verifier (ADR-0018), a settlement that confirms a card, and a payment that advances, are
+// signed by it too: it reads the invoice and the payment for itself. Down or slow, the transaction waits and is tried again
+// (the Monitor says so after 10 minutes); codes still show and the float still pays. A refusal is final: the settlement's
+// cards go "stuck" for a human, and an advance's checkout, nothing paid, is refunded.
 // "ordering" found by the reconciler on store credit means we may have paid Bitrefill without saving the
 // invoice id; it becomes "stuck" for a human, and the customer can still Reclaim after 24h. The reconciler backs off on
 // each retry and gives up (stuck, with an alert) after MAX_ATTEMPTS, except on a Draw, which only ever waits for MagicBlock.
@@ -176,7 +181,7 @@ const luckyCheckout = (quotes: ReadonlyArray<QuoteView>, min: number): Array<Quo
 }
 
 /** Thrown on to stop a run; the reconciler picks the checkout up again later. */
-type Unknown = SolanaUnavailable | BitrefillUnavailable
+type Unknown = SolanaUnavailable | BitrefillUnavailable | VerifierUnavailable
 
 /** A card's steps that are still on their way (for alerts, the admin panel and the per-account limit). */
 export const OPEN_STEPS = ["admit", "ordering", "pay", "delivery", "confirm", "fail", "drawing"]
@@ -239,7 +244,7 @@ export const payingUse = (sql: SqlClient.SqlClient) =>
  *   invoice is under 50 minutes old (savePayment), and past that the invoice is asked for again or the cards refunded.
  * Not ordering: on our own Bitrefill account an order's outcome there is unknown, so a human looks (deploy/RUNBOOK.md).
  */
-export const GAVE_UP_AT = /^Gave up after \d+ attempts at (admit|pay|confirm|fail|delivery):/
+export const GAVE_UP_AT = /^(?:Gave up after \d+ attempts|The verifier refused) at (admit|pay|confirm|fail|delivery):/
 /**
  * Where Retry now (Admin) sends a card: on from its own step while its checkout still runs, back to the step it gave
  * up at if that's safe to repeat; undefined when it needs a human.
@@ -433,6 +438,7 @@ export class Purchases extends Context.Service<Purchases, {
       const sales = yield* Sales
       const alerts = yield* Alerts
       const connect = yield* Connect
+      const verifier = yield* Verifier
       const key = yield* SealKey
       // Off mainnet only Bitrefill's test cards are sold: balances there are test money.
       const testnet = solana.cluster !== "mainnet"
@@ -532,21 +538,33 @@ export class Purchases extends Context.Service<Purchases, {
       const failAll = (co: CheckoutRow, error: string, also: Record<string, unknown> = {}) =>
         move(co, { step: "settle", error, ...also }, { step: "fail", error, ...also })
 
+      /** What the verifier reads for itself (ADR-0018): the checkout's invoice, by its id and access token. */
+      const invoiceOf = (co: CheckoutRow): Invoice | undefined =>
+        co.invoice_id && co.invoice_token ? { id: co.invoice_id, token: String(unseal(`invoice:${co.id}`, co.invoice_token)) } : undefined
+      /** The verifier's account and signature on a `settle` or an `advance`, while the program names one. */
+      const verifierAccounts = (key: PublicKey | undefined) => (key ? { verifier: program.verifier, verifier_signer: key } : {})
+      const cosignerFor = (key: PublicKey | undefined, co: CheckoutRow) => (key ? { cosign: verifier.cosigner(key, invoiceOf(co)) } : {})
+
       /** Sends (or resumes) one operator transaction whose signed bytes live in the checkout's `column`. */
-      const submit = (
+      const submit = <C = never>(
         co: CheckoutRow,
         column: "admit_tx" | "settle_tx",
         build: Effect.Effect<
-          { readonly ixs: ReadonlyArray<TransactionInstruction>; readonly signers?: ReadonlyArray<SignerName>; readonly also?: Record<string, unknown> },
+          {
+            readonly ixs: ReadonlyArray<TransactionInstruction>
+            readonly signers?: ReadonlyArray<SignerName>
+            readonly also?: Record<string, unknown>
+            readonly cosign?: Cosigner<C>
+          },
           Unknown | ProgramRejected
         >
       ) => {
-        const fresh: Effect.Effect<Outcome, ProgramRejected | Unknown> = Effect.flatMap(
+        const fresh: Effect.Effect<Outcome, ProgramRejected | Unknown | C> = Effect.flatMap(
           build,
-          ({ ixs, signers = ["operator" as const], also }) => solana.send(ixs, signers, (signed) => saveCheckout(co.id, { [column]: signed, ...also }))
+          ({ ixs, signers = ["operator" as const], also, cosign }) => solana.send(ixs, signers, (signed) => saveCheckout(co.id, { [column]: signed, ...also }), cosign)
         )
         const saved = co[column]
-        const sent: Effect.Effect<Outcome, ProgramRejected | Unknown | TxExpired> = saved ? solana.resume(saved) : fresh
+        const sent: Effect.Effect<Outcome, ProgramRejected | Unknown | C | TxExpired> = saved ? solana.resume(saved) : fresh
         return sent.pipe(Effect.catchTag("TxExpired", () => fresh))
       }
 
@@ -911,29 +929,43 @@ export class Purchases extends Context.Service<Purchases, {
                 const advance = amount > free ? amount - free : 0n
                 const payee = new PublicKey(co.pay_to!)
                 const payeeUsdc = getAssociatedTokenAddressSync(config.usdc_mint, payee, true)
+                const checkout = new PublicKey(co.address!)
+                // The payment names its Checkout, read-only, as Solana Pay's reference does: the token program passes over it,
+                // and the verifier takes an invoice's payment only for the Checkout it names (ADR-0018).
+                const transfer = createTransferCheckedInstruction(config.pay_wallet, config.usdc_mint, payeeUsdc, payWallet, amount, 6)
+                transfer.keys.push({ pubkey: checkout, isSigner: false, isWritable: false })
+                const key = advance > 0n ? yield* solana.verifier : undefined
                 return yield* solana.send([
                   ...(advance > 0n
                     ? [program.instruction("advance", {
                       operator: solana.operator,
                       config: program.config,
-                      checkout: new PublicKey(co.address!),
+                      checkout,
                       vault: program.vault,
                       vault_authority: program.vaultAuthority,
-                      pay_wallet: config.pay_wallet
+                      pay_wallet: config.pay_wallet,
+                      ...verifierAccounts(key)
                     }, { amount: advance })]
                     : []),
                   createAssociatedTokenAccountIdempotentInstruction(feePayer, payeeUsdc, payee, config.usdc_mint),
-                  createTransferCheckedInstruction(config.pay_wallet, config.usdc_mint, payeeUsdc, payWallet, amount, 6)
-                ], advance > 0n ? ["operator", "payWallet"] : ["payWallet"], (p) => savePayment(p, advance))
+                  transfer
+                ], advance > 0n ? ["operator", "payWallet"] : ["payWallet"], (p) => savePayment(p, advance), cosignerFor(key, co).cosign)
               })
               // A payment that never landed is signed again while the invoice is fresh; past that, the invoice is asked for again.
-              const sent: Effect.Effect<Outcome, ProgramRejected | SolanaUnavailable | TxExpired> = co.pay_tx ? solana.resume(co.pay_tx) : fresh
+              const sent: Effect.Effect<Outcome, ProgramRejected | VerifierRefused | Unknown | TxExpired> = co.pay_tx ? solana.resume(co.pay_tx) : fresh
               // Under the float's lock until it lands or fails, so nothing else spends the USDC it counted on.
-              const result: Outcome | ProgramRejected | "late" = yield* floatLock.withPermits(1)(sent.pipe(
-                Effect.catchTag("TxExpired", (): Effect.Effect<Outcome | "late", ProgramRejected | SolanaUnavailable> =>
+              const result: Outcome | ProgramRejected | VerifierRefused | "late" = yield* floatLock.withPermits(1)(sent.pipe(
+                Effect.catchTag("TxExpired", (): Effect.Effect<Outcome | "late", ProgramRejected | VerifierRefused | Unknown> =>
                   Date.now() - time(co.invoice_at!) < PAY_SEND_LIMIT_MS ? fresh : Effect.succeed("late" as const)),
-                Effect.catchTag("ProgramRejected", (e) => Effect.succeed(e))
+                Effect.catchTag("ProgramRejected", (e) => Effect.succeed(e)),
+                Effect.catchTag("VerifierRefused", (e) => Effect.succeed(e))
               ))
+              if (result instanceof VerifierRefused) {
+                // Nothing was signed or paid: the customer gets it all back (failing cards needs no verifier), and a human looks.
+                const error = `The verifier refused the payment: ${result.reason}`
+                yield* alerts.admin(`checkout ${co.id}: the verifier refused its payment's advance (${result.reason}), so nothing was paid; refunding it in full`)
+                return yield* move(co, { step: "settle", error, pay_tx: null, advance: null }, { step: "fail", error })
+              }
               if (result === "late") {
                 return yield* move(co, { step: "ordering", invoice_id: null, invoice_token: null, invoice_at: null, pay_to: null, pay_amount: null, pay_tx: null, advance: null }, {
                   step: "ordering",
@@ -1032,6 +1064,8 @@ export class Purchases extends Context.Service<Purchases, {
                   if (!onchain) return yield* new ProgramRejected({ message: "Its Checkout account has closed" })
                   // Delivered Lucky cards share one request to MagicBlock, for the Checkout's next round.
                   const randomness = delivered.some(lucky) ? program.vrfAccounts(address, onchain.rounds) : {}
+                  // Confirming a card repays the Pay Wallet: the verifier signs too, while there is one (ADR-0018).
+                  const key = delivered.length > 0 ? yield* solana.verifier : undefined
                   const ix = program.instruction("settle", {
                     operator: solana.operator,
                     payer: solana.feePayer,
@@ -1042,7 +1076,8 @@ export class Purchases extends Context.Service<Purchases, {
                     vault_authority: program.vaultAuthority,
                     pay_wallet: config.pay_wallet,
                     checkout_payer: onchain.payer,
-                    ...randomness
+                    ...randomness,
+                    ...verifierAccounts(key)
                   }, { delivered: Buffer.from(delivered.map((c) => c.position)), failed: Buffer.from(failed.map((c) => c.position)) })
                   // A failed card whose money had been advanced is refunded from the Pay Wallet (ADR-0016): in this same
                   // transaction when it holds the money beyond the refunds it already owes, which come first; else later,
@@ -1052,14 +1087,28 @@ export class Purchases extends Context.Service<Purchases, {
                     const held = yield* payWalletHeld
                     if (held.balance >= held.owed + owed) {
                       const refund = payRefundIx({ address, wallet, payer: onchain.payer }, config.pay_wallet, owed)
-                      return { ixs: [ix, refund], signers: ["operator", "payWallet"] as const }
+                      return { ixs: [ix, refund], signers: ["operator", "payWallet"] as const, ...cosignerFor(key, co) }
                     }
                   }
-                  return { ixs: [ix] }
+                  return { ixs: [ix], ...cosignerFor(key, co) }
                 })
-              ).pipe(Effect.catchTag("ProgramRejected", (e: ProgramRejected) => Effect.succeed(e)))
+              ).pipe(
+                Effect.catchTag("ProgramRejected", (e: ProgramRejected) => Effect.succeed(e)),
+                Effect.catchTag("VerifierRefused", (e) => Effect.succeed(e))
+              )
               // One that may pay a refund spends from the Pay Wallet: under the float's lock, as every such spend is.
               const outcome = yield* (Number(co.advance ?? 0) > 0 ? floatLock.withPermits(1)(settle) : settle)
+              if (outcome instanceof VerifierRefused) {
+                // It looked and said no, so it isn't sent again as it is: its cards wait for a human, and Retry now brings
+                // them back here (GAVE_UP_AT), say once the owner has removed a verifier that refused wrongly.
+                const why = (at: string) => `The verifier refused at ${at}: ${outcome.reason}`
+                if (yield* move(co, { step: "stuck", error: why("settle"), settle_tx: null }, undefined, due.map((c) => [c, { step: "stuck", error: why(c.step) }] as const))) {
+                  yield* alerts.admin(
+                    `checkout ${co.id}: the verifier refused its settlement (${outcome.reason}), so nothing was repaid. Check its invoice ${co.invoice_id} and payment; if the refusal is wrong, remove the verifier in the Admin panel and press Retry now.`
+                  )
+                }
+                return false
+              }
               if (outcome instanceof ProgramRejected) {
                 // Refused as a whole, say one card was reclaimed meanwhile: read each card onchain before telling the
                 // customer anything, close the ones that are closed, and settle the rest with a fresh transaction.
@@ -1215,7 +1264,9 @@ export class Purchases extends Context.Service<Purchases, {
       }
 
       const view = (row: Row): Purchase => {
-        const status = row.step === "settled" || row.step === "drawing"
+        // A card Bitrefill delivered shows its code while its settlement waits (say, for the verifier: ADR-0018).
+        const delivered = row.step === "settled" || row.step === "drawing" || row.step === "confirm"
+        const status = delivered
           ? "delivered"
           : row.step === "failed" || row.step === "rejected"
           ? row.step
@@ -1277,7 +1328,7 @@ export class Purchases extends Context.Service<Purchases, {
               })
             }
             : {}),
-          ...(row.redemption && (row.step === "settled" || row.step === "drawing") ? openRedemption(row) : {}),
+          ...(row.redemption && delivered ? openRedemption(row) : {}),
           ...(row.admit_tx ? { admitTx: row.admit_tx.signature } : {}),
           ...(row.settle_tx ? { settleTx: row.settle_tx.signature } : {}),
           ...(row.contract_purchase_id !== null ? { contractPurchaseId: Number(row.contract_purchase_id) } : {}),
