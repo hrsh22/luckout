@@ -95,6 +95,12 @@ export async function ownerTxProblem(transaction: string, action: OwnerAction, s
   if (!same(ix.data, await instructionData(action))) return "its instruction isn't the one you asked for"
   const accounts = (ix.accountIndices ?? []).map((i) => keys[i])
   if (accounts[0] !== signer) return "it's for another signer"
+  // The program lets Proceeds go to the Pay Wallet too: "to you" means the owner's own USDC account, nowhere else.
+  if (action._tag === "withdraw_reserve" || (action._tag === "withdraw_proceeds" && action.to === "owner")) {
+    // OwnerPayout: owner, config, vault, vault authority, to, token program.
+    const [usdc] = await findAssociatedTokenPda({ owner: address(signer), mint: address(mint), tokenProgram: TOKEN_PROGRAM_ADDRESS })
+    if (accounts[4] !== usdc) return "it sends the money to another account"
+  }
   if (action._tag === "set_pay_wallet") {
     const [usdc] = await findAssociatedTokenPda({ owner: address(action.payWallet), mint: address(mint), tokenProgram: TOKEN_PROGRAM_ADDRESS })
     if (accounts[2] !== usdc) return "it names another Pay Wallet"

@@ -410,7 +410,7 @@ test("on the program: a prepared v0 swap transaction lands once its customer sig
       units: unitsFor([]),
       lookupTables: []
     })
-    const unsigned = yield* Effect.flip(solana.cosign(prepared.transaction, prepared.token))
+    const unsigned = yield* Effect.flip(solana.cosign(prepared.transaction, prepared.token, c.wallet.publicKey.toBase58()))
     // Its wallet signs it, as Privy does, and hands it back.
     const tx = VersionedTransaction.deserialize(Buffer.from(prepared.transaction, "base64"))
     tx.sign([c.wallet])
@@ -418,8 +418,8 @@ test("on the program: a prepared v0 swap transaction lands once its customer sig
     // A byte of its message changed after signing (in the fee payer's key): not the transaction prepared.
     const tampered = Buffer.from(tx.serialize())
     tampered.writeUInt8(tampered.readUInt8(140) ^ 1, 140)
-    const changed = yield* Effect.flip(solana.cosign(tampered.toString("base64"), prepared.token))
-    yield* solana.cosign(signed, prepared.token)
+    const changed = yield* Effect.flip(solana.cosign(tampered.toString("base64"), prepared.token, c.wallet.publicKey.toBase58()))
+    yield* solana.cosign(signed, prepared.token, c.wallet.publicKey.toBase58())
     return { unsigned: unsigned.message, changed: changed.message, customer: yield* solana.customer(c.wallet.publicKey) }
   }).pipe(Effect.provide(solanaLayer(w))))
   assert.match(r.unsigned, /isn't signed by its customer/)
