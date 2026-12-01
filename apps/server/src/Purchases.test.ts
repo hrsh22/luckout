@@ -718,12 +718,55 @@ test("a Draw someone else finished first is recorded from their transaction, wit
   assert.equal(r.p.status, "delivered")
   assert.equal(r.row.step, "settled")
   assert.equal(r.row.draw.finish, r.finish, "the proof names their transaction")
-  assert.deepEqual(r.p.draw?.proof, { tx: r.finish, card: 0 }, "the customer's link to its Draw Proof")
+  assert.deepEqual(r.p.draw?.proof, { tx: r.finish, checkout: r.address.toBase58(), card: 0 }, "the customer's link to its Draw Proof")
   assert.equal(r.p.draw?.cashback, Number(theirs.cashback))
   assert.equal(r.p.draw?.finalPrice, Number(theirs.final_price))
   assert.equal(r.p.draw?.seed, hex(theirs.seed))
   assert.equal(r.p.draw?.gameVersion, 1)
   assert.ok(!w.calls.includes("finish_draw"), "ours was never needed")
+})
+
+test("a Draw finished in the same transaction as another Checkout's is recorded from its own Checkout's event", async () => {
+  const w = world({ mode: { lucky: 1 }, autoAnswer: false, drawWait: 1_000 })
+  const r = await w.run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const buying = yield* Effect.forkChild(Effect.all([w.buy(), w.buy(undefined, w.bob.id)], { concurrency: 2 }))
+    yield* until(Effect.map(sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step = 'drawing'`, (r) => r[0]?.n === 2), "both drawing")
+    const rows = yield* sql<{ account_id: string; address: string }>`SELECT account_id, address FROM checkouts`
+    const at = (id: string) => new PublicKey(rows.find((c) => c.account_id === id)!.address)
+    const alices = at(w.alice.id)
+    const bobs = at(w.bob.id)
+    const { program } = w.sw
+    const finish = (who: PublicKey, address: PublicKey, output: Uint8Array) => {
+      w.sw.answer(address, 0, output)
+      return program.instruction("finish_draw", {
+        config: program.config,
+        customer: program.customer(who),
+        checkout: address,
+        randomness: program.randomness(address, 0),
+        randomness_payer: w.sw.feePayer.publicKey,
+        checkout_payer: w.checkout(address)!.payer,
+        event_authority: program.eventAuthority,
+        program: program.id
+      }, { round: 0 })
+    }
+    // One transaction finishes bob's card 0 first, then alice's card 0.
+    const tx = w.sw.send([finish(w.bob.wallet.publicKey, bobs, OUTPUT), finish(w.alice.wallet.publicKey, alices, OUTPUT.map((b) => b ^ 0xff))], [])
+    yield* Fiber.join(buying)
+    yield* until(Effect.map(sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step = 'settled'`, (r) => r[0]?.n === 2), "both settled")
+    const drawn = yield* sql<{ account_id: string; draw: { checkout: string; seed: string; finish: string } }>`SELECT account_id, draw FROM purchases`
+    return { tx, alices, bobs, drawn }
+  }))
+  const ran = Effect.runSync(w.sw.chain.landed(r.tx))!
+  const events = decodeEvents(ran.logs, ran.inner).filter((e) => e.name === "Drawn").map((e) => e.data as unknown as DrawEvent)
+  const own = (address: PublicKey) => events.find((d) => d.checkout.equals(address))!
+  const alices = r.drawn.find((d) => d.account_id === w.alice.id)!.draw
+  const bobs = r.drawn.find((d) => d.account_id === w.bob.id)!.draw
+  assert.equal(alices.finish, r.tx)
+  assert.equal(alices.seed, hex(own(r.alices).seed), "alice's card records her own Checkout's Draw")
+  assert.equal(bobs.seed, hex(own(r.bobs).seed))
+  assert.equal(alices.checkout, r.alices.toBase58(), "and names its Checkout, for its Draw Proof link")
+  assert.equal(bobs.checkout, r.bobs.toBase58())
 })
 
 test("a card the customer reclaimed after 24 hours is recorded as reclaimed when we settle, and the rest still settle", async () => {

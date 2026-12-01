@@ -136,9 +136,15 @@ export class Draw extends Schema.Class<Draw>("Draw")({
   finalBps: Schema.Int,
   finalPrice: MicroUsdc,
   cashback: MicroUsdc,
-  /** Its Draw Proof: the transaction that finished it and the card's place in its Checkout (`/draw/{tx}?card={card}`). */
-  proof: Schema.optional(Schema.Struct({ tx: Schema.String, card: Schema.Int }))
+  /** Its Draw Proof: the transaction that finished it, its Checkout's address and the card's place in it (drawProofPath). */
+  proof: Schema.optional(Schema.Struct({ tx: Schema.String, checkout: Schema.String, card: Schema.Int }))
 }) {}
+
+/**
+ * A Draw Proof page's path. One transaction may finish several Checkouts' Draws, each numbering its cards from 0, so a
+ * card is named by its Checkout and its place in it.
+ */
+export const drawProofPath = (tx: string, checkout: string, card: number) => `/draw/${tx}?checkout=${checkout}&card=${card}`
 
 /** "waiting": we're topping up our Bitrefill credit for this card; the customer isn't charged until it's ordered. */
 export const PurchaseStatus = Schema.Literals(["pending", "waiting", "delivered", "failed", "rejected"])
@@ -344,10 +350,10 @@ export class SystemApi extends HttpApiGroup.make("system", { topLevel: true }).a
   HttpApiEndpoint.get("health", "/health", { success: HttpApiSchema.NoContent }),
   HttpApiEndpoint.get("status", "/status", { success: ShopStatus }),
   HttpApiEndpoint.get("program", "/program", { success: ProgramInfo, error: ChainUnavailable }),
-  /** NotFound for anything that isn't a landed transaction with a Draw (of that card, if one is named). */
+  /** NotFound for anything that isn't a landed transaction with a Draw (of that Checkout and card, if named). */
   HttpApiEndpoint.get("drawProof", "/draws/:signature", {
     params: { signature: Schema.String },
-    query: { card: Schema.optional(Schema.NumberFromString) },
+    query: { checkout: Schema.optional(Schema.String), card: Schema.optional(Schema.NumberFromString) },
     success: DrawProof,
     error: [NotFound, ChainUnavailable]
   }),

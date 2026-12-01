@@ -1,4 +1,4 @@
-import { AgentAttestation, MAX_CART, NewPurchase, NotFound, type Purchase, redemptionFields } from "@luckout/api"
+import { AgentAttestation, drawProofPath, MAX_CART, NewPurchase, NotFound, type Purchase, redemptionFields } from "@luckout/api"
 import { PublicKey } from "@solana/web3.js"
 import { Config, Context, Effect, FiberSet, Layer, Option, Redacted, Schedule } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
@@ -335,7 +335,7 @@ export const purchaseLines = (p: Purchase, web: string): Array<string> => {
     ...(r.other ? pieces(r.other) : []),
     r.link ? `Link: ${r.link}` : "",
     r.expires && !Number.isNaN(Date.parse(r.expires)) ? `Use it by ${dateText(r.expires)}.` : "",
-    p.draw?.proof ? `Draw Proof: ${web}/draw/${p.draw.proof.tx}?card=${p.draw.proof.card}` : ""
+    p.draw?.proof ? `Draw Proof: ${web}${drawProofPath(p.draw.proof.tx, p.draw.proof.checkout, p.draw.proof.card)}` : ""
   ]
   return lines.filter(Boolean)
 }

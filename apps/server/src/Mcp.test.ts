@@ -126,10 +126,17 @@ test("verify_draw recomputes each card's Draw from the program's record, and say
     landed = () => Effect.succeed(outcome([drawn(0), forged]))
     const first = await verify({ tx_hash: SIG })
     assert.ok(typeof first === "object" && first.card === 0 && first.all_match, JSON.stringify(first))
-    assert.equal(typeof first === "object" && first.proof_page, `http://localhost:3000/draw/${SIG}?card=0`)
+    assert.equal(typeof first === "object" && first.proof_page, `http://localhost:3000/draw/${SIG}?checkout=${PublicKey.default.toBase58()}&card=0`)
     const second = await verify({ tx_hash: SIG, card: 3 })
     assert.ok(typeof second === "object" && !second.all_match)
     assert.deepEqual(typeof second === "object" && second.checks.filter((c) => !c.ok).map((c) => c.label), ["Cashback"])
+
+    // Another Checkout's card 0 drawn first in the same transaction: a Checkout's card is named by both.
+    const elsewhere = { ...drawn(0), checkout: new PublicKey(Uint8Array.from({ length: 32 }, () => 7)), cashback: drawn(0).cashback + 1n }
+    landed = () => Effect.succeed(outcome([elsewhere, drawn(0)]))
+    const own = await verify({ tx_hash: SIG, checkout: PublicKey.default.toBase58(), card: 0 })
+    assert.ok(typeof own === "object" && own.all_match, JSON.stringify(own))
+    assert.match(String(await verify({ tx_hash: SIG, checkout: "nope", card: 0 })), /no Luckout Draw/)
   } finally {
     await dispose()
   }

@@ -341,6 +341,7 @@ const hex = (b: Uint8Array) => Buffer.from(b).toString("hex")
  * the transactions that answered (MagicBlock's) and finished it.
  */
 const proofOf = (d: DrawEvent, finish: string, answer: string | undefined) => ({
+  checkout: d.checkout.toBase58(),
   game_version: d.game_version,
   seed: hex(d.seed),
   random: hex(d.random),
@@ -609,7 +610,8 @@ export class Purchases extends Context.Service<Purchases, {
       const refundTx = (address: PublicKey) =>
         Effect.gen(function*() {
           for (const signature of yield* solana.signatures(address, 20)) {
-            if ((yield* solana.transaction(signature))?.events.some((e) => e.name === "RefundPaid")) return signature
+            const events = (yield* solana.transaction(signature))?.events ?? []
+            if (events.some((e) => e.name === "RefundPaid" && (e.data.checkout as PublicKey).equals(address))) return signature
           }
           return undefined
         })
@@ -678,12 +680,13 @@ export class Purchases extends Context.Service<Purchases, {
           const onchain = yield* solana.checkout(address)
           let moved = false
           if (!onchain) {
-            // Closed: someone else finished the last Draws. Their transactions on the account still hold the proofs.
+            // Closed: someone else finished the last Draws. Their transactions on the account still hold the proofs. Any
+            // transaction may list this account, and one may finish several Checkouts' Draws: only this Checkout's count.
             for (const signature of yield* solana.signatures(address, 20)) {
               const tx = yield* solana.transaction(signature)
               for (const e of tx?.events.filter((ev) => ev.name === "Drawn") ?? []) {
                 const d = e.data as unknown as DrawEvent
-                const c = drawing.find((r) => r.position === d.card)
+                const c = d.checkout.equals(address) ? drawing.find((r) => r.position === d.card) : undefined
                 const answer = c ? (yield* solana.vrfAnswer(d.request, d.input))?.signature : undefined
                 if (c && (yield* cards.move(c, { step: "settled", round: d.round, draw: proofOf(d, signature, answer) }))) moved = true
               }
@@ -717,7 +720,7 @@ export class Purchases extends Context.Service<Purchases, {
               const answer = (yield* solana.vrfAnswer(account, request.input))?.signature
               for (const e of out.events.filter((ev) => ev.name === "Drawn")) {
                 const d = e.data as unknown as DrawEvent
-                const c = waiting.find((r) => r.position === d.card)
+                const c = d.checkout.equals(address) ? waiting.find((r) => r.position === d.card) : undefined
                 if (c && (yield* cards.move(c, { step: "settled", round, draw: proofOf(d, out.signature, answer) }))) moved = true
               }
             } else if (request && Date.now() / 1000 >= Number(onchain.requested_at) + ASK_AGAIN_AFTER_S) {
@@ -1273,7 +1276,7 @@ export class Purchases extends Context.Service<Purchases, {
                 finalBps: Number(d.final_bps ?? 0),
                 finalPrice: Number(d.final_price),
                 cashback: Number(d.cashback),
-                ...(d.finish ? { proof: { tx: String(d.finish), card: row.position } } : {})
+                ...(d.finish && d.checkout ? { proof: { tx: String(d.finish), checkout: String(d.checkout), card: row.position } } : {})
               })
             }
             : {}),

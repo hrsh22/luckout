@@ -452,6 +452,12 @@ export const migrationSteps = {
   "0036_privy_logins": Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE known_accounts ADD COLUMN privy_id TEXT, ADD COLUMN logins TEXT, ADD COLUMN created_with TEXT, ADD COLUMN last_sign_in TIMESTAMPTZ`
+  }),
+  // A Draw Proof link names the card's Checkout as well as its place (drawProofPath): Draws kept before it get theirs.
+  "0037_draw_checkout": Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`UPDATE purchases p SET draw = p.draw || jsonb_build_object('checkout', c.address)
+      FROM checkouts c WHERE c.id = p.checkout_id AND p.draw ? 'finish' AND c.address IS NOT NULL`
   })
 }
 const migrations = Migrator.fromRecord(migrationSteps)

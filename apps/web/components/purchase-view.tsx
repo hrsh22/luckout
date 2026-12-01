@@ -12,7 +12,7 @@ import { useSession } from "@/lib/session"
 import { modePalette } from "@/lib/palette"
 import { redemptionShown } from "@/lib/redemption"
 import { useMarkPurchase } from "@/lib/queries"
-import type { Purchase } from "@luckout/api"
+import { drawProofPath, type Purchase } from "@luckout/api"
 import { Check, CheckCheck, ChevronDown, Copy, ExternalLink, LifeBuoy, Link2, LoaderCircle, ShieldCheck, Undo2 } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
 import Link from "next/link"
@@ -333,9 +333,9 @@ function Secret({ label, value }: { label: string; value: string }) {
   )
 }
 
-function ProofLinks({ p, proof: { tx, card } }: { p: Purchase; proof: { tx: string; card: number } }) {
-  // One transaction can finish a whole Checkout's Draws (ADR-0013): the link names this card's.
-  const proof = `/draw/${tx}?card=${card}`
+function ProofLinks({ p, proof: { tx, checkout, card } }: { p: Purchase; proof: { tx: string; checkout: string; card: number } }) {
+  // One transaction can finish a whole Checkout's Draws (ADR-0013), or several Checkouts': the link names this card's.
+  const proof = drawProofPath(tx, checkout, card)
   const share = () => {
     const url = `${window.location.origin}${proof}`
     navigator.clipboard.writeText(url).then(() => toast.success("Draw Proof link copied"))
