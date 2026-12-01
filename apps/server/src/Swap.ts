@@ -99,6 +99,7 @@ const SwapInstructions = Schema.Struct({
 })
 
 const moved = (symbol: string) => `${symbol}'s price moved. Nothing was sent: try again for a new price.`
+const tooLittle = (symbol: string) => `That's less than 1 USDC of ${symbol}. Swap at least 1 USDC's worth.`
 
 /**
  * Why a route must not become a transaction, or undefined: it must be our swap (ExactIn, exactly `spend` of the token
@@ -114,7 +115,7 @@ export const quoteProblem = (q: JupiterQuote, o: { token: SwapToken; spend: bigi
   if (!(o.usdPrice > 0) || !(paid >= o.usdPrice * (1 - MAX_PRICE_GAP))) {
     return `Jupiter's price for ${o.token.symbol} is off the market right now. Nothing was sent: try again in a minute.`
   }
-  if (BigInt(q.otherAmountThreshold) < MIN_DEPOSIT) return `That's less than 1 USDC of ${o.token.symbol}. Swap at least 1 USDC's worth.`
+  if (BigInt(q.otherAmountThreshold) < MIN_DEPOSIT) return tooLittle(o.token.symbol)
   return undefined
 }
 
@@ -361,6 +362,8 @@ export class Swap extends Context.Service<Swap, {
         const usdc = getAssociatedTokenAddressSync(o.usdcMint, o.wallet)
         const source = getAssociatedTokenAddressSync(new PublicKey(o.token.mint), o.wallet)
         const usdPrice = yield* priceOf(o.token)
+        // Worth less than the smallest deposit at Jupiter's price: refused before it costs a quote on our key.
+        if (Number(o.spend) / 10 ** o.token.decimals * usdPrice < Number(MIN_DEPOSIT) / 10 ** USDC_DECIMALS) return yield* fail(tooLittle(o.token.symbol))
         const { q, raw } = yield* quote(o.token, o.spend, o.usdcMint.toBase58(), exclude)
         const problem = quoteProblem(q, { token: o.token, spend: o.spend, usdPrice, usdcMint: o.usdcMint.toBase58() })
         if (problem) return yield* fail(problem)

@@ -331,6 +331,15 @@ test("refused before Jupiter is asked: no approval, none of the token or not eno
   for (const f of [none, empty, short]) assert.equal(f.jupiter(), 0)
 })
 
+test("an amount worth less than 1 USDC at Jupiter's price is refused before a quote is asked for", async () => {
+  // ORE at $70: one base unit, and $0.99 of it.
+  const f = fake()
+  assert.match(await f.refusal(1n), /less than 1 USDC of ORE/)
+  assert.match(await f.refusal(1_414_285_714n), /less than 1 USDC of ORE/)
+  assert.equal(f.to("price").length, 2, "checked against Jupiter's price, once a build")
+  assert.equal(f.jupiter(), 0, "no quote")
+})
+
 test("an instruction from Jupiter we don't allow is refused before anything is simulated", async () => {
   const fees = fake({
     instructions: (c, w, honest) => ({
