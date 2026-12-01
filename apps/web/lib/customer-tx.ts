@@ -92,9 +92,14 @@ export async function customerTxProblem(transaction: string, action: CustomerAct
   else if (action._tag === "reclaim") wanted = [await want("reclaim", [ours[0]?.data[8] ?? 0], wallet)]
   else if (action._tag === "withdraw") {
     if (action.fee > MAX_ACCOUNT_CHARGE) return "it charges more than 1 USDC to open that address's USDC account"
+    // The server charges what opening the account costs as it prepares this, never more than the charge shown: less
+    // if SOL's price moved since, nothing if the account opened meanwhile. Two Luckout instructions: the charge first.
+    const head = ours.length === 2 ? ours[0]!.data : undefined
+    const charged = head ? (head.length === 16 ? Number(new DataView(head.buffer, head.byteOffset + 8).getBigUint64(0, true)) : Infinity) : 0
+    if (charged > action.fee) return "it charges more than you were shown to open that address's USDC account"
     // To the typed address's USDC account, which may belong to a program (owner off the curve), as the server allows.
-    const arrives = await want("withdraw", u64(action.amount - action.fee), wallet, [5, await ata(action.to), "it sends your money to another address"])
-    wanted = action.fee > 0 ? [await want("withdraw", u64(action.fee), wallet), arrives] : [arrives]
+    const arrives = await want("withdraw", u64(action.amount - charged), wallet, [5, await ata(action.to), "it sends your money to another address"])
+    wanted = charged > 0 ? [await want("withdraw", u64(charged), wallet), arrives] : [arrives]
   } else {
     // ponytail: only the swap's own accounts are checked, not its route: its pools and its minimum out can't be judged
     // here, so a server that was broken into could still lose the value of the token swapped. Bounded by what that

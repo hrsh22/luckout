@@ -164,14 +164,18 @@ test("a transaction that isn't exactly what the customer tapped is refused befor
   await refuse(retouch(limits, (ixs) => ixs, me), limitsTap, /your wallet pay its fee/)
   await refuse(await build((d) => d.limits(friend, 100_000_000n, MAX)), limitsTap, /for another wallet/)
 
-  // A withdrawal elsewhere, or with a charge other than the one shown, or above 1 USDC.
-  await refuse(await build((d) => d.withdrawal(me, 25_000_000, friend, 0)), { _tag: "withdraw", amount: 25_000_000, to: other, fee: 0 }, /another address/)
-  await refuse(await build((d) => d.withdrawal(me, 25_000_000, friend, 0)), { _tag: "withdraw", amount: 20_000_000, to: friend, fee: 0 }, /isn't the one you asked for/)
+  // A withdrawal elsewhere, or with a charge above the one shown, or above 1 USDC.
+  const toFriend = await build((d) => d.withdrawal(me, 25_000_000, friend, 0))
+  await refuse(toFriend, { _tag: "withdraw", amount: 25_000_000, to: other, fee: 0 }, /another address/)
+  await refuse(toFriend, { _tag: "withdraw", amount: 20_000_000, to: friend, fee: 0 }, /isn't the one you asked for/)
   const charge = await fee(me, other)
   const charged = await build((d) => d.withdrawal(me, 25_000_000, other, charge))
-  await refuse(charged, { _tag: "withdraw", amount: 25_000_000, to: other, fee: charge - 10_000 }, /isn't the one you asked for/)
-  await refuse(charged, { _tag: "withdraw", amount: 25_000_000, to: other, fee: 0 }, /2 instructions for Luckout, not 1/)
+  await refuse(charged, { _tag: "withdraw", amount: 25_000_000, to: other, fee: charge - 10_000 }, /more than you were shown/)
+  await refuse(charged, { _tag: "withdraw", amount: 25_000_000, to: other, fee: 0 }, /more than you were shown/)
   await refuse(charged, { _tag: "withdraw", amount: 25_000_000, to: friend, fee: charge }, /another address/)
+  // Less than shown is fine, the rest arriving: SOL's price moved down a cent since, or the account opened meanwhile.
+  assert.equal(await customerTxProblem(charged, { _tag: "withdraw", amount: 25_000_000, to: other, fee: charge + 10_000 }, me, mint), undefined)
+  assert.equal(await customerTxProblem(toFriend, { _tag: "withdraw", amount: 25_000_000, to: friend, fee: charge }, me, mint), undefined)
   const big = retouch(charged, (ixs) =>
     ixs.map((ix) => {
       if (ix.programAddress !== PROGRAM_ID) return ix
@@ -179,7 +183,7 @@ test("a transaction that isn't exactly what the customer tapped is refused befor
       return { ...ix, data: Uint8Array.from([...ix.data!.subarray(0, 8), ...u64(amount === BigInt(charge) ? 1_500_000n : 23_500_000n)]) }
     }))
   await refuse(big, { _tag: "withdraw", amount: 25_000_000, to: other, fee: 1_500_000 }, /more than 1 USDC/)
-  await refuse(big, { _tag: "withdraw", amount: 25_000_000, to: other, fee: charge }, /isn't the one you asked for/)
+  await refuse(big, { _tag: "withdraw", amount: 25_000_000, to: other, fee: charge }, /more than you were shown/)
 
   // An approval to anyone but the Vault's authority, or of another account, or opened on another mode.
   const approval = await build((d) => d.approval(other, "normal"))
