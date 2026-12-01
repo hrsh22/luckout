@@ -442,6 +442,9 @@ test("once Bitrefill says it refunded an invoice, a refund a little short of wha
     // far short (under 80%), and $9.50 is taken.
     sendUsdc(world, bitrefill, world.payWalletUsdc, 7_990_000n)
     world.warp(1)
+    // The owner tops the float up with $9: within 80% of what's owed, but a transfer the owner signed is never a refund.
+    sendUsdc(world, { key: world.owner, usdc: world.tokenAccount(world.owner.publicKey, 9n * USDC) }, world.payWalletUsdc, 9n * USDC)
+    world.warp(1)
     sendUsdc(world, bitrefill, world.payWalletUsdc, 9_500_000n)
     yield* invoiceWord
     yield* refundWatch
@@ -458,7 +461,7 @@ test("once Bitrefill says it refunded an invoice, a refund a little short of wha
   assert.deepEqual(r.before.bitrefill, { status: "complete", orders: [{ status: "failed", refunded: false }] }, "kept, without the recipients")
   assert.deepEqual(reads, Array(3).fill(`inv-s:token-${r.co.id.slice(0, 4)}`), "read with its own token on each pass, one it couldn't read logged")
   assert.equal(r.after.refunded, true)
-  assert.equal(r.after.refund_short, "500000")
+  assert.equal(r.after.refund_short, "500000", "the $9.50 from Bitrefill, not the owner's $9")
   assert.ok(r.after.claimed_tx)
   assert.match(
     alerts.at(-1)!,

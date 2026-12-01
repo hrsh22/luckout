@@ -94,16 +94,16 @@ const owedRefunds = Effect.flatMap(SqlClient.SqlClient, (sql) =>
 
 /**
  * USDC a landed transaction brought the Pay Wallet from outside, and who sent it (the owner of the USDC account it came
- * from), if it could be a refund: not from the Vault (a settlement's repayment, an advance), not signed by the Pay
- * Wallet (our own payments and refunds), and more than it took out.
+ * from), if it could be a refund: not from the Vault (a settlement's repayment, an advance), not signed by `ours` (the
+ * Pay Wallet's own payments and refunds, the owner's top-ups), and more than it took out.
  */
 export const receiptOf = (
   ran: Ran,
   accounts: { readonly payWallet: PublicKey; readonly vault: PublicKey; readonly mint: PublicKey },
-  payWalletKey: PublicKey | undefined
+  ours: ReadonlyArray<PublicKey>
 ) => {
   if (ran.error || ran.time === undefined) return undefined
-  if (payWalletKey && ran.signers?.some((k) => k.equals(payWalletKey))) return undefined
+  if (ran.signers?.some((k) => ours.some((o) => o.equals(k)))) return undefined
   const usdc = (ran.tokens ?? []).filter((t) => t.mint.equals(accounts.mint))
   if (usdc.some((t) => t.account.equals(accounts.vault) && t.change < 0n)) return undefined
   const amount = usdc.find((t) => t.account.equals(accounts.payWallet))?.change ?? 0n
@@ -168,7 +168,7 @@ export const refundWatch = Effect.gen(function*() {
     const ran = yield* solana.landed(signature)
     // Listed but not readable yet: the next pass starts here.
     if (!ran) break
-    const r = receiptOf(ran, { payWallet: config.pay_wallet, vault: config.vault, mint: config.usdc_mint }, solana.payWallet)
+    const r = receiptOf(ran, { payWallet: config.pay_wallet, vault: config.vault, mint: config.usdc_mint }, [config.owner, ...(solana.payWallet ? [solana.payWallet] : [])])
     if (r) {
       yield* sql`INSERT INTO pay_wallet_receipts (signature, amount, sender, landed_at)
                  VALUES (${signature}, ${Number(r.amount)}, ${r.sender ?? null}, ${new Date(r.time * 1000)}) ON CONFLICT DO NOTHING`.pipe(Effect.orDie)
