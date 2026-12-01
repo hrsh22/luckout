@@ -24,6 +24,7 @@ export const fakeBitrefill = (overrides: Partial<Bitrefill["Service"]> = {}) =>
     voucher: unused("bitrefill.voucher"),
     order: unused("bitrefill.order"),
     delivery: unused("bitrefill.delivery"),
+    invoice: unused("bitrefill.invoice"),
     orderLimit: () => Effect.succeed({ used: 0, reopensAt: undefined }),
     ...overrides
   })

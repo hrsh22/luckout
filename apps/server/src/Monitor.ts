@@ -3,8 +3,10 @@ import { Config, Effect, Layer, Option, Schedule, Schema } from "effect"
 import { SqlClient } from "effect/sql"
 import { PublicKey } from "@solana/web3.js"
 import { Alerts } from "./Alerts.ts"
+import { Bitrefill, refundWord } from "./Bitrefill.ts"
 import { type Ran, Solana } from "./Solana.ts"
 import { OPEN_STEPS, usd } from "./Purchases.ts"
+import { SealKey, unsealWith } from "./Seal.ts"
 import { readSetting, writeSetting } from "./Settings.ts"
 
 const SOL = 1_000_000_000n
@@ -48,6 +50,11 @@ export const secretWarning = (expiresAt: number, now: number) => {
 
 /** Told again this often while a refund overdue (REFUND_DUE_DAYS) still hasn't come. */
 const REFUND_REMIND_DAYS = 7
+/**
+ * Bitrefill may keep a fee. Once it says an invoice's failed orders are refunded, a transfer of at least this share of
+ * what it owes (percent) is taken for that invoice's refund, and the shortfall recorded.
+ */
+export const SHORT_REFUND_PERCENT = 80n
 /** Transactions on the Pay Wallet's USDC account read in one pass, at most. */
 // ponytail: past this many since the last look, the newest are read and the older skipped; page with `before` if it ever happens.
 const SCAN_LIMIT = 1_000
@@ -73,9 +80,11 @@ const owedRefunds = Effect.flatMap(SqlClient.SqlClient, (sql) =>
     pay_sig: string
     ordered_at: Date | string
     not_refunds: ReadonlyArray<string>
+    invoice_token: string | null
+    bitrefill_refunded_at: Date | string | null
     owed: string
   }>`
-    SELECT c.id, c.invoice_id, c.pay_to, c.pay_tx->>'signature' AS pay_sig, c.ordered_at, c.not_refunds,
+    SELECT c.id, c.invoice_id, c.pay_to, c.pay_tx->>'signature' AS pay_sig, c.ordered_at, c.not_refunds, c.invoice_token, c.bitrefill_refunded_at,
            (CASE WHEN bool_and(p.step = 'failed') THEN COALESCE(c.pay_amount, sum(p.reference_price))
                  ELSE LEAST(sum(p.reference_price) FILTER (WHERE p.step = 'failed'), COALESCE(c.pay_amount, sum(p.reference_price))) END)::bigint::text AS owed
     FROM checkouts c JOIN purchases p ON p.checkout_id = c.id
@@ -104,16 +113,42 @@ export const receiptOf = (
 }
 
 /**
+ * Bitrefill's own word on each refund owed: its invoice, read on the refund watch's pass and kept for the admin panel
+ * (without emails). When it first says the failed orders are refunded is kept too: from then on refundWatch takes a
+ * refund a little short of what's owed for it, and refundReminders says so if nothing came within a day. An invoice it
+ * can't read is logged, and the rest are still read.
+ */
+export const invoiceWord = Effect.gen(function*() {
+  const sql = yield* SqlClient.SqlClient
+  const bitrefill = yield* Bitrefill
+  const key = yield* SealKey
+  if (Option.isNone(key)) return
+  for (const c of yield* owedRefunds) {
+    const { invoice_id: invoiceId, invoice_token: sealed } = c
+    if (!invoiceId || !sealed) continue
+    yield* Effect.suspend(() => bitrefill.invoice(invoiceId, String(unsealWith(key.value, `invoice:${c.id}`, sealed)))).pipe(
+      Effect.flatMap(({ recipients: _, ...kept }) =>
+        sql`UPDATE checkouts SET bitrefill = ${JSON.stringify(kept)}::jsonb,
+              bitrefill_refunded_at = ${refundWord(kept) === "yes" ? sql`COALESCE(bitrefill_refunded_at, now())` : sql`bitrefill_refunded_at`}
+            WHERE id = ${c.id}`
+      ),
+      Effect.catchCause((cause) => Effect.logWarning(`monitor: couldn't read Bitrefill's invoice ${invoiceId}`, cause))
+    )
+  }
+})
+
+/**
  * Finds Bitrefill's refunds by itself (the owner's call: Bitrefill refunds a failed invoice to the address that paid it,
  * the Pay Wallet's USDC account). Runs only while a refund is owed, and reads only the transactions on that account
  * since its last look, so it costs a few RPC calls a pass.
  *
  * The rule: a transfer is a checkout's refund when its amount is exactly what Bitrefill owes that checkout (owedRefunds)
- * and it landed after our payment. Each transfer goes to one checkout, oldest transfer first: among the checkouts owed
- * that amount, the one we paid at the sender's address, else the oldest. From the address we paid it's sure; from any
- * other it's recorded as unsure, and the alert asks an admin to check it. A transfer an admin cleared from a checkout is
- * never taken for that checkout again. A refund of another amount (a fee taken off, a partial refund) isn't matched: the
- * reminder below asks an admin to look, and they mark it by hand.
+ * and it landed after our payment; or, once Bitrefill says it refunded the invoice (invoiceWord), a little less
+ * (SHORT_REFUND_PERCENT: a fee), when no checkout is owed exactly that. Each transfer goes to one checkout, oldest
+ * transfer first: among the checkouts it fits, the one we paid at the sender's address, else the oldest. From the
+ * address we paid it's sure; from any other it's recorded as unsure, and the alert asks an admin to check it. A transfer
+ * an admin cleared from a checkout is never taken for that checkout again. Any other refund (a bigger fee, a partial
+ * refund Bitrefill hasn't said) isn't matched: the reminder below asks an admin to look, and they mark it by hand.
  */
 export const refundWatch = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
@@ -149,43 +184,62 @@ export const refundWatch = Effect.gen(function*() {
     ORDER BY landed_at, signature`.pipe(Effect.orDie)
   const open = [...owed]
   for (const r of receipts) {
-    const fits = open.filter((c) => c.owed === r.amount && time(c.ordered_at) <= time(r.landed_at) && !c.not_refunds.includes(r.signature))
-    const c = fits.find((c) => c.pay_to !== null && c.pay_to === r.sender) ?? fits[0]
+    const got = BigInt(r.amount)
+    const fits = (short: boolean) =>
+      open.filter((c) => {
+        if (time(c.ordered_at) > time(r.landed_at) || c.not_refunds.includes(r.signature)) return false
+        const owes = BigInt(c.owed)
+        return short ? c.bitrefill_refunded_at !== null && got < owes && got * 100n >= owes * SHORT_REFUND_PERCENT : got === owes
+      })
+    const exact = fits(false)
+    const pool = exact.length > 0 ? exact : fits(true)
+    const c = pool.find((c) => c.pay_to !== null && c.pay_to === r.sender) ?? pool[0]
     if (!c) continue
     open.splice(open.indexOf(c), 1)
+    const short = BigInt(c.owed) - got
     // Not over an admin's mark made meanwhile.
     const [taken] = yield* sql`
-      UPDATE checkouts SET claimed_tx = ${r.signature}, claimed_at = now(), claimed_by = 'server', claimed_from = ${r.sender}
+      UPDATE checkouts SET claimed_tx = ${r.signature}, claimed_at = now(), claimed_by = 'server', claimed_from = ${r.sender},
+        refund_short = ${short > 0n ? Number(short) : null}
       WHERE id = ${c.id} AND claimed_tx IS NULL RETURNING id`.pipe(Effect.orDie)
     if (!taken) continue
     const what = `Bitrefill's refund for invoice ${c.invoice_id ?? "?"} (checkout ${c.id})`
+    const amount = usd(got) + (short > 0n ? ` (${usd(short)} short of the ${usd(BigInt(c.owed))} owed: Bitrefill says it refunded, so the rest is taken as its fee)` : "")
     yield* alerts.admin(
       c.pay_to !== null && c.pay_to === r.sender
-        ? `${what} reached the Pay Wallet: ${usd(Number(r.amount))} from the address we paid, in ${r.signature}. Recorded; nothing to do.`
-        : `${what} looks like it reached the Pay Wallet: ${usd(Number(r.amount))} in ${r.signature}, but from ${r.sender ?? "an address we can't tell"}, not the address we paid. Recorded; check it, and clear the mark in the admin panel if it isn't the refund.`
+        ? `${what} reached the Pay Wallet: ${amount} from the address we paid, in ${r.signature}. Recorded; nothing to do.`
+        : `${what} looks like it reached the Pay Wallet: ${amount} in ${r.signature}, but from ${r.sender ?? "an address we can't tell"}, not the address we paid. Recorded; check it, and clear the mark in the admin panel if it isn't the refund.`
     )
   }
 })
 
 /**
  * Once a refund is REFUND_DUE_DAYS late, the admins are told to ask Bitrefill support for it, and again every
- * REFUND_REMIND_DAYS while it still hasn't come. When each was last said is kept on the checkout, so a restart doesn't
- * say it again.
+ * REFUND_REMIND_DAYS while it still hasn't come. A day after Bitrefill said it refunded the invoice (invoiceWord) with
+ * nothing matching here, they're told once that it went somewhere else, and the weekly reminder goes on from there. When
+ * each was last said is kept on the checkout, so a restart doesn't say it again.
  */
 export const refundReminders = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
   const alerts = yield* Alerts
   for (const c of yield* owedRefunds) {
-    const [due] = yield* sql`
+    const [due] = yield* sql<{ elsewhere: boolean | null }>`
       UPDATE checkouts SET refund_reminded_at = now()
-      WHERE id = ${c.id} AND claimed_tx IS NULL AND ordered_at < now() - make_interval(days => ${REFUND_DUE_DAYS})
-        AND (refund_reminded_at IS NULL OR refund_reminded_at < now() - make_interval(days => ${REFUND_REMIND_DAYS}))
-      RETURNING id`.pipe(Effect.orDie)
+      WHERE id = ${c.id} AND claimed_tx IS NULL AND (
+        (ordered_at < now() - make_interval(days => ${REFUND_DUE_DAYS})
+          AND (refund_reminded_at IS NULL OR refund_reminded_at < now() - make_interval(days => ${REFUND_REMIND_DAYS})))
+        OR (bitrefill_refunded_at < now() - interval '1 day'
+          AND (refund_reminded_at IS NULL OR refund_reminded_at < bitrefill_refunded_at + interval '1 day')))
+      RETURNING bitrefill_refunded_at < now() - interval '1 day' AS elsewhere`.pipe(Effect.orDie)
     if (!due) continue
+    const invoice = `invoice ${c.invoice_id ?? "?"} (checkout ${c.id})`
     yield* alerts.admin(
-      `Bitrefill's refund for invoice ${c.invoice_id ?? "?"} (checkout ${c.id}) hasn't reached the Pay Wallet ${REFUND_DUE_DAYS} days after we paid: ${
-        usd(Number(c.owed))
-      }, our payment ${c.pay_sig}. Ask Bitrefill support for it (deploy/RUNBOOK.md). Said again in a week if it still hasn't come.`
+      due.elsewhere
+        ? `Bitrefill says it refunded ${invoice}, but nothing matching has reached the Pay Wallet in a day: ${usd(Number(c.owed))} owed, our payment ${c.pay_sig}. ` +
+          `The refund went somewhere else: ask Bitrefill support where, naming the invoice (deploy/RUNBOOK.md). Said again in a week if it still hasn't come.`
+        : `Bitrefill's refund for ${invoice} hasn't reached the Pay Wallet ${REFUND_DUE_DAYS} days after we paid: ${
+          usd(Number(c.owed))
+        }, our payment ${c.pay_sig}. Ask Bitrefill support for it (deploy/RUNBOOK.md). Said again in a week if it still hasn't come.`
     )
   }
 })
@@ -307,6 +361,8 @@ export const Monitor = Layer.effectDiscard(
       section("gas", gas),
       section("solvency", solvency),
       section("draws", draws),
+      // Bitrefill's word first, so a refund it says it made is matched on this same pass.
+      section("refund word", invoiceWord),
       section("refund", refundWatch),
       // Reads only our database: said even while the RPC is down.
       section("refund reminder", refundReminders)

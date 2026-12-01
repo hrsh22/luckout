@@ -726,8 +726,18 @@ export class UndeliveredCard extends Schema.Class<UndeliveredCard>("UndeliveredC
   /**
    * Bitrefill's refund to the Pay Wallet, once it arrived: its transaction, when, and who said so ("server" when the
    * server found it). `unsure`: the server found it by its amount, but it didn't come from the address we paid.
+   * `short`: what it fell short of what was owed, taken as Bitrefill's fee since Bitrefill said it refunded.
    */
-  claimed: Schema.optional(Schema.Struct({ tx: Schema.String, at: Schema.String, by: Schema.String, unsure: Schema.optional(Schema.Boolean) })),
+  claimed: Schema.optional(Schema.Struct({
+    tx: Schema.String,
+    at: Schema.String,
+    by: Schema.String,
+    unsure: Schema.optional(Schema.Boolean),
+    short: Schema.optional(MicroUsdc)
+  })),
+  /** Bitrefill's own word, from its invoice: whether it refunded the failed cards, and whether it saw our payment (missing until read). */
+  bitrefillRefunded: Schema.Literals(["yes", "no", "unknown"]),
+  paymentSeen: Schema.optional(Schema.Boolean),
   /** No refund yet, REFUND_DUE_DAYS after we paid: time to ask Bitrefill support. */
   overdue: Schema.Boolean
 }) {}
@@ -850,6 +860,15 @@ export class AdminPurchase extends Schema.Class<AdminPurchase>("AdminPurchase")(
   admitTx: Schema.optional(Schema.String),
   settleTx: Schema.optional(Schema.String),
   createdAt: Schema.String,
+  /** When our payment to Bitrefill landed. */
+  paidAt: Schema.optional(Schema.String),
+  /** Bitrefill's own times for its invoice: created, our payment seen and confirmed, every card delivered. */
+  bitrefillTimes: Schema.optional(Schema.Struct({
+    created: Schema.optional(Schema.String),
+    detected: Schema.optional(Schema.String),
+    confirmed: Schema.optional(Schema.String),
+    delivered: Schema.optional(Schema.String)
+  })),
   updatedAt: Schema.String
 }) {}
 

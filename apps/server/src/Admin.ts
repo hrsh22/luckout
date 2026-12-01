@@ -21,7 +21,7 @@ import { Config, Context, Effect, Layer, Option } from "effect"
 import { createHash } from "node:crypto"
 import { SqlClient } from "effect/sql"
 import { Alerts } from "./Alerts.ts"
-import { Bitrefill } from "./Bitrefill.ts"
+import { Bitrefill, type InvoiceFacts, paymentSeen, refundWord } from "./Bitrefill.ts"
 import { LOW_LINES } from "./Monitor.ts"
 import { GUEST_COUNTED_AT, OPEN_STEPS, PAYING_LIMITS, payingUse, retryPurchase, retryStep } from "./Purchases.ts"
 import { Sales } from "./Sales.ts"
@@ -59,6 +59,11 @@ const buildHash = (build: Buffer) => {
 
 const keyOf = (text: string) =>
   Effect.try({ try: () => new PublicKey(text), catch: () => new AdminInvalid({ message: `${text} isn't a Solana address` }) })
+
+/** What Bitrefill said about a checkout's invoice, as kept (Purchases, Monitor: without emails). */
+type Kept = Omit<InvoiceFacts, "recipients">
+const bitrefillTimes = (b: Kept) =>
+  Object.fromEntries((["created", "detected", "confirmed", "delivered"] as const).flatMap((k) => (b[k] ? [[k, b[k]]] : [])))
 
 interface Row {
   id: string
@@ -168,11 +173,14 @@ export class Admin extends Context.Service<Admin, {
             claimed_tx: string | null
             claimed_at: Date | string | null
             claimed_by: string | null
+            refund_short: string | number | null
+            bitrefill: Kept | null
             unsure: boolean
             overdue: boolean
           }>`
             SELECT p.id, p.checkout_id, p.account_id, p.voucher_name, p.package_value, COALESCE(p.invoice_id, c.invoice_id) AS invoice_id, c.pay_tx,
                    c.ordered_at, p.reference_price, c.advance, p.refund_pending, p.refund_paid_at, p.refund_tx, p.settle_tx, c.claimed_tx, c.claimed_at, c.claimed_by,
+                   c.refund_short, c.bitrefill,
                    c.claimed_by = 'server' AND c.claimed_from IS DISTINCT FROM c.pay_to AS unsure,
                    c.claimed_tx IS NULL AND c.ordered_at < now() - make_interval(days => ${REFUND_DUE_DAYS}) AS overdue
             FROM purchases p JOIN checkouts c ON c.id = p.checkout_id
@@ -271,8 +279,18 @@ export class Admin extends Context.Service<Admin, {
               ...(pending > 0 ? { refundPending: pending } : {}),
               ...(pending === 0 && r.settle_tx ? { refundTx: r.settle_tx.signature } : r.refund_tx ? { refundTx: r.refund_tx } : {}),
               ...(r.claimed_tx && r.claimed_at
-                ? { claimed: { tx: r.claimed_tx, at: new Date(r.claimed_at).toISOString(), by: r.claimed_by ?? "", ...(r.unsure ? { unsure: true } : {}) } }
+                ? {
+                  claimed: {
+                    tx: r.claimed_tx,
+                    at: new Date(r.claimed_at).toISOString(),
+                    by: r.claimed_by ?? "",
+                    ...(r.unsure ? { unsure: true } : {}),
+                    ...(r.refund_short ? { short: Number(r.refund_short) } : {})
+                  }
+                }
                 : {}),
+              bitrefillRefunded: r.bitrefill ? refundWord(r.bitrefill) : "unknown",
+              ...(r.bitrefill ? { paymentSeen: paymentSeen(r.bitrefill, r.pay_tx.signature) } : {}),
               overdue: r.overdue === true
             })
           })
@@ -292,10 +310,13 @@ export class Admin extends Context.Service<Admin, {
           pay_amount: string | number | null
           admit_tx: { signature: string } | null
           settle_tx: { signature: string } | null
+          ordered_at: Date | string | null
+          bitrefill: Kept | null
           updated_at: Date | string
         }>`
           SELECT p.id, p.checkout_id, p.account_id, p.voucher_name, p.package_value, p.currency, p.step, p.error, c.attempts, p.created_at, p.updated_at,
-                 p.requested_mode, p.admitted, p.reference_price, p.draw, p.invoice_id, c.pay_tx, c.pay_amount, p.admit_tx, p.settle_tx
+                 p.requested_mode, p.admitted, p.reference_price, p.draw, p.invoice_id, c.pay_tx, c.pay_amount, p.admit_tx, p.settle_tx,
+                 CASE WHEN c.pay_tx IS NOT NULL THEN c.ordered_at END AS ordered_at, c.bitrefill
           FROM purchases p JOIN checkouts c ON c.id = p.checkout_id
           ${id ? sql`WHERE p.id = ${id}` : accountId ? sql`WHERE p.account_id = ${accountId}` : sql``}
           ORDER BY p.created_at DESC LIMIT ${ADMIN_LIST_LIMIT}`.pipe(
@@ -325,6 +346,8 @@ export class Admin extends Context.Service<Admin, {
                 ...(r.admit_tx ? { admitTx: r.admit_tx.signature } : {}),
                 ...(r.settle_tx ? { settleTx: r.settle_tx.signature } : {}),
                 createdAt: new Date(r.created_at).toISOString(),
+                ...(r.ordered_at ? { paidAt: new Date(r.ordered_at).toISOString() } : {}),
+                ...(r.bitrefill ? { bitrefillTimes: bitrefillTimes(r.bitrefill) } : {}),
                 updatedAt: new Date(r.updated_at).toISOString()
               })
             })
@@ -523,7 +546,7 @@ export class Admin extends Context.Service<Admin, {
         Effect.gen(function*() {
           if (!isSignature(tx)) return yield* new AdminInvalid({ message: "That isn't a Solana transaction signature" })
           const [row] = yield* sql<{ invoice_id: string | null }>`
-            UPDATE checkouts SET claimed_tx = ${tx}, claimed_at = now(), claimed_by = ${by}, claimed_from = NULL
+            UPDATE checkouts SET claimed_tx = ${tx}, claimed_at = now(), claimed_by = ${by}, claimed_from = NULL, refund_short = NULL
             WHERE id = ${id} AND pay_tx IS NOT NULL AND EXISTS (SELECT 1 FROM purchases WHERE checkout_id = ${id} AND step = 'failed')
             RETURNING invoice_id`.pipe(Effect.orDie)
           if (!row) return yield* new NotFound()
@@ -535,7 +558,7 @@ export class Admin extends Context.Service<Admin, {
       const unclaimed = (id: string, by: string) =>
         Effect.gen(function*() {
           const [row] = yield* sql<{ invoice_id: string | null; tx: string }>`
-            UPDATE checkouts c SET not_refunds = array_append(c.not_refunds, o.claimed_tx), claimed_tx = NULL, claimed_at = NULL, claimed_by = NULL, claimed_from = NULL
+            UPDATE checkouts c SET not_refunds = array_append(c.not_refunds, o.claimed_tx), claimed_tx = NULL, claimed_at = NULL, claimed_by = NULL, claimed_from = NULL, refund_short = NULL
             FROM (SELECT id, claimed_tx FROM checkouts WHERE id = ${id} AND claimed_tx IS NOT NULL) o
             WHERE c.id = o.id
             RETURNING c.invoice_id, o.claimed_tx AS tx`.pipe(Effect.orDie)

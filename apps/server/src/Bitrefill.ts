@@ -135,16 +135,101 @@ const GuestPurchase = Schema.Struct({
 const OrderProduct = Schema.optional(Schema.Struct({ id: Schema.String, value: Schema.optional(Schema.Unknown) }))
 /** An order's Redemption Data: missing or null until it's delivered. One order's null must not fail its whole cart's read. */
 const RedemptionInfo = Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)))
-/** A guest invoice as get-invoice-by-id reads it back. */
+/** One of Bitrefill's times: an ISO string ("2026-11-28T19:49:07.691Z"), missing or null until it happens. */
+const Time = Schema.optional(Schema.NullOr(Schema.String))
+/** A guest invoice as get-invoice-by-id reads it back: an invoice on a customer's own Bitrefill account reads the same. */
 const GuestInvoice = Schema.Struct({
   invoice_status: Schema.String,
+  created_time: Time,
+  payment_detected_time: Time,
+  payment_confirmed_time: Time,
+  all_orders_delivered_time: Time,
+  /** The payment Bitrefill saw; an unpaid invoice has none. `price` is USD as text ("5.53"). */
+  detected_payment_info: Schema.optional(Schema.NullOr(Schema.Struct({
+    address: Schema.optional(Schema.NullOr(Schema.String)),
+    price: Schema.optional(Schema.Unknown),
+    status: Schema.optional(Schema.NullOr(Schema.String)),
+    incoming_tx_ids: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+    partial_payment: Schema.optional(Schema.Unknown)
+  }))),
   orders: Schema.Array(Schema.Struct({
     order_id: Schema.String,
     status: Schema.String,
     product: OrderProduct,
-    redemption_info: RedemptionInfo
+    redemption_info: RedemptionInfo,
+    delivered_time: Time,
+    /** `false` on every order so far; what a refunded one says is unknown, so it's read by `flag`. */
+    refunded: Schema.optional(Schema.Unknown),
+    gift_info: Schema.optional(Schema.NullOr(Schema.Struct({ recipient_email: Schema.optional(Schema.NullOr(Schema.String)) })))
   }))
 })
+
+/** What Bitrefill says about one of our invoices besides its codes. Times are Bitrefill's, as ISO. */
+export interface InvoiceFacts {
+  readonly status: string
+  readonly created?: string | undefined
+  readonly detected?: string | undefined
+  readonly confirmed?: string | undefined
+  readonly delivered?: string | undefined
+  /** The payment it saw: to where, how much (USD, "5.53"), its state, the transactions it counted, and whether it took it as partial. */
+  readonly payment?: {
+    readonly address?: string | undefined
+    readonly price?: string | undefined
+    readonly status?: string | undefined
+    readonly txIds: ReadonlyArray<string>
+    readonly partial: boolean
+  } | undefined
+  readonly orders: ReadonlyArray<{ readonly status: string; readonly delivered?: string | undefined; readonly refunded?: boolean | undefined }>
+  /** Each order's gift recipient (a guest's Checkout Email): to compare, never to keep. */
+  readonly recipients: ReadonlyArray<string>
+}
+
+/** A yes or no Bitrefill may write as a boolean, a number or a word; undefined when it's neither. */
+export const flag = (v: unknown): boolean | undefined =>
+  typeof v === "boolean"
+    ? v
+    : typeof v === "number"
+    ? v !== 0
+    : typeof v === "string"
+    ? /^(true|yes|1|refunded|full|partial)$/i.test(v.trim()) ? true : /^(false|no|0|none|)$/i.test(v.trim()) ? false : undefined
+    : undefined
+
+const when = (t: string | null | undefined) => (t && !Number.isNaN(Date.parse(t)) ? new Date(t).toISOString() : undefined)
+
+export const factsOf = (i: typeof GuestInvoice.Type): InvoiceFacts => {
+  const p = i.detected_payment_info
+  return {
+    status: i.invoice_status,
+    created: when(i.created_time),
+    detected: when(i.payment_detected_time),
+    confirmed: when(i.payment_confirmed_time),
+    delivered: when(i.all_orders_delivered_time),
+    payment: p
+      ? {
+        address: p.address ?? undefined,
+        price: typeof p.price === "string" || typeof p.price === "number" ? String(p.price) : undefined,
+        status: p.status ?? undefined,
+        txIds: p.incoming_tx_ids ?? [],
+        partial: flag(p.partial_payment) === true
+      }
+      : undefined,
+    orders: i.orders.map((o) => ({ status: o.status, delivered: when(o.delivered_time), refunded: flag(o.refunded) })),
+    recipients: i.orders.flatMap((o) => (o.gift_info?.recipient_email ? [o.gift_info.recipient_email] : []))
+  }
+}
+
+/** Bitrefill counted our payment, `signature`, on the invoice. */
+export const paymentSeen = (f: Pick<InvoiceFacts, "payment">, signature: string) => f.payment?.txIds.includes(signature) ?? false
+
+/**
+ * Bitrefill's word on refunding an invoice's failed orders (all its undelivered ones when the invoice itself failed):
+ * "yes" when it says each is refunded, "no" when it says one isn't, else "unknown".
+ */
+export const refundWord = (f: Pick<InvoiceFacts, "status" | "orders">): "yes" | "no" | "unknown" => {
+  const failed = f.orders.filter((o) => (GUEST_FAILED.test(f.status) ? o.status !== "delivered" : GUEST_FAILED.test(o.status)))
+  const said = failed.map((o) => (/^refunded$/i.test(o.status) ? true : o.refunded))
+  return failed.length === 0 ? "unknown" : said.every((r) => r === true) ? "yes" : said.some((r) => r === false) ? "no" : "unknown"
+}
 const Token = Schema.Struct({ access_token: Schema.String, expires_in: Schema.Number })
 /** USDC on Solana: the only coin a guest invoice is paid in (ADR-0015), from the Pay Wallet. */
 const SOLANA_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
@@ -447,10 +532,17 @@ export class Bitrefill extends Context.Service<Bitrefill, {
    */
   order(cards: ReadonlyArray<Card>, buyer?: Buyer): Effect.Effect<Order, BitrefillUnavailable>
   /**
-   * Polls an invoice for up to ~1 minute, until every card is delivered or failed, and says where each of `cards` is.
-   * Nothing settled yet is an error (unknown, not failed). A guest invoice needs its access token.
+   * Polls an invoice for up to ~1 minute, until every card is delivered or failed, and says where each of `cards` is,
+   * with what else Bitrefill said about it (a guest invoice only: one on our own account has no payment of ours).
+   * A guest invoice needs its access token.
    */
-  delivery(invoiceId: string, accessToken: string | undefined, cards: ReadonlyArray<Card>): Effect.Effect<ReadonlyArray<CardDelivery>, BitrefillUnavailable>
+  delivery(
+    invoiceId: string,
+    accessToken: string | undefined,
+    cards: ReadonlyArray<Card>
+  ): Effect.Effect<{ readonly cards: ReadonlyArray<CardDelivery>; readonly invoice?: InvoiceFacts | undefined }, BitrefillUnavailable>
+  /** Reads a guest invoice once: what Bitrefill says about it besides its codes. */
+  invoice(invoiceId: string, accessToken: string): Effect.Effect<InvoiceFacts, BitrefillUnavailable>
   /** Bitrefill's order limit with `inFlight` orders about to be placed (see orderRoom); undefined if its invoices can't be read. */
   orderLimit(inFlight: number): Effect.Effect<OrderRoom | undefined>
 }>()("luckout/Bitrefill") {
@@ -881,48 +973,53 @@ export class Bitrefill extends Context.Service<Bitrefill, {
        * ended without one), or still pending. Nothing settled at all is an unknown, tried again later.
        */
       const cardsIn = <O extends { readonly product?: { readonly id: string; readonly value?: unknown } | undefined; readonly redemption_info?: Redemption | null | undefined }>(
-        invoiceId: string,
         cards: ReadonlyArray<Card>,
         orders: ReadonlyArray<O>,
         failed: (o: O | undefined) => string | undefined,
-        orderId: (o: O) => string,
-        status: string
-      ): Effect.Effect<ReadonlyArray<CardDelivery>, BitrefillUnavailable> => {
-        const found = matchOrders(cards, orders).map((o): CardDelivery => {
+        orderId: (o: O) => string
+      ) =>
+        matchOrders(cards, orders).map((o): CardDelivery => {
           if (o?.redemption_info) return { _tag: "Delivered", orderId: orderId(o), redemption: o.redemption_info }
           const why = failed(o)
           return why ? { _tag: "Failed", reason: why } : { _tag: "Pending" }
         })
-        return found.every((d) => d._tag === "Pending")
-          ? Effect.fail(unavailable(`invoice ${invoiceId} is still ${status}`))
-          : Effect.succeed(found)
-      }
       const settled = (cards: ReadonlyArray<Card>, orders: ReadonlyArray<{ readonly product?: { readonly id: string; readonly value?: unknown } | undefined; readonly redemption_info?: Redemption | null | undefined; readonly status?: string }>, invoiceFailed: boolean) =>
         invoiceFailed || matchOrders(cards, orders).every((o) => !!o && (!!o.redemption_info || GUEST_FAILED.test(o.status ?? "")))
 
-      // A guest invoice is delivered once Bitrefill sees the Pay Wallet's payment, usually within a minute.
-      const guestDelivery = (invoiceId: string, accessToken: string, cards: ReadonlyArray<Card>) =>
+      // What an order's `refunded` says when it isn't false: never seen yet, so the first one is logged (not sensitive).
+      let refundedShown = false
+      const readGuest = (invoiceId: string, accessToken: string) =>
         Effect.andThen(pollSlot, asGuest("get-invoice-by-id", { invoice_id: invoiceId, invoice_access_token: accessToken }, GuestInvoice)).pipe(
           Effect.mapError((e) => (e instanceof BitrefillUnavailable ? e : unavailable(e.reason))),
           retry,
+          Effect.tap((i) => {
+            const o = i.orders.find((o) => o.refunded !== undefined && o.refunded !== false)
+            if (!o || refundedShown) return Effect.void
+            refundedShown = true
+            return Effect.logWarning(`Bitrefill's order "refunded" reads ${typeof o.refunded} ${JSON.stringify(o.refunded)} (order ${o.status}, invoice ${invoiceId})`)
+          })
+        )
+
+      // A guest invoice is delivered once Bitrefill sees the Pay Wallet's payment, usually within a minute.
+      const guestDelivery = (invoiceId: string, accessToken: string, cards: ReadonlyArray<Card>) =>
+        readGuest(invoiceId, accessToken).pipe(
           Effect.repeat({
             schedule: Schedule.spaced("5 seconds"),
             until: (i) => settled(cards, i.orders, GUEST_FAILED.test(i.invoice_status)),
             times: 12
           }),
-          Effect.flatMap((i) =>
-            cardsIn(
-              invoiceId,
+          Effect.map((i) => ({
+            cards: cardsIn(
               cards,
               i.orders,
               (o) =>
                 GUEST_FAILED.test(i.invoice_status) || GUEST_FAILED.test(o?.status ?? "")
                   ? `invoice ${invoiceId} is ${i.invoice_status}, order ${o?.status ?? "missing"}`
                   : undefined,
-              (o) => o.order_id,
-              i.invoice_status
-            )
-          )
+              (o) => o.order_id
+            ),
+            invoice: factsOf(i)
+          }))
         )
 
       const delivery = Effect.fn("Bitrefill.delivery")(function*(invoiceId: string, accessToken: string | undefined, cards: ReadonlyArray<Card>) {
@@ -935,18 +1032,19 @@ export class Bitrefill extends Context.Service<Bitrefill, {
             times: 60
           })
         )
-        return yield* cardsIn(
-          invoiceId,
-          cards,
-          invoice.orders,
-          () => (invoice.status === "all_error" ? `invoice ${invoiceId} is all_error` : undefined),
-          (o) => o.id,
-          invoice.status
-        )
+        return {
+          cards: cardsIn(
+            cards,
+            invoice.orders,
+            () => (invoice.status === "all_error" ? `invoice ${invoiceId} is all_error` : undefined),
+            (o) => o.id
+          )
+        }
       })
+      const invoice = (invoiceId: string, accessToken: string) => Effect.map(readGuest(invoiceId, accessToken), factsOf)
 
       const logo = (id: string) => logos.get(id) ?? {}
-      return Bitrefill.of({ guest, search, browse, popular, logo, voucher, order, delivery, orderLimit })
+      return Bitrefill.of({ guest, search, browse, popular, logo, voucher, order, delivery, invoice, orderLimit })
     })
   ).pipe(Layer.provide(FetchHttpClient.layer))
 }

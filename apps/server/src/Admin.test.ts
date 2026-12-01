@@ -210,6 +210,20 @@ test("each card we paid for and Bitrefill didn't deliver is listed with its cust
     ])
     assert.deepEqual([listed[0]!.invoiceId, listed[0]!.payTx, listed[0]!.amount, listed[0]!.advance, listed[0]!.claimed, listed[0]!.overdue], ["inv-9", sig(1), 10 * USDC, 7 * USDC, undefined, false])
     assert.ok(listed[0]!.paidAt)
+    assert.deepEqual([listed[0]!.bitrefillRefunded, listed[0]!.paymentSeen], ["unknown", undefined], "Bitrefill not read yet")
+
+    // Bitrefill's word, as Purchases and the Monitor keep it: it saw our payment, and refunded the failed orders.
+    const detected = "2026-12-01T10:00:05.000Z"
+    yield* sql`UPDATE checkouts SET bitrefill = ${
+      JSON.stringify({ status: "complete", detected, payment: { txIds: [sig(1)], partial: false }, orders: [{ status: "delivered" }, { status: "failed", refunded: true }, { status: "failed", refunded: true }] })
+    }::jsonb WHERE id = ${co!.id}`
+    const word = (yield* admin.overview).undelivered[0]!
+    assert.deepEqual([word.bitrefillRefunded, word.paymentSeen], ["yes", true])
+    const [bought] = yield* admin.purchases(undefined, "00000000-0000-4000-8000-0000000000a1")
+    assert.deepEqual([bought!.bitrefillTimes, !!bought!.paidAt], [{ detected }, true], "Bitrefill's times beside ours")
+    // A refund the server took short: its shortfall shows until an admin's own mark replaces it.
+    yield* sql`UPDATE checkouts SET claimed_tx = ${sig(4)}, claimed_at = now(), claimed_by = 'server', claimed_from = NULL, refund_short = 500000 WHERE id = ${co!.id}`
+    assert.equal((yield* admin.overview).undelivered[0]!.claimed?.short, 500_000)
 
     assert.equal((yield* admin.claimed(co!.id, "not a signature", "boss").pipe(Effect.flip))._tag, "AdminInvalid")
     assert.equal((yield* admin.claimed(unpaid!.id, sig(3), "boss").pipe(Effect.flip))._tag, "NotFound", "nothing we paid for")
@@ -217,6 +231,7 @@ test("each card we paid for and Bitrefill didn't deliver is listed with its cust
     const after = (yield* admin.overview).undelivered
     assert.deepEqual(after.map((u) => u.claimed?.tx), [sig(3), sig(3)])
     assert.equal(after[0]!.claimed?.by, "boss")
+    assert.equal(after[0]!.claimed?.short, undefined)
     assert.match(alerts.at(-1)!, /^boss marked Bitrefill's refund for invoice inv-9 \(checkout .*\) received: /)
   })))
 
