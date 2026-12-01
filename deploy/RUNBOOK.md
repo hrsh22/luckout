@@ -120,6 +120,14 @@ We paid the invoice and Bitrefill didn't deliver a card. Admin → Paying Bitref
 
 Any pending refund is paid on the next pass after the money lands, before anything else.
 
+## The verifier refused, or doesn't answer
+
+While the owner has named a verifier (ADR-0018), every settlement that confirms a card, and every payment that advances, waits for its signature.
+
+- **It refused:** the Worker's own alert, `⛔ Luckout verifier [...]: refused to sign a settle for Checkout <address> (invoice <id>): <reason>`, and the server's, `checkout <id>: the verifier refused its settlement (<reason>), so nothing was repaid. …`. The cards are `stuck` with `The verifier refused at confirm: …`. Check the invoice with Bitrefill and the payment on Solana Explorer: the payment must come from the Pay Wallet, name the Checkout, and pay at least what its delivered cards cost. If something is wrong, it's a break-in or a bug: pause the program and look before anything else. If the refusal is wrong, the owner removes the verifier in the Admin panel, you press **Retry now**, and once it has settled the owner names the verifier again.
+- **It refused an advance:** `checkout <id>: the verifier refused its payment's advance (<reason>), so nothing was paid; refunding it in full`. Nothing left the Pay Wallet or the Vault, and the customer has the full amount back. Look as above.
+- **It doesn't answer:** the checkout waits at `settle`, its error `the verifier didn't answer…` or `the verifier answered HTTP 503: <why>`, and the server tries again with the reconciler's backoff. Customers already see their codes. After 10 minutes the Monitor alerts `N checkout(s) have waited over 10 minutes to settle, …`. Look at `pnpm dlx wrangler@4.162.0 tail --env <environment>` in `apps/verifier`: Bitrefill's login (its client secret lapses after 90 days), the RPC, or Cloudflare. If it can't be fixed soon, the owner removes the verifier: the waiting settlements go through on the next try.
+
 ## The customer reclaimed after we delivered
 
 The alert `purchase <id> was delivered but closed onchain as Reclaimed; its voucher cost is ours` means we had the card's code, but the customer reclaimed it first: `settle` found it already reclaimed, or it was stuck (say, at `confirm`) and the server closed it as `failed` with the error `Reclaimed`. The customer has both the code and their money back, and the card's price is our loss. Nothing to fix in the database. It can only happen to a card left unconfirmed for 24 hours. To list them:

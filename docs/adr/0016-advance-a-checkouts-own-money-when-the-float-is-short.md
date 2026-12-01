@@ -9,6 +9,7 @@ ADR-0015 rejected "the program paying invoices straight from the Vault", because
 - **`advance`, signed by the operator,** sends part of one Checkout's own money from the Vault to the Pay Wallet, and records it on that Checkout and as a total on Config.
   - It is only ever that Checkout's money. A Checkout's advance never exceeds its Pending cards' Reference Prices.
   - It counts against the daily repay cap, as `settle`'s repayments do, and it fails when the cap has no room: unlike a repayment, nothing can wait as Proceeds instead. What stolen operator and Pay Wallet keys can move in a day stays what it was.
+  - **Amended by ADR-0018:** once the owner names a verifier, it also needs the verifier's signature, which it gives only when the same transaction pays exactly an unpaid invoice's price and names this Checkout.
   - It is refused while the program is paused.
 - **`settle` takes delivered cards from the advance first.** What a delivered card owes the Pay Wallet is covered by the Checkout's advance before anything is repaid, and only the rest counts against the cap.
 - **A failed or reclaimed card is still due its full Maximum Price.** What the Vault still holds for it goes to the Balance at once. The part of the advance the Checkout's remaining Pending cards no longer back has already paid Bitrefill, so it becomes a **pending refund**: an exact amount on that Checkout, totalled on Config.
@@ -22,7 +23,7 @@ ADR-0015 rejected "the program paying invoices straight from the Vault", because
 ## What the server does
 
 - **A Checkout is admitted when the float and the cap's room together cover it.** The free float is the Pay Wallet's USDC, less the pending refunds it owes and what Checkouts on their way are yet to pay. The cap's room is the daily repay cap, less what was repaid and advanced today. Past both, the Checkout waits uncharged as before, and the alert says the cap is why.
-- **The advance and the payment are one transaction.** At the `pay` step, the server works out what the float can't pay of this invoice and sends `advance` for exactly that, with the transfer to Bitrefill, signed by the operator and the Pay Wallet.
+- **The advance and the payment are one transaction.** At the `pay` step, the server works out what the float can't pay of this invoice and sends `advance` for exactly that, with the transfer to Bitrefill, signed by the operator and the Pay Wallet (and the verifier, once named: ADR-0018).
   - An order Bitrefill refuses is never paid, so it needs no advance.
   - No crash can leave a Checkout advanced and unpaid.
   - A payment the program or the token program refuses moves nothing, the advance included. The Checkout waits as `restock`, as before.

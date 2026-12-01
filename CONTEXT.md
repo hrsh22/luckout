@@ -88,6 +88,10 @@ _Avoid_: Loan, credit, prepayment
 The part of a failed or reclaimed card's Maximum Price that had been advanced and so already paid Bitrefill: recorded on its Checkout as owed to the customer, and paid into their Balance from the Pay Wallet as soon as it holds the money, before anything else it pays for (ADR-0016). The rest of the refund comes from the Vault at once.
 _Avoid_: Refund owed, IOU, Cashback
 
+**Verifier**:
+A key off our VM, in a Cloudflare Worker, that must also sign every settle that confirms a card and every Advance while the owner has named one. It signs only once it has read for itself, from Bitrefill and the chain, that the Pay Wallet paid that Checkout's invoice and Bitrefill delivered its cards (ADR-0018).
+_Avoid_: Oracle, auditor, co-signer service
+
 **Checkout Email**:
 The email a customer gives for their cards. Each guest order on Bitrefill carries it, so Bitrefill's limits (15 orders a day, $500 a day, $1,000 a month) count per customer, and Luckout counts them per card over the last 24 hours and 30 days; Bitrefill emails each card's code and receipt there, and Bitrefill can reach them about a bad code. A throwaway one is fine.
 _Avoid_: Login, account email

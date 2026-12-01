@@ -54,7 +54,7 @@ Balance, Spending Limits, Default Mode, Game Versions, Lucky Amount, Cashback Ca
 - **The float stays small.** It only covers Checkouts in flight for a few minutes: about $300–500, not a day of sales. A bigger Checkout advances what the float lacks (ADR-0016).
 - **A failed card's refund is claimed, as today.** The Pay Wallet paid for the card, and the program refunds the customer from the Vault. Bitrefill doesn't send a guest invoice's refund back by itself, so an alert names the invoice, and we claim the refund to the Pay Wallet.
 - **The shuttle's parts go.** The Treasury, Refills, the Base Wallet, the Base Float and Chain Signatures are no longer needed.
-- **A stolen operator key gets no more than today.** It can confirm cards that were never delivered, and the daily cap bounds what leaves.
+- **A stolen operator key gets no more than today.** It can confirm cards that were never delivered, and the daily cap bounds what leaves. **Amended by ADR-0018:** once the owner names a verifier, confirming a card also needs the verifier's signature, which it gives only for cards Bitrefill delivered on an invoice the Pay Wallet paid for that Checkout. The daily cap still bounds what leaves.
 - **Rejected: the program paying invoices straight from the Vault.** The money would leave before delivery, and a failed card would be refunded from the Vault before Bitrefill refunds us. That is the parked advance-against-collateral design. **Reversed for the shortfall only by ADR-0016:** a payment the float can't cover advances the rest from that Checkout's own money, and a failed card's advanced part is owed from the Pay Wallet.
 
 ## Privy is the only login
@@ -101,6 +101,7 @@ Balance, Spending Limits, Default Mode, Game Versions, Lucky Amount, Cashback Ca
 - **Pay Wallet:** on the VM, holding the USDC float.
 - **Owner and upgrade authority:** one key in our own wallet, kept off the VM. A Squads multisig with a time lock can take over later (above).
 - **Guardian:** on the operator's Mac, never on the VM. It can only pause.
+- **Verifier** (ADR-0018): in a Cloudflare Worker, never on the VM. It co-signs only what repays the Pay Wallet, once it has checked it.
 
 ## Upgrades in place
 

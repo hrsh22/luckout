@@ -1,0 +1,64 @@
+# Have a verifier off the VM co-sign what repays the Pay Wallet
+
+The program takes the operator's word on two things it can't check: that Bitrefill delivered a card (`settle` then repays the Pay Wallet from the Vault), and that an advance pays a real invoice (ADR-0016). The operator, the Pay Wallet and the fee payer are all keys on one VM. Someone who broke into it could admit Checkouts on customers' Balances, settle them as delivered and have the Vault pay the Pay Wallet, up to the daily repay cap, or settle real Checkouts without buying their cards.
+
+Customer signatures, a per-customer allowance for the bot and a limit on bursts were set aside: purchases come in bursts, and the Agent buys without a prompt. Instead, a **verifier**: a second key, off the VM, that must co-sign before money leaves the Vault for the Pay Wallet, and signs only what it has checked for itself.
+
+## What the program does
+
+- **The owner names it, changes it or removes it** (`set_verifier`), as with the guardian. The `VerifierSet` event records each change.
+- **While one is named,** a `settle` that confirms any card, and every `advance`, need its signature as well as the operator's. A `settle` that only fails cards, Reclaim, Draws, `pay_refund` and everything else don't: they send nothing to the Pay Wallet.
+- **With none, everything is as before.** That is the rollout path, and the way back if the verifier breaks: the owner removes it, in one wallet transaction.
+
+**Where its key lives.** Config's spare bytes are 16, and a key is 32.
+- Growing Config was rejected. It ends with the Game Versions list. A field put before the list moves it, so Config would need a new layout, and a rolled-back build would refuse Config and stop everything. A field put after the list moves with it, and an older build adding a Game Version would write over it.
+- So one spare byte of Config, `verifier_set`, says whether a verifier is named, and its key sits in an account of its own, `Verifier` (seed `verifier`). The owner's wallet pays its rent, about 0.0014 SOL, the first time.
+- **The server running now keeps working.** `settle` and `advance` take the verifier's account and signature as optional accounts at the end, which an older server may leave out altogether (Anchor's `allow-missing-optionals`). They are needed only once a verifier is named, so the program can go first.
+- **A rolled-back build keeps working too.** It reads the byte as spare and carries it through, and doesn't ask for the verifier, so it settles as before. No layout changes.
+
+## What the verifier checks
+
+A Cloudflare Worker (`apps/verifier`) holds the key, with its own copy of the secrets it needs. The server sends it each transaction to co-sign, with the invoice's id and access token. The Worker reads everything else for itself: the Checkout and Config from the chain, the invoice from Bitrefill, and the invoice's payment from the chain. It signs only:
+
+- **That exact transaction.** A legacy transaction to our program: compute settings, then the `settle` (and at most the Pay Wallet paying a pending refund of the same Checkout), or the `advance`, the opening of the invoice address's USDC account and the payment. The verifier is a read-only signer named only in the program's check of it, and never the fee payer, so its signature can't carry anywhere else.
+- **A `settle` that confirms cards** when:
+  - Bitrefill has delivered at least as many of the invoice's cards (not refunded) as the Checkout will have delivered;
+  - among the invoice's `incoming_tx_ids`, our Pay Wallet's USDC transfers to the invoice's address each name this Checkout; one naming another Checkout, or none, is refused;
+  - the Vault never sends the Pay Wallet more for the Checkout than those transfers paid: its delivered cards' Reference Prices, plus any advance or pending refund they don't take, within the price rule below.
+- **An `advance` with its payment** when the invoice is unpaid and wants USDC, and the payment goes to its address's USDC account, is exactly its `altBasePrice`, comes from the Pay Wallet and names the Checkout advanced. The advance is never more than the payment.
+
+**Every refusal** goes back to the server with its reason, and to the admins' Telegram chat from the Worker itself, so a server that was broken into can't hide it. The server's calls carry a shared token, which only keeps strangers out: the checks are what keep the money safe.
+
+**A payment names its Checkout.** Every payment, a float-only one too, puts the Checkout's address on its USDC transfer as one more read-only account, as Solana Pay's reference does. The token program passes over it. It costs 33 bytes and no compute, and it stays on the chain, so the Worker keeps no state. An invoice paid for one Checkout can never stand behind another.
+
+**The price rule.** Reference Prices and invoices match today: staging's paid invoices (2026-11-28) cost exactly their cards' Reference Prices, and the server never pays an invoice that costs more than them. An invoice can cost less when a card's price falls between its admission and its order, which is at most an hour for a Checkout that waited for the float. So the Vault may repay up to 2% more than was paid, and at least 5 cents more. That is the most a bad report can take from a payment, still within the daily repay cap.
+
+**Invoices on a customer's own Bitrefill account** are read as a guest's are: with the Worker's guest login and the invoice's access token, which the server forwards, as delivery reads them today (ADR-0012). No customer's Bitrefill login leaves the server. A forged answer is still impossible: the Worker asks Bitrefill itself, and a token for another invoice only shows that invoice, whose payment doesn't name this Checkout.
+
+**Its own Bitrefill client.** The Worker logs in with a guest client of its own, registered like the server's but for `client_credentials` only. The VM never holds its secret, nor the Worker the server's, and each lapses after 90 days on its own.
+
+## What the server does
+
+- **It asks the verifier** whenever the program names one, for each settle that confirms a card and each payment that advances. It checks the signature, then saves and sends the transaction as before. That adds about a second, before the Draw's 10-second wait (ADR-0017), which is unchanged.
+- **When the verifier is down or slow,** it asks twice more within seconds, then the checkout waits and the reconciler tries again with its backoff. The settlement waits, but codes still show as soon as Bitrefill delivers, and the float still pays the checkouts it covers. The Monitor tells the admins when a settlement has waited over 10 minutes.
+- **When it refuses,** the transaction is never sent as it is. A settlement's cards go `stuck`, and the admins hear at once. Retry now brings them back, for instance once the owner has removed a verifier that refused wrongly. A refused advance has paid nothing, so its checkout is refunded in full.
+- The server refuses to start if the verifier's key is among its own.
+
+## What it doesn't stop
+
+- A stolen VM can still spend customers' Balances on real cards of its choosing, since customers don't sign. The Vault repays only what the Pay Wallet paid Bitrefill for cards it delivered.
+- The count and the total of delivered cards are checked, not which card is which.
+- We trust Bitrefill's answers and our RPC's.
+
+## Later
+
+Moving the owner and the upgrade authority to a Squads multisig with a time lock (ADR-0015) is a separate production step. Until then, the owner's wallet alone names or removes the verifier.
+
+## Rollout
+
+1. **The program**, extended first and upgraded in place. Nothing changes until a verifier is named.
+2. **The server.** Its payments name their Checkouts from then on.
+3. **The Worker**, with its secrets, and the server's `VERIFIER_URL` and `VERIFIER_TOKEN`.
+4. **The owner names the verifier** in the Admin panel, once no Checkout paid before step 2 is still waiting to settle (its payment names no Checkout).
+
+**Amends** ADR-0015's "A stolen operator key gets no more than today" and ADR-0016's advance, which now also need the verifier once it's named. Accepted 2026-12-01.
