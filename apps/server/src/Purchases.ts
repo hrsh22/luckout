@@ -19,7 +19,7 @@ import { Cause, Config, Context, Deferred, Effect, Fiber, FiberSet, Layer, Optio
 import { SqlClient } from "effect/sql"
 import { createHmac, randomUUID } from "node:crypto"
 import { Alerts } from "./Alerts.ts"
-import { Bitrefill, type Card, MIN_PRICE, ORDER_LIMIT } from "./Bitrefill.ts"
+import { Bitrefill, type Card, type InvoiceFacts, MIN_PRICE, ORDER_LIMIT, paymentSeen } from "./Bitrefill.ts"
 import { Connect } from "./Connect.ts"
 import {
   type Card as ChainCard,
@@ -144,6 +144,8 @@ interface CheckoutRow {
   pay_to: string | null
   pay_amount: number | string | bigint | null
   pay_tx: Signed | null
+  /** When its payment landed (or, on our own Bitrefill account, its order went in). */
+  ordered_at: Date | string | null
   /** What its payment advanced from its own money in the Vault (ADR-0016), saved with the payment. */
   advance: number | string | bigint | null
   /** Its Checkout account's number and address, saved with the admission that takes them. */
@@ -314,6 +316,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const RECLAIM_MARGIN_MS = 60 * 60 * 1000
 /** A checkout that waited longer than this for money is re-priced before it's admitted. */
 const REPRICE_AFTER_MS = 10 * 60 * 1000
+/** Bitrefill usually sees our payment within seconds; not this long after it landed, the admins hear of it. */
+const UNSEEN_AFTER_MS = 5 * 60 * 1000
 const time = (v: Date | string) => new Date(v).getTime()
 /** When the contract admitted (and so charged) a checkout's cards; its creation for one saved without it. */
 const admittedAt = (co: CheckoutRow, cards: ReadonlyArray<Row>) => {
@@ -751,6 +755,33 @@ export class Purchases extends Context.Service<Purchases, {
           return moved
         })
 
+      /**
+       * What Bitrefill says about a checkout's invoice, read with its delivery: kept for the admin panel (without emails),
+       * and said once to the admins when something's off: it hasn't seen our payment UNSEEN_AFTER_MS after it landed, it
+       * took the payment as partial, or a guest's card is addressed to another email than the checkout's.
+       */
+      const heard = (co: CheckoutRow, invoice: InvoiceFacts) =>
+        Effect.gen(function*() {
+          const { recipients, ...kept } = invoice
+          yield* sql`UPDATE checkouts SET bitrefill = ${JSON.stringify(kept)}::jsonb WHERE id = ${co.id}`.pipe(Effect.orDie)
+          const once = (what: string, text: string) =>
+            sql`UPDATE checkouts SET bitrefill_said = array_append(bitrefill_said, ${what})
+                WHERE id = ${co.id} AND NOT (${what} = ANY(bitrefill_said)) RETURNING id`.pipe(
+              Effect.orDie,
+              Effect.flatMap((r) => (r.length > 0 ? alerts.admin(text) : Effect.void))
+            )
+          const what = `checkout ${co.id}: invoice ${co.invoice_id}`
+          const paid = co.pay_tx?.signature
+          if (paid && co.ordered_at && Date.now() - time(co.ordered_at) > UNSEEN_AFTER_MS && !paymentSeen(invoice, paid)) {
+            yield* once("unseen", `${what}: Bitrefill hasn't seen our payment ${paid}, ${Math.round((Date.now() - time(co.ordered_at)) / 60_000)} minutes after it landed. Ask Bitrefill support (deploy/RUNBOOK.md).`)
+          }
+          if (invoice.payment?.partial) yield* once("partial", `${what}: Bitrefill took our payment as partial. Ask Bitrefill support (deploy/RUNBOOK.md).`)
+          // Emails are kept lower-case: a guest's card went to the email the checkout was placed under (its key) or another.
+          if (co.buyer === "guest" && co.email_key && recipients.some((r) => emailKey(r.trim().toLowerCase()) !== co.email_key)) {
+            yield* once("recipient", `${what}: a card is addressed to another email than the checkout's. Ask Bitrefill support (deploy/RUNBOOK.md).`)
+          }
+        })
+
       /** One step forward. Returns false when the checkout is finished or must wait. */
       const step = (co: CheckoutRow, resumed: boolean): Effect.Effect<boolean, Unknown> =>
         Effect.gen(function*() {
@@ -973,7 +1004,8 @@ export class Purchases extends Context.Service<Purchases, {
               // ordered for keep its id), so each is matched to its own order. Asked about alone, a card still on its
               // way would be matched to the first order for the same card and amount: another copy's, already delivered.
               const invoiced = all.filter((c) => c.invoice_id === co.invoice_id)
-              const found = yield* bitrefill.delivery(co.invoice_id!, token, cardsOf(invoiced))
+              const { cards: found, invoice } = yield* bitrefill.delivery(co.invoice_id!, token, cardsOf(invoiced))
+              if (invoice) yield* heard(co, invoice)
               const each: Array<readonly [Row, Record<string, unknown> & { step: Step }]> = []
               const undelivered: Array<string> = []
               const blank: Array<string> = []

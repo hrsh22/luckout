@@ -50,9 +50,9 @@ test("another deployment's database, or NEAR's, is refused before any migration 
   assert.deepEqual(await startOn("0030", { network: "mainnet", contract: "app.luckout.near" }), { started: false, last: 29, codes: "telegram_link_codes" })
   assert.deepEqual(await startOn("0030", { network: "testnet" }), { started: false, last: 29, codes: "telegram_link_codes" }, "one from before it recorded its contract")
   // Staging's database, one migration behind: refused as it stands.
-  assert.deepEqual(await startOn("0037", { cluster: "mainnet", program: STAGING }), { started: false, last: 36, codes: null })
+  assert.deepEqual(await startOn("0038", { cluster: "mainnet", program: STAGING }), { started: false, last: 37, codes: null })
   // This deployment's own, one migration behind: migrated.
-  assert.deepEqual(await startOn("0037", { cluster: "mainnet", program: PRODUCTION }), { started: true, last: 37, codes: null })
+  assert.deepEqual(await startOn("0038", { cluster: "mainnet", program: PRODUCTION }), { started: true, last: 38, codes: null })
 })
 
 test("a Draw kept before its proof link named its Checkout gets its Checkout's address", async () => {

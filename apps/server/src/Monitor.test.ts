@@ -5,12 +5,14 @@ import { SqlClient } from "effect/sql"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { Alerts } from "./Alerts.ts"
+import { Bitrefill, type InvoiceFacts } from "./Bitrefill.ts"
 import { DbMemory } from "./Db.ts"
-import { COSIGN_ALERT, LOW_LINES, Monitor, refundReminders, refundWatch, secretWarning } from "./Monitor.ts"
+import { COSIGN_ALERT, invoiceWord, LOW_LINES, Monitor, refundReminders, refundWatch, secretWarning } from "./Monitor.ts"
 import { decodeAccount, encode } from "./Program.ts"
+import { sealWith } from "./Seal.ts"
 import { CHECKOUT_OPEN_STEPS, OPEN_STEPS } from "./Purchases.ts"
 import { Chain, Solana, SolanaUnavailable } from "./Solana.ts"
-import { paidCheckout, sendUsdc, solanaLayer, solanaWorld, type SolanaWorld, usdcWallet } from "./testing.ts"
+import { fakeBitrefill, paidCheckout, sendUsdc, solanaLayer, solanaWorld, type SolanaWorld, usdcWallet } from "./testing.ts"
 
 // The Monitor on an in-memory database and the real program on LiteSVM. Its first round runs as soon as its layer is
 // built: seed the database, build it, read the alerts.
@@ -62,6 +64,7 @@ const monitorWith = (world: SolanaWorld, alerts: Array<string>, chain: Chain["Se
     cosigns
       ? Layer.effect(Solana, Effect.map(Solana, (s) => Solana.of({ ...s, cosignsToday: Effect.succeed(cosigns) }))).pipe(Layer.provide(solanaLayer({ ...world, chain })))
       : solanaLayer({ ...world, chain }),
+    Layer.succeed(Bitrefill, fakeBitrefill()),
     Layer.succeed(Alerts, Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(t)), customer: () => Effect.succeed(true) }))
   )))
 
@@ -410,4 +413,93 @@ test("a refund still missing 3 days after we paid is said once, with what to ask
     alerts[0],
     `Bitrefill's refund for invoice inv-late (checkout ${r.late.id}) hasn't reached the Pay Wallet 3 days after we paid: $15.00, our payment ${r.late.payment}. Ask Bitrefill support for it (deploy/RUNBOOK.md). Said again in a week if it still hasn't come.`
   )
+})
+
+// Bitrefill's own word on a refund (invoiceWord): its invoice read with the refund watch, its guest token sealed as
+// Purchases keeps it.
+const KEY = "22".repeat(32)
+/** Bitrefill answers each invoice with `word` for its one failed order; `reads` counts what it was asked. */
+const saying = (word: () => boolean | "down", reads: Array<string>) =>
+  <A, E, R>(body: Effect.Effect<A, E, R>) =>
+    body.pipe(
+      Effect.provide(Layer.succeed(Bitrefill, fakeBitrefill({
+        invoice: (id, token) =>
+          Effect.suspend(() => {
+            reads.push(`${id}:${token}`)
+            const w = word()
+            return w === "down"
+              ? Effect.die("Bitrefill is down")
+              : Effect.succeed<InvoiceFacts>({ status: "complete", orders: [{ status: "failed", refunded: w }], recipients: ["alice@example.com"] })
+          })
+      }))),
+      Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: { REDEMPTION_KEY: KEY } })))
+    )
+const withToken = (id: string) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) => sql`UPDATE checkouts SET invoice_token = ${sealWith(Buffer.from(KEY, "hex"), `invoice:${id}`, `token-${id.slice(0, 4)}`)} WHERE id = ${id}`)
+
+test("once Bitrefill says it refunded an invoice, a refund a little short of what it owes is taken, its shortfall recorded and said; not before, nor far short", async () => {
+  const { world, alerts, run } = refundWorld()
+  const bitrefill = usdcWallet(world, 10n * USDC)
+  const reads: Array<string> = []
+  let refunded: boolean | "down" = false
+  const r = await run(saying(() => refunded, reads)(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const co = yield* paidCheckout(world, { invoice: "inv-s", payTo: bitrefill, amount: 10n * USDC, cards: [["failed", 10n * USDC]] })
+    yield* withToken(co.id)
+    const row = () => sql<{ bitrefill: InvoiceFacts; refunded: boolean; claimed_tx: string | null; refund_short: string | null }>`
+      SELECT bitrefill, bitrefill_refunded_at IS NOT NULL AS refunded, claimed_tx, refund_short::text FROM checkouts WHERE id = ${co.id}`.pipe(Effect.map((r) => r[0]!))
+    // $7.99 then $9.50 land while Bitrefill still says no: neither is the $10 owed. Once it says yes, $7.99 is still too
+    // far short (under 80%), and $9.50 is taken.
+    sendUsdc(world, bitrefill, world.payWalletUsdc, 7_990_000n)
+    world.warp(1)
+    // The owner tops the float up with $9: within 80% of what's owed, but a transfer the owner signed is never a refund.
+    sendUsdc(world, { key: world.owner, usdc: world.tokenAccount(world.owner.publicKey, 9n * USDC) }, world.payWalletUsdc, 9n * USDC)
+    world.warp(1)
+    sendUsdc(world, bitrefill, world.payWalletUsdc, 9_500_000n)
+    yield* invoiceWord
+    yield* refundWatch
+    const before = yield* row()
+    refunded = "down"
+    yield* invoiceWord
+    refunded = true
+    yield* invoiceWord
+    yield* refundWatch
+    return { co, before, after: yield* row() }
+  })))
+  assert.equal(r.before.claimed_tx, null)
+  assert.equal(r.before.refunded, false)
+  assert.deepEqual(r.before.bitrefill, { status: "complete", orders: [{ status: "failed", refunded: false }] }, "kept, without the recipients")
+  assert.deepEqual(reads, Array(3).fill(`inv-s:token-${r.co.id.slice(0, 4)}`), "read with its own token on each pass, one it couldn't read logged")
+  assert.equal(r.after.refunded, true)
+  assert.equal(r.after.refund_short, "500000", "the $9.50 from Bitrefill, not the owner's $9")
+  assert.ok(r.after.claimed_tx)
+  assert.match(
+    alerts.at(-1)!,
+    /^Bitrefill's refund for invoice inv-s \(checkout \S+\) reached the Pay Wallet: \$9\.50 \(\$0\.50 short of the \$10\.00 owed: Bitrefill says it refunded, so the rest is taken as its fee\) from the address we paid/
+  )
+})
+
+test("a day after Bitrefill said it refunded with nothing matching here, the admins hear once that it went elsewhere; then weekly", async () => {
+  const { world, alerts, run } = refundWorld()
+  const r = await run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const co = yield* paidCheckout(world, { invoice: "inv-e", payTo: usdcWallet(world), amount: 12n * USDC, cards: [["failed", 12n * USDC]], hoursAgo: 30 })
+    yield* sql`UPDATE checkouts SET bitrefill_refunded_at = now() - interval '23 hours' WHERE id = ${co.id}`
+    yield* refundReminders
+    const early = alerts.length
+    yield* sql`UPDATE checkouts SET bitrefill_refunded_at = now() - interval '25 hours' WHERE id = ${co.id}`
+    yield* refundReminders
+    yield* refundReminders
+    const once = alerts.length
+    // Past the 3 days, the weekly reminder carries on from it.
+    yield* sql`UPDATE checkouts SET ordered_at = now() - interval '4 days', refund_reminded_at = now() - interval '8 days' WHERE id = ${co.id}`
+    yield* refundReminders
+    return { co, early, once }
+  }))
+  assert.deepEqual([r.early, r.once, alerts.length], [0, 1, 2])
+  assert.equal(
+    alerts[0],
+    `Bitrefill says it refunded invoice inv-e (checkout ${r.co.id}), but nothing matching has reached the Pay Wallet in a day: $12.00 owed, our payment ${r.co.payment}. The refund went somewhere else: ask Bitrefill support where, naming the invoice (deploy/RUNBOOK.md). Said again in a week if it still hasn't come.`
+  )
+  assert.equal(alerts[1], alerts[0])
 })

@@ -4,7 +4,24 @@ import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { Bitrefill, GUEST_POLL_GAP_MS, isTestMerchant, matchOrders, nextGuestPoll, NO_SUCH_VOUCHER, ORDER_LIMIT, orderRoom, pickPopular, popularBrands, readableText, regionsFor, usdToMicro } from "./Bitrefill.ts"
+import {
+  Bitrefill,
+  flag,
+  GUEST_POLL_GAP_MS,
+  isTestMerchant,
+  matchOrders,
+  nextGuestPoll,
+  NO_SUCH_VOUCHER,
+  ORDER_LIMIT,
+  orderRoom,
+  paymentSeen,
+  pickPopular,
+  popularBrands,
+  readableText,
+  refundWord,
+  regionsFor,
+  usdToMicro
+} from "./Bitrefill.ts"
 import { DbMemory } from "./Db.ts"
 
 test("USD strings convert to micro-USDC exactly", () => {
@@ -45,7 +62,7 @@ const liveBuy = { skip: !process.env.BITREFILL_LIVE_BUY && "set BITREFILL_LIVE_B
 test("test card is delivered with Redemption Data", liveBuy, async () => {
   const d = await run((b) =>
     Effect.flatMap(b.order([{ id: "test-gift-card-code", value: "10" }]), (o) =>
-      o._tag === "Ordered" ? b.delivery(o.invoiceId, undefined, [{ id: "test-gift-card-code", value: "10" }]) : Effect.die("reason" in o ? o.reason : o._tag)))
+      o._tag === "Ordered" ? b.delivery(o.invoiceId, undefined, [{ id: "test-gift-card-code", value: "10" }]) : Effect.die("reason" in o ? o.reason : o._tag))).then((r) => r.cards)
   assert.equal(d[0]!._tag, "Delivered")
   assert.ok(d[0]!._tag === "Delivered" && typeof d[0]!.redemption.code === "string")
 })
@@ -639,7 +656,7 @@ test("each card's code is matched to its own order: by product and amount, in ca
   // Bitrefill lists them in cart order; here they come back shuffled, and one was refunded.
   const found = await withGuestBitrefill(
     () => toolResult({ invoice_status: "complete", orders: [order("amazon-fresh-india", "50", "AMZ"), order("swiggy-money-india", "50", "SW1"), order("swiggy-money-india", "50", undefined, "refunded")] }),
-    () => run((b) => b.delivery("inv-1", "token-1", cards), guestEnv)
+    () => run((b) => Effect.map(b.delivery("inv-1", "token-1", cards), (r) => r.cards), guestEnv)
   )
   assert.deepEqual(found.map((d) => (d._tag === "Delivered" ? d.redemption.code : d._tag)), ["SW1", "AMZ", "Failed"])
   // An order that names no product (REST) is taken by its place.
@@ -667,9 +684,61 @@ test("an order whose Redemption Data is null doesn't hold up the codes of the re
           { order_id: "o-3", status: "delivered", product: { id: "netflix-us", value: "25" }, redemption_info: { code: "NFX" } }
         ]
       }),
-    () => run((b) => b.delivery("inv-1", "token-1", cards), guestEnv)
+    () => run((b) => Effect.map(b.delivery("inv-1", "token-1", cards), (r) => r.cards), guestEnv)
   )
   assert.deepEqual(found.map((d) => (d._tag === "Delivered" ? d.redemption.code : d._tag)), ["AMZ", "Failed", "NFX"])
+})
+
+test("an invoice's lookup is read for its times, the payment Bitrefill saw, and each order's state, refund and recipient", async () => {
+  // As the live guest lookup answers for a paid, delivered invoice (2026-12-01), less what we never read.
+  const pay = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"
+  const facts = await withGuestBitrefill(
+    () =>
+      toolResult({
+        invoice_id: "inv-1",
+        invoice_status: "complete",
+        orders_delivery_status: "all_delivered",
+        created_time: "2026-11-28T19:49:04.191Z",
+        all_orders_delivered_time: "2026-11-28T19:49:09.991Z",
+        payment_detected_time: "2026-11-28T19:49:09.791Z",
+        payment_confirmed_time: "2026-11-28T19:49:09.891Z",
+        detected_payment_info: { method: "usdc_solana", address: pay, currency: "USDC", price: "5.53", status: "complete", incoming_tx_ids: ["sig-1"], partial_payment: false },
+        orders: [{
+          order_id: "o-1",
+          status: "delivered",
+          product: { id: "amazon-us", value: "10" },
+          delivered_time: "2026-11-28T19:49:09.991Z",
+          refunded: false,
+          is_gift: true,
+          gift_info: { gift_id: "g", recipient_email: "alice@example.com", recipient_name: "alice", sender_name: "Luckout" },
+          redemption_info: { code: "ABC" }
+        }]
+      }),
+    () => run((b) => b.invoice("inv-1", "token-1"), guestEnv)
+  )
+  assert.deepEqual(facts, {
+    status: "complete",
+    created: "2026-11-28T19:49:04.191Z",
+    detected: "2026-11-28T19:49:09.791Z",
+    confirmed: "2026-11-28T19:49:09.891Z",
+    delivered: "2026-11-28T19:49:09.991Z",
+    payment: { address: pay, price: "5.53", status: "complete", txIds: ["sig-1"], partial: false },
+    orders: [{ status: "delivered", delivered: "2026-11-28T19:49:09.991Z", refunded: false }],
+    recipients: ["alice@example.com"]
+  })
+  assert.equal(paymentSeen(facts, "sig-1"), true)
+  assert.equal(paymentSeen(facts, "sig-2"), false)
+  assert.equal(paymentSeen({ payment: undefined }, "sig-1"), false, "an unpaid invoice has seen nothing")
+
+  // Bitrefill's word on refunding the failed orders; how it writes a refund is unknown yet, so any yes or no counts.
+  assert.deepEqual([true, 1, "true", "Yes", false, 0, "no", "", null, undefined, {}].map(flag), [true, true, true, true, false, false, false, false, undefined, undefined, undefined])
+  const word = (status: string, ...orders: Array<[string, boolean?]>) => refundWord({ status, orders: orders.map(([status, refunded]) => ({ status, refunded })) })
+  assert.equal(word("complete", ["delivered", false], ["failed", true]), "yes", "only the failed order counts")
+  assert.equal(word("complete", ["failed", true], ["error", false]), "no")
+  assert.equal(word("complete", ["failed"]), "unknown")
+  assert.equal(word("complete", ["refunded"]), "yes", "an order whose status says so")
+  assert.equal(word("complete", ["delivered", false]), "unknown", "nothing failed")
+  assert.equal(word("error", ["created", true], ["delivered", false]), "yes", "a failed invoice: every undelivered order")
 })
 
 test("a guest invoice is refused unless it asks for USDC on Solana, to a well-formed address, a usable amount", async () => {
@@ -752,7 +821,7 @@ test("delivery polls from every guest purchase share one pace, leaving the login
     },
     () => run((b) => Effect.all([b.delivery("inv-1", "token-1", [{ id: "amazon-us", value: "10" }]), b.delivery("inv-2", "token-2", [{ id: "amazon-us", value: "10" }])], { concurrency: 2 }), guestEnv)
   )
-  assert.deepEqual(delivered.map((d) => d[0]!._tag), ["Delivered", "Delivered"])
+  assert.deepEqual(delivered.map((d) => d.cards[0]!._tag), ["Delivered", "Delivered"])
   assert.equal(polled.length, 2)
   assert.ok(polled[1]! - polled[0]! >= GUEST_POLL_GAP_MS - 100, `polled ${polled[1]! - polled[0]!} ms apart`)
 })

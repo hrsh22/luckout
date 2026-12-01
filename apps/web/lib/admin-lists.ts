@@ -19,3 +19,18 @@ export const heldByAll = (users: ReadonlyArray<{ readonly balance?: number | und
   micro: users.reduce((sum, u) => sum + (u.balance ?? 0), 0),
   partial: users.some((u) => u.balance === undefined)
 })
+
+/**
+ * A purchase's times, ours and Bitrefill's, in seconds after it was created, so the admin sees whose time a slow card
+ * spent: "Bitrefill invoice 0.8 s · we paid 4.2 s · Bitrefill saw it 6.0 s · confirmed 6.1 s · delivered 6.2 s".
+ */
+export const timeline = (p: {
+  readonly createdAt: string
+  readonly paidAt?: string | undefined
+  readonly bitrefillTimes?: { readonly created?: string | undefined; readonly detected?: string | undefined; readonly confirmed?: string | undefined; readonly delivered?: string | undefined } | undefined
+}) => {
+  const t = p.bitrefillTimes ?? {}
+  const from = Date.parse(p.createdAt)
+  const steps: Array<[string, string | undefined]> = [["Bitrefill invoice", t.created], ["we paid", p.paidAt], ["Bitrefill saw it", t.detected], ["confirmed", t.confirmed], ["delivered", t.delivered]]
+  return steps.flatMap(([label, at]) => (at ? [`${label} ${((Date.parse(at) - from) / 1000).toFixed(1)} s`] : [])).join(" · ")
+}

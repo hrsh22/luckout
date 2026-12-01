@@ -6,7 +6,7 @@ import { shortAccount } from "@/components/avatar"
 import { SignInCard } from "@/components/sign-in-card"
 import { NoPage } from "@/components/site-chrome"
 import { Button } from "@/components/ui/button"
-import { heldByAll, purchaseIdIn } from "@/lib/admin-lists"
+import { heldByAll, purchaseIdIn, timeline } from "@/lib/admin-lists"
 import { errorMessage, failure } from "@/lib/api"
 import { explorer } from "@/lib/chain"
 import { dollars, limitsText, usd, usdDown, usdUp } from "@/lib/format"
@@ -158,6 +158,7 @@ function PurchaseRow({ p }: { p: AdminPurchase }) {
               p.admitTx !== undefined && ["Admit tx", <Ext key="x" href={explorer(p.admitTx)}>{p.admitTx.slice(0, 12)}…</Ext>],
               p.settleTx !== undefined && ["Settle tx", <Ext key="s" href={explorer(p.settleTx)}>{p.settleTx.slice(0, 12)}…</Ext>],
               ["Created", new Date(p.createdAt).toLocaleString()],
+              timeline(p) !== "" && ["Timing", timeline(p)],
               ["Updated", new Date(p.updatedAt).toLocaleString()]
             ]}
           />
