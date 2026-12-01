@@ -279,6 +279,8 @@ test("an advance is refused unless its payment is exactly the invoice's, to its 
 
 const env: Env = {
   PROGRAM_ID: PROGRAM,
+  BITREFILL_CLIENT_NAME: "Luckout verifier (test)",
+  BITREFILL: { get: async () => null, put: async () => undefined },
   VERIFIER_SECRET_KEY: base58.encode(verifier.secretKey),
   VERIFIER_TOKEN: "s3cret",
   SOLANA_RPC_URL: "https://rpc.invalid",

@@ -1,4 +1,4 @@
-import { ConfigProvider, Context, Effect, Layer, Schedule } from "effect"
+import { Config, ConfigProvider, Context, Effect, Layer, Option, Schedule } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
@@ -23,6 +23,14 @@ import {
   usdToMicro
 } from "./Bitrefill.ts"
 import { DbMemory } from "./Db.ts"
+import { GuestClient } from "./GuestClient.ts"
+import { alertsInto, fakeGuestClient } from "./testing.ts"
+
+/** Bitrefill's layer, with a guest client exactly when the env names one; its login is faked, so nothing real is registered. */
+const bitrefillLayer = Layer.unwrap(Effect.map(Config.option(Config.String("BITREFILL_CLIENT_ID")), (id) =>
+  Bitrefill.layer.pipe(Layer.provide(Layer.succeed(GuestClient, fakeGuestClient(Option.isSome(id) ? [{ id: id.value, secret: "secret", expiresAt: 0 }] : []))))))
+/** Bitrefill's layer on our real GuestClient, for a test of its login: the env must keep it from renewing (an expiry of 0). */
+const withRealLogin = Bitrefill.layer.pipe(Layer.provide(GuestClient.layer.pipe(Layer.provide(alertsInto()))))
 
 test("USD strings convert to micro-USDC exactly", () => {
   assert.equal(usdToMicro("5.53"), 5_530_000)
@@ -48,9 +56,9 @@ test("Bitrefill's 15 orders are counted over a rolling 24 hours, and the next on
 // Live calls, only when asked for (pnpm --filter @luckout/server test:live). Test products are free; real
 // ones are only priced, never bought.
 const live = { skip: !(process.env.LIVE_TESTS && process.env.BITREFILL_API_KEY) && "set LIVE_TESTS=1 with BITREFILL_API_KEY to call Bitrefill" }
-const run = <A, E>(f: (b: Bitrefill["Service"]) => Effect.Effect<A, E>, env: Record<string, string> = {}) =>
+const run = <A, E>(f: (b: Bitrefill["Service"]) => Effect.Effect<A, E>, env: Record<string, string> = {}, layer = bitrefillLayer) =>
   Effect.runPromise(Bitrefill.use(f).pipe(
-    Effect.provide(Bitrefill.layer),
+    Effect.provide(layer),
     Effect.provide(DbMemory),
     // The client otherwise keeps the first fetch it saw; tests swap in their own fakes.
     Effect.provideService(FetchHttpClient.Fetch, (input, init) => globalThis.fetch(input, init)),
@@ -172,7 +180,7 @@ const fakeCatalog = (pages: Record<number, ReadonlyArray<object>>) => {
 const mainnetKey = ConfigProvider.layer(ConfigProvider.fromEnv({ env: { SOLANA_CLUSTER: "mainnet", BITREFILL_API_KEY: "test-key" } }))
 /** A Bitrefill layer on `db`'s database, once its catalog copy is there (the first one is copied in the background). */
 const loaded = Effect.gen(function*() {
-  const b = Context.get(yield* Layer.build(Bitrefill.layer), Bitrefill)
+  const b = Context.get(yield* Layer.build(bitrefillLayer), Bitrefill)
   yield* b.browse({}).pipe(Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 100 }))
   return b
 })
@@ -201,7 +209,7 @@ test("browsing is answered from our catalog copy: only cards we can deliver, fil
         // A restart begins with the saved copy, even while Bitrefill doesn't answer.
         fake.restore()
         globalThis.fetch = (async () => new Response("", { status: 500 })) as typeof fetch
-        const restarted = yield* Effect.scoped(Effect.flatMap(Layer.build(Bitrefill.layer), (ctx) => Context.get(ctx, Bitrefill).browse({ country: "IN" })))
+        const restarted = yield* Effect.scoped(Effect.flatMap(Layer.build(bitrefillLayer), (ctx) => Context.get(ctx, Bitrefill).browse({ country: "IN" })))
         return { ...first, restarted }
       }).pipe(Effect.provide(DbMemory), Effect.provideService(FetchHttpClient.Fetch, (input, init) => globalThis.fetch(input, init)), Effect.provide(mainnetKey))
     )
@@ -343,7 +351,7 @@ test("a logo colour saved before the check existed is dropped when the server st
       const saved = [card("card-1", "logos/one", "url(https://tracker.example/pixel.png)"), card("card-2", "logos/two", "#0A0B0C")]
       yield* sql`INSERT INTO settings (key, value, updated_by) VALUES ('catalog', ${JSON.stringify(saved)}::jsonb, 'server')`
       // Testnet never copies the catalog, so what `logo` answers is exactly what was saved.
-      const b = Context.get(yield* Layer.build(Bitrefill.layer), Bitrefill)
+      const b = Context.get(yield* Layer.build(bitrefillLayer), Bitrefill)
       return [b.logo("card-1"), b.logo("card-2")]
     }).pipe(
       Effect.scoped,
@@ -452,7 +460,7 @@ test("prices on pages and in quotes: fresh while lookups are free, the last one 
         const sql = yield* SqlClient.SqlClient
         const copy = ["amazon-us", "phone-pin", ...cards].map((id) => ({ id, name: id, country_code: "US", currency: "USD" }))
         yield* sql`INSERT INTO settings (key, value, updated_by) VALUES ('catalog', ${JSON.stringify(copy)}::jsonb, 'server')`
-        const b = Context.get(yield* Layer.build(Bitrefill.layer), Bitrefill)
+        const b = Context.get(yield* Layer.build(bitrefillLayer), Bitrefill)
         const usd = (v: { packages: ReadonlyArray<{ priceMicroUsdc: number }> }) => v.packages[0]?.priceMicroUsdc
         // The card's page; a quote (what the customer confirms) asks without options, as Purchases does; then Buy.
         const page = (id: string) => b.voucher(id, { page: true }).pipe(Effect.map(usd))
@@ -550,7 +558,7 @@ test("a mistyped card Bitrefill said it doesn't have answers 404 again unasked, 
       Effect.gen(function*() {
         const sql = yield* SqlClient.SqlClient
         yield* sql`INSERT INTO settings (key, value, updated_by) VALUES ('catalog', ${JSON.stringify([{ id: "amazon-us", name: "Amazon", country_code: "US", currency: "USD" }])}::jsonb, 'server')`
-        const b = Context.get(yield* Layer.build(Bitrefill.layer), Bitrefill)
+        const b = Context.get(yield* Layer.build(bitrefillLayer), Bitrefill)
         const refused = (id: string) => b.voucher(id, { page: true }).pipe(Effect.flip, Effect.map((e) => e.message))
         const typo = yield* refused("amazn-us")
         yield* refused("made-up-0")
@@ -599,7 +607,7 @@ test("lookups never pass their budget in any 60 seconds, and Bitrefill's own lim
   try {
     const r = await Effect.runPromise(
       Effect.gen(function*() {
-        const b = Context.get(yield* Layer.build(Bitrefill.layer), Bitrefill)
+        const b = Context.get(yield* Layer.build(bitrefillLayer), Bitrefill)
         const loads = (ids: ReadonlyArray<string>) =>
           Effect.map(Effect.forEach(ids, (id) => Effect.option(b.voucher(id, { page: true }))), (got) => got.filter((o) => o._tag === "Some").length)
         yield* loads(["card-0"])
@@ -795,7 +803,7 @@ test("a guest login Bitrefill stops taking (401) is renewed once and the call ma
         refuseAll = true
         const refused = yield* b.order([{ id: "amazon-us", value: "10" }], { email: "alice@example.com" })
         return { renewed, refused, triesAfter: used.length - usedBefore }
-      }), guestEnv)
+      }), { ...guestEnv, BITREFILL_CLIENT_SECRET_EXPIRES_AT: "0" }, withRealLogin)
     assert.equal(r.renewed._tag, "Invoiced")
     assert.deepEqual(used.slice(0, 2), ["login-1", "login-2"], "the same call, once more, on a fresh login")
     assert.equal(r.refused._tag, "Refused")

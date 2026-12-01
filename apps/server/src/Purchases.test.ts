@@ -10,6 +10,7 @@ import { test } from "node:test"
 import { Alerts } from "./Alerts.ts"
 import { Bitrefill, type CardDelivery, type InvoiceFacts, matchOrders, type Order } from "./Bitrefill.ts"
 import { Connect } from "./Connect.ts"
+import { GuestClient } from "./GuestClient.ts"
 import { DbMemory } from "./Db.ts"
 import {
   base58,
@@ -27,7 +28,7 @@ import {
 import { GAVE_UP_AT, guestLimitRefusal, Purchases, retryPurchase } from "./Purchases.ts"
 import { Sales } from "./Sales.ts"
 import { Chain, type Cosigner, type Outcome, type Refused, type Signed, type SignerName, Solana, SolanaUnavailable } from "./Solana.ts"
-import { fakeBitrefill, fakeBitrefillOAuth, solanaLayer, solanaWorld, type SolanaWorld } from "./testing.ts"
+import { fakeBitrefill, fakeBitrefillOAuth, fakeGuestClient, solanaLayer, solanaWorld, type SolanaWorld } from "./testing.ts"
 import { Verifier, VerifierRefused, VerifierUnavailable } from "./Verifier.ts"
 
 // The purchase workflow end to end on an in-memory database and the real program on LiteSVM (MagicBlock's VRF program
@@ -320,6 +321,7 @@ const world = (opts: {
     Layer.provide(Layer.mergeAll(
       solana,
       Layer.succeed(Bitrefill, bitrefill),
+      Layer.succeed(GuestClient, fakeGuestClient()),
       Layer.succeed(Verifier, verifier),
       Layer.succeed(Sales, Sales.of({ status: Effect.sync(() => shop), setOpen: () => Effect.die("not used") })),
       Layer.succeed(Alerts, Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(t)), customer: (_, t) => Effect.sync(() => (notices.push(t), telegramDown-- <= 0)) }))

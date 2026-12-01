@@ -73,3 +73,5 @@ Moving the owner and the upgrade authority to a Squads multisig with a time lock
 4. **The owner names the verifier** in the Admin panel, once no Checkout paid before step 2 is still waiting to settle (its payment names no Checkout).
 
 **Amends** ADR-0015's "A stolen operator key gets no more than today" and ADR-0016's advance, which now also need the verifier once it's named. Accepted 2026-12-01.
+
+**Amended 2026-12-01 (its Bitrefill client renews itself).** The Worker keeps its one guest client in Workers KV, seeded from its secrets while KV is empty. A daily Cron Trigger registers a new one once 14 days or less are left, checks that it logs in, then keeps it. A login Bitrefill refuses (`invalid_client`) does the same at once, at most once an hour. It tells the admins' chat of each renewal and each failure. An invoice made under any client stays readable with another's login, so a renewal on either side breaks nothing.

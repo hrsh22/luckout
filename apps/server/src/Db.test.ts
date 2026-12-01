@@ -50,9 +50,9 @@ test("another deployment's database, or NEAR's, is refused before any migration 
   assert.deepEqual(await startOn("0030", { network: "mainnet", contract: "app.luckout.near" }), { started: false, last: 29, codes: "telegram_link_codes" })
   assert.deepEqual(await startOn("0030", { network: "testnet" }), { started: false, last: 29, codes: "telegram_link_codes" }, "one from before it recorded its contract")
   // Staging's database, one migration behind: refused as it stands.
-  assert.deepEqual(await startOn("0038", { cluster: "mainnet", program: STAGING }), { started: false, last: 37, codes: null })
+  assert.deepEqual(await startOn("0039", { cluster: "mainnet", program: STAGING }), { started: false, last: 38, codes: null })
   // This deployment's own, one migration behind: migrated.
-  assert.deepEqual(await startOn("0038", { cluster: "mainnet", program: PRODUCTION }), { started: true, last: 38, codes: null })
+  assert.deepEqual(await startOn("0039", { cluster: "mainnet", program: PRODUCTION }), { started: true, last: 39, codes: null })
 })
 
 test("a Draw kept before its proof link named its Checkout gets its Checkout's address", async () => {
@@ -104,4 +104,24 @@ test("every purchase made before carts becomes a checkout of its own, under its 
   assert.deepEqual(rows.map((r) => [r.step, r.card_step]), [["delivery", "delivery"], ["done", "settled"], ["settle", "confirm"]])
   assert.deepEqual([rows[0]!.pay_amount, rows[0]!.pay_tx, rows[0]!.invoice_token, rows[0]!.attempts], ["10000000", { hash: "0xpay" }, "sealed", 3])
   assert.deepEqual(rows[2]!.settle_tx, { hash: "t" }, "a confirmation in flight resumes as the checkout's settlement")
+})
+
+test("Bitrefill Connections made before they recorded their client are taken as made under the .env's client", async () => {
+  const { PGlite } = await import("@electric-sql/pglite")
+  const { PgliteClient } = await import("@effect/sql-pglite")
+  const { Migrator, SqlClient } = await import("effect/sql")
+  const { migrationSteps } = await import("./Db.ts")
+  const pg = await PGlite.create()
+  const rows = await Effect.runPromise(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* Migrator.make({})({ loader: Migrator.fromRecord(Object.fromEntries(Object.entries(migrationSteps).filter(([name]) => name < "0039"))) })
+    yield* sql`INSERT INTO bitrefill_connections (account_id, tokens, access_expires_at) VALUES ('alice', 'sealed', now())`
+    yield* Migrator.make({})({ loader: Migrator.fromRecord(migrationSteps) })
+    return yield* sql<{ client_id: string | null }>`SELECT client_id FROM bitrefill_connections`
+  }).pipe(
+    Effect.provide(PgliteClient.layer({ liveClient: pg })),
+    Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: { BITREFILL_CLIENT_ID: "seed-client" } })))
+  ))
+  await pg.close()
+  assert.deepEqual(rows.map((r) => r.client_id), ["seed-client"])
 })
