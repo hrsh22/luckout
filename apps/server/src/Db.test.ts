@@ -50,9 +50,29 @@ test("another deployment's database, or NEAR's, is refused before any migration 
   assert.deepEqual(await startOn("0030", { network: "mainnet", contract: "app.luckout.near" }), { started: false, last: 29, codes: "telegram_link_codes" })
   assert.deepEqual(await startOn("0030", { network: "testnet" }), { started: false, last: 29, codes: "telegram_link_codes" }, "one from before it recorded its contract")
   // Staging's database, one migration behind: refused as it stands.
-  assert.deepEqual(await startOn("0038", { cluster: "mainnet", program: STAGING }), { started: false, last: 36, codes: null })
+  assert.deepEqual(await startOn("0038", { cluster: "mainnet", program: STAGING }), { started: false, last: 37, codes: null })
   // This deployment's own, one migration behind: migrated.
   assert.deepEqual(await startOn("0038", { cluster: "mainnet", program: PRODUCTION }), { started: true, last: 38, codes: null })
+})
+
+test("a Draw kept before its proof link named its Checkout gets its Checkout's address", async () => {
+  const { PGlite } = await import("@electric-sql/pglite")
+  const { PgliteClient } = await import("@effect/sql-pglite")
+  const { Migrator, SqlClient } = await import("effect/sql")
+  const { migrationSteps } = await import("./Db.ts")
+  const pg = await PGlite.create()
+  const draws = await Effect.runPromise(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* Migrator.make({})({ loader: Migrator.fromRecord(Object.fromEntries(Object.entries(migrationSteps).filter(([name]) => name < "0037"))) })
+    yield* sql`INSERT INTO checkouts (id, account_id, step, address) VALUES ('00000000-0000-0000-0000-0000000000c1', 'w', 'done', 'Addr1')`
+    yield* sql`INSERT INTO purchases (id, account_id, idempotency_key, voucher_id, voucher_name, package_value, reference_price, step, checkout_id, position, draw)
+               VALUES ('00000000-0000-0000-0000-0000000000a1', 'w', 'k1', 'v', 'Card', '10', 1, 'settled', '00000000-0000-0000-0000-0000000000c1', 0, '{"finish":"tx1"}'),
+                      ('00000000-0000-0000-0000-0000000000a2', 'w', 'k2', 'v', 'Card', '10', 1, 'settled', '00000000-0000-0000-0000-0000000000c1', 1, '{"cashback":"0"}')`
+    yield* Migrator.make({})({ loader: Migrator.fromRecord(migrationSteps) })
+    return (yield* sql<{ draw: Record<string, string> }>`SELECT draw FROM purchases ORDER BY id`).map((r) => r.draw)
+  }).pipe(Effect.provide(PgliteClient.layer({ liveClient: pg }))))
+  await pg.close()
+  assert.deepEqual(draws, [{ finish: "tx1", checkout: "Addr1" }, { cashback: "0" }], "only a Draw with a proof link")
 })
 
 test("every purchase made before carts becomes a checkout of its own, under its own id, with its invoice and payment", async () => {

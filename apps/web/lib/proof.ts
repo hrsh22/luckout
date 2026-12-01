@@ -17,6 +17,9 @@ export const loadProof = (signature: string): Promise<DrawProof> =>
     throw isNotFound(e) ? new NotOnChain("No Draw in this transaction") : e
   })
 
-/** The card a Draw Proof link names (`?card=`), or the transaction's first Draw. */
-export const pickDraw = (proof: DrawProof, card: number | undefined) =>
-  proof.draws.find((d) => d.card === card) ?? (card === undefined ? proof.draws[0] : undefined)
+/**
+ * The card a Draw Proof link names (`?checkout=&card=`, drawProofPath), or the transaction's first Draw. One transaction
+ * may finish several Checkouts' Draws, each numbering its cards from 0.
+ */
+export const pickDraw = (proof: DrawProof, checkout: string | undefined, card: number | undefined) =>
+  proof.draws.find((d) => (checkout === undefined || d.checkout === checkout) && (card === undefined || d.card === card))

@@ -514,7 +514,7 @@ test("no Buy button for cards Bitrefill would refuse for their Checkout Email", 
   model.close()
   assert.equal(turn.offer, undefined, "the tap would only be refused")
   const refusal = String(model.seen[1]!.messages.at(-1)!.content)
-  assert.match(refusal, /15 cards a day per email.*10 in the last 24 hours.*at most 5/, "the server's own refusal (Purchases.guestLimitRefusal)")
+  assert.match(refusal, /15 cards a day per email; this cart would go over it/, "the server's own refusal (Purchases.guestLimitRefusal)")
   assert.match(refusal, /connect their own Bitrefill account at https:\/\/luckout\.test\/wallet/, "and how to raise the limits")
 })
 

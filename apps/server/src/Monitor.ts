@@ -21,6 +21,11 @@ export const LOW_LINES = {
   /** The Pay Wallet's float pays Bitrefill until `settle` repays it, and advances cover what it lacks: about a busy hour of cards. */
   float: 100_000_000n * PERCENT / 100n
 } as const
+/**
+ * Customer transactions the fee payer pays for in a UTC day, across every account, before the owner hears of it: far
+ * above real use. Each account has its own limit (SOLANA_DAILY_COSIGNS); many new accounts at once can still add up.
+ */
+export const COSIGN_ALERT = 2_000
 const solText = (lamports: bigint) => `${Number(lamports) / 1e9} SOL`
 /**
  * A low-balance alert is said when an account drops under its line, then once a day while it stays there. When each
@@ -310,6 +315,17 @@ export const Monitor = Layer.effectDiscard(
       )
     })
 
+    const cosigns = Effect.gen(function*() {
+      const today = yield* solana.cosignsToday
+      const total = today.reduce((sum, [, n]) => sum + n, 0)
+      const [busiest, most] = today.reduce<readonly [string, number]>((a, b) => (b[1] > a[1] ? b : a), ["", 0])
+      yield* low(
+        "cosigns",
+        total >= COSIGN_ALERT,
+        `the fee payer has paid for ${total} customer transactions today (UTC) across ${today.length} accounts, the most (${most}) for ${busiest}; that's unusual: check those accounts`
+      )
+    })
+
     // The Vault must hold at least what the program owes: customers' Balances, the reserve, the Proceeds, and what open
     // Checkouts debited and haven't paid out, less what they advanced to the Pay Wallet (ADR-0016; refunds owed for those
     // are the Pay Wallet's to pay). Below it, customers' money is gone (a bug or an attack). Balances aren't
@@ -359,6 +375,7 @@ export const Monitor = Layer.effectDiscard(
     const check = Effect.all([
       section("purchases", purchases),
       section("gas", gas),
+      section("cosigns", cosigns),
       section("solvency", solvency),
       section("draws", draws),
       // Bitrefill's word first, so a refund it says it made is matched on this same pass.

@@ -8,8 +8,8 @@ import { Cluster } from "./Solana.ts"
 
 // On mainnet, cards are bought as a guest through Bitrefill's MCP endpoint with the customer's Checkout
 // Email, or on their own Bitrefill account once they've connected it (Connect.ts), and each invoice is paid
-// in USDC on Solana (`usdc_solana`) from our Pay Wallet (ADR-0015). The API key only reads:
-// the catalog, logos and prices. Devnet and a local validator buy Bitrefill's free test cards on REST with its
+// in USDC on Solana (`usdc_solana`) from our Pay Wallet (ADR-0015). The API key only reads: a copy of
+// the catalog twice a day, which answers browsing, search, the popular cards and logos, and prices. Devnet and a local validator buy Bitrefill's free test cards on REST with its
 // own account, since a guest can't buy those; a mainnet server doesn't start without a guest client (main.ts).
 
 const Product = Schema.Struct({
@@ -28,6 +28,33 @@ const Product = Schema.Struct({
   logo_background: Schema.optional(Schema.String),
   packages: Schema.optional(Schema.Array(Schema.Struct({ value: Schema.String, amount: Schema.optional(Schema.Number) })))
 })
+
+/** A card as our catalog copy keeps it: what browsing, search and the popular cards show. */
+const Listed = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  country_code: Schema.String,
+  country_name: Schema.optional(Schema.String),
+  currency: Schema.String,
+  base_name: Schema.optional(Schema.String),
+  categories: Schema.optional(Schema.Array(Schema.String)),
+  image: Schema.optional(Schema.String),
+  logo_background: Schema.optional(Schema.String)
+})
+type Listed = typeof Listed.Type
+const listedOf = (p: typeof Product.Type): Listed => ({
+  id: p.id,
+  name: p.name,
+  country_code: p.country_code,
+  ...(p.country_name ? { country_name: p.country_name } : {}),
+  currency: p.currency,
+  ...(p.base_name ? { base_name: p.base_name } : {}),
+  ...(p.categories ? { categories: p.categories } : {}),
+  ...(p.image ? { image: p.image } : {}),
+  ...(p.logo_background ? { logo_background: p.logo_background } : {})
+})
+/** Lowercase letters and digits, words split by single spaces: "Amazon.de" and "amazon de" read alike. */
+const searchable = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
 
 const McpProduct = Schema.Struct({
   id: Schema.String,
@@ -349,7 +376,7 @@ const refusal = (e: unknown) =>
 // MCP allows 30 calls a minute per key. A mainnet server needs a guest client to start (main.ts), so there the key
 // makes only these price lookups (drop that check and the key buys too, and these numbers need another look): orders
 // and delivery polls use the guest login or the customer's own Bitrefill login, each with its own limit. The catalog
-// is read over REST, which we don't count here: the documented 30 is MCP's (docs/research/bitrefill-funding.md).
+// copy is read over REST twice a day (COPY_PAGE_GAP), which isn't counted here: the documented 30 is MCP's.
 // Lookups take at most 27 a minute, leaving 3 spare.
 // A purchase's price check may use 24, browsing (catalog pages, quotes) at most 16, so browsing can never starve a
 // purchase. Of browsing's 16, refreshing a price we could already show stops while 6 are left, kept for cards never
@@ -412,9 +439,16 @@ export const regionsFor = (country: string) => [country, ...(EU_MEMBERS.has(coun
 
 /** "All" is every gift card: these plus the rest, but not phone credit (pin, refill, data), which would fill the first pages. */
 const ALL_GIFT_CARDS = [...Object.values(CATEGORY_MAP).flat(), "pets", "pharmacy", "payment-cards"]
-/** Bitrefill's page size, and the fewest cards a catalog page tries to return after filtering. */
+/** Bitrefill's page size. */
 const PAGE = 50
-const MIN_PAGE_ITEMS = 12
+/**
+ * Between two pages of the catalog copy: about 40 a minute, under Bitrefill's 60 a minute and 1,000 an hour for its
+ * product list, so the copy of about 100 pages takes under 3 minutes.
+ */
+const COPY_PAGE_GAP = "1500 millis"
+/** Cards on one page of browsing, and the most one search returns. */
+const BROWSE_PAGE = 48
+const SEARCH_LIMIT = 50
 
 /**
  * The brands customers look for first, most wanted first. Bitrefill has no popularity data, so this list
@@ -651,9 +685,9 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         ...(p.logo_background && HEX_COLOUR.test(p.logo_background) ? { background: p.logo_background } : {})
       })
 
-      /** Cards a listing showed or Bitrefill priced since the server started: real, whether or not our catalog copy has them yet. */
+      /** Cards Bitrefill priced (or a testnet search showed) since the server started: real, whether or not our catalog copy has them yet. */
       const listed = new Set<string>()
-      const summary = (p: typeof Product.Type) => {
+      const summary = (p: Listed) => {
         listed.add(p.id)
         return new VoucherSummary({
           id: p.id,
@@ -664,85 +698,90 @@ export class Bitrefill extends Context.Service<Bitrefill, {
           ...images(p)
         })
       }
-      // On testnet only test products can be bought, so nothing else is offered (web or bot).
-      const offered = (p: typeof Product.Type) => (testnet ? p.id.startsWith("test-") : sellable(p))
 
-      const search = Effect.fn("Bitrefill.search")(function*(q: string) {
-        // Nothing typed finds nothing: Bitrefill refuses an empty search, which would read as an outage.
-        if (!q.trim()) return []
-        const products = yield* get("/products/search", Schema.Array(Product), { q, include_test_products: String(testnet) })
-        return products.filter(offered).map(summary)
-      })
-
-      const browsePage = Effect.fn("Bitrefill.browse")(function*(opts: BrowseOptions) {
-        const q = opts.q?.trim()
-        // A country shows the cards that work there (regionsFor); nothing else is assumed.
-        const regions = opts.country ? regionsFor(opts.country) : undefined
-        const inCountry = (p: typeof Product.Type) => !regions || regions.includes(p.country_code)
-        const cats = opts.category ? CATEGORY_MAP[opts.category] : undefined
-        const inCategory = (p: typeof Product.Type) => !cats || (p.categories ?? []).some((c) => cats.includes(c))
-        // Testnet sells only a handful of test cards: one search finds them all.
-        if (testnet) return new CatalogPage({ items: (yield* search(q || "test")) })
-        const items: Array<VoucherSummary> = []
-        let start = opts.start ?? 0
-        let next: number | undefined
-        // Filtering drops top-ups, so a thin page is topped up from the next one or two.
-        for (let i = 0; i < 3 && items.length < MIN_PAGE_ITEMS; i++) {
-          const params: Record<string, string> = { start: String(start), limit: String(PAGE) }
-          const products = yield* (q
-            ? get("/products/search", Schema.Array(Product), { ...params, q })
-            : get("/products", Schema.Array(Product), {
-              ...params,
-              ...(regions ? { country: regions.join(",") } : {}),
-              category: (cats ?? ALL_GIFT_CARDS).join(",")
-            }))
-          // Search can't filter by country or category itself, so those are applied here.
-          items.push(...products.filter((p) => offered(p) && inCountry(p) && inCategory(p)).map(summary))
-          next = products.length === PAGE ? start + PAGE : undefined
-          if (next === undefined) break
-          start = next
-        }
-        return new CatalogPage({ items, ...(next !== undefined ? { next } : {}) })
-      })
-      // Pages are cached for 10 minutes: browsing must not use up Bitrefill's product quota.
-      const browseCache = yield* Cache.makeWith((key: string) => browsePage(JSON.parse(key) as BrowseOptions), {
-        capacity: 500,
-        timeToLive: (exit) => (Exit.isSuccess(exit) ? "10 minutes" : "10 seconds")
-      })
-      const browse = (opts: BrowseOptions) =>
-        Cache.get(browseCache, JSON.stringify({ q: opts.q?.trim().toLowerCase() || undefined, country: opts.country, category: opts.category, start: opts.start ?? 0 }))
-
-      // Popular cards come from our own copy of the gift-card catalog (about 100 pages), refreshed twice a
-      // day instead of read on every visit. Testnet sells only test cards, so it has none. What the copy gives
-      // is saved with the settings too, so a restart (every deploy) starts with it instead of waiting for the next copy.
-      const Brands = Schema.Array(Schema.Array(Product))
-      let brands: ReadonlyArray<ReadonlyArray<typeof Product.Type>> = yield* readSetting("popular_brands", Brands, [])
+      // Our own copy of the gift-card catalog (about 100 pages), refreshed twice a day. Browsing, search, the popular
+      // cards and logos are all answered from it, so no visitor's request reaches Bitrefill's product list, whose limits
+      // (60 a minute, 1,000 an hour) every visitor would otherwise share. It's saved with the settings too, so a restart
+      // (every deploy) starts with it instead of waiting for the next copy. Testnet sells only test cards, so it has none.
+      // ponytail: a card Bitrefill adds shows in browsing and search only after the next copy (its own page loads at once).
+      const Catalog = Schema.Array(Listed)
+      let catalog: ReadonlyArray<Listed> = []
+      /** What a search matches for each card of the copy, in the same order: its name, brand, id and country, each word after a space. */
+      let texts: ReadonlyArray<string> = []
+      let brands: ReadonlyArray<ReadonlyArray<Listed>> = []
       /** Each card's logo, from the same copy: Bitrefill's price lookup (MCP) has none. */
-      const Logos = Schema.Record(Schema.String, Schema.Struct({ image: Schema.optionalKey(Schema.String), background: Schema.optionalKey(Schema.String) }))
-      // Saved logos pass the same check as fresh ones: a colour saved before the check existed isn't trusted either.
-      let logos = new Map<string, ReturnType<typeof images>>(
-        Object.entries(yield* readSetting("card_logos", Logos, {})).map(([id, l]) => [id, images({ image: l.image, logo_background: l.background })])
-      )
+      let logos = new Map<string, ReturnType<typeof images>>()
+      const keep = (cards: ReadonlyArray<Listed>) => {
+        catalog = cards
+        texts = cards.map((c) => ` ${searchable(`${c.name} ${c.base_name ?? ""} ${c.id} ${c.country_name ?? ""}`)}`)
+        brands = popularBrands(cards)
+        // A saved copy passes the same check as a fresh one: a colour saved before the check existed isn't trusted either.
+        logos = new Map(cards.map((c) => [c.id, images(c)]))
+      }
+      keep(yield* readSetting("catalog", Catalog, []))
       const copyCatalog = Effect.gen(function*() {
-        const cards: Array<typeof Product.Type> = []
+        const cards: Array<Listed> = []
         for (let start = 0;; start += PAGE) {
+          if (start > 0) yield* Effect.sleep(COPY_PAGE_GAP)
           const page = yield* get("/products", Schema.Array(Product), { start: String(start), limit: String(PAGE), category: ALL_GIFT_CARDS.join(",") })
-          cards.push(...page.filter(sellable))
+          cards.push(...page.filter(sellable).map(listedOf))
           if (page.length < PAGE) break
         }
-        brands = popularBrands(cards)
-        logos = new Map(cards.map((c) => [c.id, images(c)]))
-        yield* writeSetting("popular_brands", Brands, brands, "server")
-        yield* writeSetting("card_logos", Logos, Object.fromEntries(logos), "server")
+        keep(cards)
+        yield* writeSetting("catalog", Catalog, cards, "server")
       })
       if (!testnet && Option.isSome(apiKey)) {
         yield* copyCatalog.pipe(
-          Effect.tapCause((cause) => Effect.logWarning("copying Bitrefill's catalog for popular cards failed", cause)),
+          Effect.tapCause((cause) => Effect.logWarning("copying Bitrefill's catalog failed", cause)),
           Effect.retry({ schedule: Schedule.spaced("5 minutes") }),
           Effect.repeat(Schedule.spaced("12 hours")),
           Effect.forkScoped
         )
       }
+
+      /**
+       * The copy's cards that `keeps`, and, when `q` is given, have a word starting with each word of it ("swig" finds
+       * Swiggy; "amazon de" finds Amazon.de, not Prime Video): those whose brand starts with a word typed first.
+       */
+      const fromCopy = (q: string | undefined, keeps: (c: Listed) => boolean) =>
+        Effect.suspend(() => {
+          if (catalog.length === 0) {
+            return Effect.fail(new BitrefillUnavailable({
+              message: Option.isNone(apiKey) ? "BITREFILL_API_KEY is not set" : "The shop is still loading its cards. Try again in a minute."
+            }))
+          }
+          const typed = searchable(q ?? "")
+          const words = typed.split(" ").filter(Boolean)
+          const found = catalog.filter((c, i) => keeps(c) && words.every((w) => texts[i]!.includes(` ${w}`)))
+          if (words.length === 0) return Effect.succeed(found)
+          const first = (c: Listed) => words.some((w) => searchable(c.base_name ?? c.name).startsWith(w))
+          return Effect.succeed([...found.filter(first), ...found.filter((c) => !first(c))])
+        })
+
+      const search = Effect.fn("Bitrefill.search")(function*(q: string) {
+        // Nothing typed finds nothing.
+        if (!q.trim()) return []
+        // Testnet sells only Bitrefill's test cards, which its own search finds.
+        if (testnet) {
+          const products = yield* get("/products/search", Schema.Array(Product), { q, include_test_products: "true" })
+          return products.filter((p) => p.id.startsWith("test-")).map(summary)
+        }
+        return (yield* fromCopy(q, () => true)).slice(0, SEARCH_LIMIT).map(summary)
+      })
+
+      const browse = Effect.fn("Bitrefill.browse")(function*(opts: BrowseOptions) {
+        const q = opts.q?.trim()
+        // Testnet sells only a handful of test cards: one search finds them all.
+        if (testnet) return new CatalogPage({ items: yield* search(q || "test") })
+        // A country shows the cards that work there (regionsFor); nothing else is assumed.
+        const regions = opts.country ? regionsFor(opts.country) : undefined
+        const cats = opts.category ? CATEGORY_MAP[opts.category] : undefined
+        const cards = yield* fromCopy(q, (c) => (!regions || regions.includes(c.country_code)) && (!cats || (c.categories ?? []).some((x) => cats.includes(x))))
+        const start = Math.max(0, Math.floor(opts.start ?? 0)) || 0
+        const next = start + BROWSE_PAGE
+        return new CatalogPage({ items: cards.slice(start, next).map(summary), ...(next < cards.length ? { next } : {}) })
+      })
+
       const popular = (country?: string, category?: Category) => Effect.sync(() => pickPopular(brands, country, category).map(summary))
 
       // The last 60 seconds' lookups, oldest first: at most 27, so no 60 seconds ever hold more.
@@ -788,8 +827,8 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         )
 
       /**
-       * Whether a listing knows the card: our catalog copy has it, or a search or catalog page showed it. Before the
-       * first copy, every card counts. Only a card newer than the copy and unseen since the server started doesn't.
+       * Whether a listing knows the card: our catalog copy has it, or Bitrefill priced it since the server started. Before
+       * the first copy, every card counts. Only a card newer than the copy and unpriced since the server started doesn't.
        */
       const isListed = (id: string) => logos.size === 0 || logos.has(id) || listed.has(id)
       /** A card's last price while it's under an hour old: one a page or quote could still show. */

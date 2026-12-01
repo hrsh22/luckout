@@ -173,8 +173,8 @@ export const SystemHandlers = HttpApiBuilder.group(Api, "system", (handlers) =>
         Effect.gen(function*() {
           if (!isSignature(params.signature)) return yield* new NotFound()
           const all = yield* proof(params.signature)
-          if (query.card === undefined) return all
-          const draws = all.draws.filter((d) => d.card === query.card)
+          if (query.checkout === undefined && query.card === undefined) return all
+          const draws = all.draws.filter((d) => (query.checkout === undefined || d.checkout === query.checkout) && (query.card === undefined || d.card === query.card))
           return draws.length > 0 ? new DrawProof({ ...all, draws }) : yield* new NotFound()
         }).pipe(Effect.catchTag("SolanaUnavailable", (e) => Effect.flatMap(chainUnavailable(e), Effect.fail))),
       attestation: () => telegram.attestation
@@ -264,12 +264,13 @@ const DepositsHandlers = HttpApiBuilder.group(Api, "deposits", (handlers) =>
       approval: ({ payload }) =>
         CurrentAccount.use((a) => deposits.approval(a.accountId, payload.mode)).pipe(Effect.map((p) => new PreparedTransaction(p)), Effect.mapError(invalid)),
       submit: ({ payload }) =>
-        solana.cosign(payload.transaction, payload.token).pipe(
+        CurrentAccount.use((a) => solana.cosign(payload.transaction, payload.token, a.accountId)).pipe(
           Effect.tap(() => deposits.nudge),
           Effect.map((o) => new Submitted({ signature: o.signature })),
           Effect.mapError(invalid)
         ),
-      withdrawal: ({ payload }) => prepared((a) => deposits.withdrawal(a, payload.amount, payload.to)),
+      withdrawalFee: ({ query }) => CurrentAccount.use((a) => deposits.withdrawalFee(a.accountId, query.to)).pipe(Effect.map((fee) => ({ fee })), Effect.mapError(invalid)),
+      withdrawal: ({ payload }) => prepared((a) => deposits.withdrawal(a, payload.amount, payload.to, payload.fee ?? 0)),
       limits: ({ payload }) => prepared((a) => deposits.limits(a, BigInt(payload.perPurchase), BigInt(payload.daily))),
       defaultMode: ({ payload }) => prepared((a) => deposits.defaultMode(a, payload.mode)),
       reclaim: ({ payload }) => prepared((a) => deposits.reclaim(a, payload.purchaseId))
@@ -381,9 +382,9 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
 const Services = Layer.mergeAll(Telegram.layer, Monitor, Admin.layer).pipe(
   // The bot makes 1Click Top-Ups as the app does.
   Layer.provideMerge(TopUp.layer),
-  // Swap builds on Solana (prepare, simulate), as Deposits does.
-  Layer.provideMerge(Layer.mergeAll(Auth.layer, Purchases.layer, Deposits.layer, Swap.layer)),
-  Layer.provideMerge(Layer.mergeAll(Sales.layer, Connect.layer)),
+  Layer.provideMerge(Layer.mergeAll(Auth.layer, Purchases.layer, Deposits.layer)),
+  // Swap builds on Solana (prepare, simulate), as Deposits does, which prices a new USDC account at Swap's SOL price.
+  Layer.provideMerge(Layer.mergeAll(Sales.layer, Connect.layer, Swap.layer)),
   Layer.provideMerge(Layer.mergeAll(Bitrefill.layer, Solana.layer.pipe(Layer.provide(Chain.layer)), OneClick.layer, Alerts.layer)),
   Layer.provideMerge(DbLive)
 )

@@ -7,7 +7,7 @@ import { test } from "node:test"
 import { Alerts } from "./Alerts.ts"
 import { Bitrefill, type InvoiceFacts } from "./Bitrefill.ts"
 import { DbMemory } from "./Db.ts"
-import { invoiceWord, LOW_LINES, Monitor, refundReminders, refundWatch, secretWarning } from "./Monitor.ts"
+import { COSIGN_ALERT, invoiceWord, LOW_LINES, Monitor, refundReminders, refundWatch, secretWarning } from "./Monitor.ts"
 import { decodeAccount, encode } from "./Program.ts"
 import { sealWith } from "./Seal.ts"
 import { CHECKOUT_OPEN_STEPS, OPEN_STEPS } from "./Purchases.ts"
@@ -59,9 +59,11 @@ const down = (world: SolanaWorld) => {
   return Chain.of({ ...world.chain, accounts: () => Effect.fail(e), balance: () => Effect.fail(e) })
 }
 
-const monitorWith = (world: SolanaWorld, alerts: Array<string>, chain: Chain["Service"] = world.chain) =>
+const monitorWith = (world: SolanaWorld, alerts: Array<string>, chain: Chain["Service"] = world.chain, cosigns?: Array<[string, number]>) =>
   Monitor.pipe(Layer.provide(Layer.mergeAll(
-    solanaLayer({ ...world, chain }),
+    cosigns
+      ? Layer.effect(Solana, Effect.map(Solana, (s) => Solana.of({ ...s, cosignsToday: Effect.succeed(cosigns) }))).pipe(Layer.provide(solanaLayer({ ...world, chain })))
+      : solanaLayer({ ...world, chain }),
     Layer.succeed(Bitrefill, fakeBitrefill()),
     Layer.succeed(Alerts, Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(t)), customer: () => Effect.succeed(true) }))
   )))
@@ -69,13 +71,13 @@ const monitorWith = (world: SolanaWorld, alerts: Array<string>, chain: Chain["Se
 const round = (
   world: SolanaWorld,
   seed: Effect.Effect<unknown, unknown, SqlClient.SqlClient>,
-  o: { env?: Record<string, string>; chain?: Chain["Service"] } = {}
+  o: { env?: Record<string, string>; chain?: Chain["Service"]; cosigns?: Array<[string, number]> } = {}
 ) => {
   const alerts: Array<string> = []
   return Effect.runPromise(
     Effect.gen(function*() {
       yield* seed
-      yield* Layer.build(monitorWith(world, alerts, o.chain))
+      yield* Layer.build(monitorWith(world, alerts, o.chain, o.cosigns))
       yield* Effect.sleep("300 millis")
       return alerts
     }).pipe(
@@ -229,6 +231,14 @@ test("the fee payer's SOL and the Pay Wallet's float: said when they drop and on
   )
   assert.deepEqual(r, { dropped: [1, 1], restarted: [1, 1], recovered: [1, 1], droppedAgain: [1, 2], dayLater: [1, 3] })
   assert.match(alerts.find((a) => a.startsWith("the Pay Wallet's float"))!, /down to 50 USDC/)
+})
+
+test("the owner hears when customers' transactions we pay for reach 2,000 in a day, with the busiest account", async () => {
+  const many = (n: number): Array<[string, number]> => [["alice", 50], ["bob", n - 50]]
+  assert.deepEqual(await round(healthy, Effect.void, { cosigns: many(COSIGN_ALERT - 1) }), [])
+  assert.deepEqual(await round(healthy, Effect.void, { cosigns: many(COSIGN_ALERT) }), [
+    "the fee payer has paid for 2000 customer transactions today (UTC) across 2 accounts, the most (1950) for bob; that's unusual: check those accounts"
+  ])
 })
 
 test("the owner hears when today's repayments to the Pay Wallet reach 80% of the daily cap", async () => {

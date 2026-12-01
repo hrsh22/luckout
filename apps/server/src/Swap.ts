@@ -1,9 +1,9 @@
+import { MIN_DEPOSIT } from "@luckout/api"
 import { AccountLayout, ASSOCIATED_TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token"
 import { AddressLookupTableAccount, ComputeBudgetProgram, PACKET_DATA_SIZE, PublicKey, TransactionInstruction } from "@solana/web3.js"
 import { Cache, Config, Context, Data, Effect, Exit, Layer, Option, Redacted, Schedule, Schema } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { formatUnits } from "viem"
-import { MIN_DEPOSIT } from "./Deposits.ts"
 import { type Customer, decodeAccount, type Program } from "./Program.ts"
 import { type RawAccount, Solana } from "./Solana.ts"
 
@@ -31,6 +31,8 @@ export const SWAP_TOKENS: ReadonlyArray<SwapToken> = [
   // ore.com. Checked 2026-11-24: about $870k of liquidity on Jupiter; $5 to $500 swaps at 0.31% under the market.
   { symbol: "ORE", mint: "oreoU2P8bN6jkk3jbaiVxYnG1dCXcYxwhwyK9jSybcp", decimals: 11 }
 ]
+/** SOL, by wrapped SOL's mint, for its price only (Deposits charges a new USDC account's rent at it): never swapped. */
+const SOL: SwapToken = { symbol: "SOL", mint: "So11111111111111111111111111111111111111112", decimals: 9 }
 /** How a swap-paid token is named among the Top-Up tokens (1Click's are nep141:…, so they can't collide). */
 export const swapAssetId = (t: SwapToken) => `jupiter:${t.mint}`
 export const swapTokenOf = (assetId: string) => SWAP_TOKENS.find((t) => swapAssetId(t) === assetId)
@@ -46,13 +48,10 @@ const MAX_IMPACT = 0.01
 /** How far the swap's price may sit below Jupiter's market price before we suspect the route or the pool. */
 const MAX_PRICE_GAP = 0.015
 /**
- * The most our fee payer may spend on one swap (0.007 SOL): the fee, and rent for up to three token accounts at about
- * 0.00204 SOL each, which Jupiter's setup opens for the wallet (one for a token the route passes through, say).
+ * The most our fee payer may spend on one swap (0.001 SOL): its fee at any priority we'd set, and less than one token
+ * account's rent (0.0015 SOL). It opens no account for the wallet, which could close it and keep the rent.
  */
-// ponytail: a customer can close a token account we funded and keep its rent, then swap again (Jupiter's docs warn of
-// this). Bounded per swap by this cap, one build per wallet at a time and /topup/swap's rate limit; count opened
-// accounts per customer if it's ever farmed.
-export const MAX_FEE_PAYER_SPEND = 7_000_000n
+export const MAX_FEE_PAYER_SPEND = 1_000_000n
 export const JUPITER_PROGRAM = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4"
 /** Compute for our own `deposit_for`: Jupiter's limit counts only its own. */
 const OUR_UNITS = 60_000
@@ -99,6 +98,7 @@ const SwapInstructions = Schema.Struct({
 })
 
 const moved = (symbol: string) => `${symbol}'s price moved. Nothing was sent: try again for a new price.`
+const tooLittle = (symbol: string) => `That's less than 1 USDC of ${symbol}. Swap at least 1 USDC's worth.`
 
 /**
  * Why a route must not become a transaction, or undefined: it must be our swap (ExactIn, exactly `spend` of the token
@@ -114,7 +114,7 @@ export const quoteProblem = (q: JupiterQuote, o: { token: SwapToken; spend: bigi
   if (!(o.usdPrice > 0) || !(paid >= o.usdPrice * (1 - MAX_PRICE_GAP))) {
     return `Jupiter's price for ${o.token.symbol} is off the market right now. Nothing was sent: try again in a minute.`
   }
-  if (BigInt(q.otherAmountThreshold) < MIN_DEPOSIT) return `That's less than 1 USDC of ${o.token.symbol}. Swap at least 1 USDC's worth.`
+  if (BigInt(q.otherAmountThreshold) < MIN_DEPOSIT) return tooLittle(o.token.symbol)
   return undefined
 }
 
@@ -129,20 +129,15 @@ export interface JupiterInstructions {
 }
 
 /**
- * Why Jupiter's instructions mustn't be signed, or undefined. Only these pass: opening the wallet's own token accounts,
- * their rent paid by our fee payer; and the swap, on Jupiter's program, without the fee payer in it. The fee payer
- * signs the whole transaction, so anywhere else it would be an authority, not a payer. Anything else (an Approve, a
- * transfer, a close, another program) is refused whatever the simulation shows: a delegate set on the wallet's account
- * would leave its balances unchanged today and empty them later.
+ * Why Jupiter's instructions mustn't be signed, or undefined. Only the swap passes, on Jupiter's program, without the fee
+ * payer in it: the fee payer signs the whole transaction, so anywhere else it would be an authority, not a payer.
+ * Anything else (an Approve, a transfer, a close, another program, opening a token account on our rent) is refused
+ * whatever the simulation shows: a delegate set on the wallet's account would leave its balances unchanged today and
+ * empty them later.
  */
 export const jupiterProblem = (j: JupiterInstructions, o: { wallet: PublicKey; feePayer: PublicKey }): string | undefined => {
   const refuse = (i: TransactionInstruction) => `Jupiter's route asks for something Luckout doesn't allow (${i.programId.toBase58()}). Nothing was sent.`
-  // The Associated Token program's Create (no data, or 0) and CreateIdempotent (1): funded by the fee payer, for the wallet.
-  const setup = j.setup.find((i) =>
-    !(i.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) && (i.data.length === 0 || i.data[0] === 0 || i.data[0] === 1) &&
-      i.keys[0]?.pubkey.equals(o.feePayer) && i.keys[2]?.pubkey.equals(o.wallet))
-  )
-  if (setup) return refuse(setup)
+  if (j.setup[0]) return refuse(j.setup[0])
   if (j.swap.programId.toBase58() !== JUPITER_PROGRAM || j.swap.keys.some((k) => k.pubkey.equals(o.feePayer))) return refuse(j.swap)
   return j.rest[0] ? refuse(j.rest[0]) : undefined
 }
@@ -200,7 +195,7 @@ export interface Balances {
  * its account and its Balance together, rises by at least the swap's minimum, and its Balance rises (the deposit ran);
  * none of any other token it holds is taken; nobody new may spend from or close any of its accounts (a delegate leaves
  * today's balances as they are and empties them later); every token account of its own is still there and still its
- * own (one the transaction opens for it included); its SOL isn't spent; and our fee payer spends at most
+ * own; its SOL isn't spent; and our fee payer spends at most
  * MAX_FEE_PAYER_SPEND.
  */
 export const outcomeProblem = (before: Balances, after: Balances, expect: { spend: bigint; minOut: bigint; wallet: string }) => {
@@ -216,7 +211,7 @@ export const outcomeProblem = (before: Balances, after: Balances, expect: { spen
   if (after.owners.some((o) => o !== undefined && o !== expect.wallet)) return "The swap would hand one of your wallet's token accounts to someone else. Nothing was sent: try again."
   if (after.authorities.some((a, i) => a !== before.authorities[i])) return "The swap would let someone else spend from your wallet. Nothing was sent: try again."
   if (after.lamports < before.lamports) return "The swap would spend your wallet's SOL. Nothing was sent: try again."
-  if (before.feePayer - after.feePayer > MAX_FEE_PAYER_SPEND) return "The swap would cost more in fees and rent than expected. Nothing was sent: try again in a minute."
+  if (before.feePayer - after.feePayer > MAX_FEE_PAYER_SPEND) return "The swap would cost more in fees than expected. Nothing was sent: try again in a minute."
   return undefined
 }
 
@@ -259,6 +254,8 @@ export class Swap extends Context.Service<Swap, {
    * Solana doesn't answer: it's only a hint, and the swap itself reads the chain again.
    */
   held(wallet: string): Effect.Effect<ReadonlyArray<{ readonly token: SwapToken; readonly amount: bigint }>>
+  /** SOL's price in USD (Jupiter's, kept 15 seconds); it fails when Jupiter isn't configured or doesn't answer. */
+  readonly solPrice: Effect.Effect<number, SwapUnavailable>
 }>()("luckout/Swap") {
   static readonly layer = Layer.effect(
     Swap,
@@ -304,7 +301,7 @@ export class Swap extends Context.Service<Swap, {
       const prices = yield* Cache.makeWith(
         (_: "all") =>
           told(
-            http.get("/price/v3", { urlParams: { ids: SWAP_TOKENS.map((t) => t.mint).join(",") } }).pipe(
+            http.get("/price/v3", { urlParams: { ids: [...SWAP_TOKENS, SOL].map((t) => t.mint).join(",") } }).pipe(
               Effect.flatMap(read(Schema.Record(Schema.String, Schema.Struct({ usdPrice: Schema.Number }))))
             )
           ),
@@ -361,6 +358,8 @@ export class Swap extends Context.Service<Swap, {
         const usdc = getAssociatedTokenAddressSync(o.usdcMint, o.wallet)
         const source = getAssociatedTokenAddressSync(new PublicKey(o.token.mint), o.wallet)
         const usdPrice = yield* priceOf(o.token)
+        // Worth less than the smallest deposit at Jupiter's price: refused before it costs a quote on our key.
+        if (Number(o.spend) / 10 ** o.token.decimals * usdPrice < Number(MIN_DEPOSIT) / 10 ** USDC_DECIMALS) return yield* fail(tooLittle(o.token.symbol))
         const { q, raw } = yield* quote(o.token, o.spend, o.usdcMint.toBase58(), exclude)
         const problem = quoteProblem(q, { token: o.token, spend: o.spend, usdPrice, usdcMint: o.usdcMint.toBase58() })
         if (problem) return yield* fail(problem)
@@ -386,22 +385,24 @@ export class Swap extends Context.Service<Swap, {
           swap: toInstruction(built.swapInstruction),
           rest: [...(built.cleanupInstruction ? [built.cleanupInstruction] : []), ...(built.otherInstructions ?? [])].map(toInstruction)
         }
+        const markets = q.routePlan.map((r) => r.swapInfo.label)
+        // Jupiter opens only accounts the wallet lacks, and its USDC and the token it swaps are open (checked before):
+        // this route passes through a token, on an account our fee payer would fund and the wallet could close and keep
+        // the rent of, swap after swap. Another route is asked for without these markets.
+        if (jupiter.setup.length > 0 && jupiter.setup.every((i) => i.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID))) {
+          return { retryWithout: markets, why: `Jupiter has no route for that much ${o.token.symbol} right now. Nothing was sent: try another amount, or again in a minute.` }
+        }
         const refused = jupiterProblem(jupiter, o)
         if (refused) return yield* fail(refused)
         // The wallet's other token accounts the swap is handed (one of a token it routes through, say) are watched
         // too: an instruction reaches no account it isn't handed, and the swap may pass through those, never leave
-        // them lower. Read-only ones as well: whether an account is writable is decided for the whole transaction, so
-        // another instruction (opening that account, a no-op) can make it writable for the swap too. And one that
-        // Jupiter's setup opens for the wallet in this transaction: it must end up the wallet's alone, or what the wallet
-        // is sent in that token later lands where someone else can take it.
+        // them lower. Read-only ones as well: whether an account is writable is decided for the whole transaction.
         const watched = [o.wallet, o.feePayer, source, usdc, program.customer(o.wallet)]
         const handed = [...new Set(jupiter.swap.keys.map((k) => k.pubkey.toBase58()))]
           .filter((k) => !watched.some((w) => w.toBase58() === k))
           .map((k) => new PublicKey(k))
         const found = handed.length === 0 ? [] : yield* onChain("swap accounts", solana.accounts(handed))
-        // jupiterProblem let through only the Associated Token program's opening of the wallet's own accounts: the second key.
-        const opened = new Set(jupiter.setup.map((i) => i.keys[1]?.pubkey.toBase58()))
-        const others = handed.flatMap((key, i) => (heldBy(found[i], o.wallet) || (!found[i] && opened.has(key.toBase58())) ? [{ key, before: found[i] }] : []))
+        const others = handed.flatMap((key, i) => (heldBy(found[i], o.wallet) ? [{ key, before: found[i] }] : []))
 
         const tableKeys = built.addressLookupTableAddresses.map((a) => new PublicKey(a))
         const tables = tableKeys.length === 0 ? [] : yield* onChain("lookup tables", solana.accounts(tableKeys))
@@ -417,10 +418,9 @@ export class Swap extends Context.Service<Swap, {
         // What it does, not only what it says: the balances it leaves.
         const sim = yield* onChain("simulation", solana.inspect(prepared.transaction, [...watched, ...others.map((x) => x.key)]))
         if (sim.error) {
-          const markets = q.routePlan.map((r) => r.swapInfo.label)
           yield* Effect.logWarning("swap simulation failed", markets.join(" > "), sim.error.text, sim.logs.slice(-6).join(" | "))
           const problem = simulationProblem(sim.logs, o.token.symbol)
-          if (problem === moved(o.token.symbol)) return { retryWithout: markets }
+          if (problem === moved(o.token.symbol)) return { retryWithout: markets, why: problem }
           return yield* fail(problem ?? "The swap wouldn't go through right now. Nothing was sent: try again in a minute.")
         }
         const balances = (list: ReadonlyArray<Account>): Balances => {
@@ -476,7 +476,7 @@ export class Swap extends Context.Service<Swap, {
           const first = yield* attempt(order, [])
           if (!("retryWithout" in first)) return first
           const second = yield* attempt(order, first.retryWithout)
-          if ("retryWithout" in second) return yield* fail(moved(o.token.symbol))
+          if ("retryWithout" in second) return yield* fail(second.why!)
           return second
         }).pipe(Effect.ensuring(Effect.sync(() => building.delete(o.wallet))))
       })
@@ -489,7 +489,9 @@ export class Swap extends Context.Service<Swap, {
             Effect.orElseSucceed(() => [])
           )
 
-      return Swap.of({ tokens, transaction, held })
+      const solPrice = Option.isNone(key) ? Effect.fail(fail("SOL's price isn't known here: Jupiter isn't set up.")) : priceOf(SOL)
+
+      return Swap.of({ tokens, transaction, held, solPrice })
     })
   ).pipe(Layer.provide(FetchHttpClient.layer))
 }

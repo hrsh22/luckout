@@ -11,6 +11,16 @@ export const cluster: ProgramInfo["cluster"] = process.env.NEXT_PUBLIC_SOLANA_CL
   ? "localnet"
   : "devnet"
 
+/**
+ * USDC on this build's cluster, which every customer transaction is checked against (customer-tx.ts), never the mint
+ * GET /program reports. Mainnet's is Circle's, the only one a mainnet program takes. Off mainnet it's a test mint:
+ * NEXT_PUBLIC_SOLANA_USDC_MINT, or on devnet the one scripts/solana-devnet.ts made for the devnet program. A local
+ * validator makes a new one each time, so a localnet build names it there, or its customers' transactions are refused.
+ */
+export const USDC_MINT = cluster === "mainnet"
+  ? "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+  : process.env.NEXT_PUBLIC_SOLANA_USDC_MINT || (cluster === "devnet" ? "2k5BQxpUq4cQEcveXcaeN2t7vTJJdWHf5LosGexd17uD" : "")
+
 /** Solana Explorer takes every cluster, a local validator too (Solscan doesn't). */
 const explorerCluster = cluster === "mainnet"
   ? ""

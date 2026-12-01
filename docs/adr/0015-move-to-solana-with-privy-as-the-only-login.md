@@ -26,6 +26,7 @@ Balance, Spending Limits, Default Mode, Game Versions, Lucky Amount, Cashback Ca
 **Who calls what**
 
 - **The customer signs, and we pay the fee:** the one-time deposit approval, a USDT deposit, withdraw, set Spending Limits, set the Default Mode, Reclaim.
+  - **Rent for a USDC account is paid by whoever needs it opened** (2026-12-01). Its owner, not us, gets the rent back when it closes. So we open a customer's own USDC account only with their first approval. A withdrawal to an address with no USDC account pays its opening from the amount, in USDC at SOL's price, shown before the tap, and the Pay Wallet receives it.
 - **The operator:** admits a Checkout, and settles it by confirming the delivered cards and failing the rest. A Buy is a Checkout of one card, so the single-card methods ADR-0013 kept for older servers go.
 - **Anyone:** finishes a Draw whose randomness has arrived, and requests it again if it never arrives (below). Anyone can also move USDC a customer has approved into that customer's own Balance (`deposit_for`, below).
 - **The owner:** Game Versions, the Cashback Cap, the smallest Lucky Checkout, the operator, the Pay Wallet, the repay cap, pause, reserve and Proceeds withdrawals, and upgrades. For now it is one key in our own wallet, never on the VM, with no time lock, so it can pause at once. The Admin panel builds these transactions for that wallet to sign, as it does today. The wallet pays their fees and is their only signer, so Phantom adding its Lighthouse checks before signing doesn't break them (found at staging's first upgrade, 2026-11-28).
@@ -97,7 +98,7 @@ Balance, Spending Limits, Default Mode, Game Versions, Lucky Amount, Cashback Ca
 ## Keys
 
 - **Operator:** on the VM. It may admit and settle Checkouts, and pays for nothing.
-- **Fee payer:** on the VM. It holds only SOL and has no rights in the program. It pays the fees of transactions the server built itself and never signs one a client built, so a crafted transaction can't borrow anyone's authority or drain its SOL.
+- **Fee payer:** on the VM. It holds only SOL and has no rights in the program. It pays the fees of transactions the server built itself and never signs one a client built, so a crafted transaction can't borrow anyone's authority or drain its SOL. It pays for at most 50 of a customer's transactions a day (2026-12-01, `SOLANA_DAILY_COSIGNS`), and only when the signed-in account is the one that signed. Past 2,000 across all accounts in a day the owner gets an alert; there's no cap across all accounts, since one would stop everyone's withdrawals.
 - **Pay Wallet:** on the VM, holding the USDC float.
 - **Owner and upgrade authority:** one key in our own wallet, kept off the VM. A Squads multisig with a time lock can take over later (above).
 - **Guardian:** on the operator's Mac, never on the VM. It can only pause.
