@@ -276,6 +276,11 @@ const keypair = (name: string) =>
 /** Each transaction asks for this much compute, and pays this priority fee per unit (micro-lamports). */
 const UNITS = 400_000
 const DEFAULT_PRIORITY = 10_000
+/**
+ * Transactions a customer signs that we pay for, per account per UTC day (SOLANA_DAILY_COSIGNS): far above any
+ * customer's real use, so our fee payer's SOL goes only so far for any one account.
+ */
+const DEFAULT_DAILY_COSIGNS = 50
 
 export type SignerName = "operator" | "payWallet"
 
@@ -346,8 +351,11 @@ export class Solana extends Context.Service<Solana, {
   ): Effect.Effect<{ readonly transaction: string; readonly token: string }, SolanaUnavailable>
   /** Simulates a prepared transaction as it stands, unsigned, and reads back `watch` as it leaves them. */
   inspect(transaction: string, watch: ReadonlyArray<PublicKey>): Effect.Effect<Simulated, SolanaUnavailable>
-  /** Checks a prepared transaction came back unchanged and signed by its customer, then signs as fee payer, sends and waits. */
-  cosign(transaction: string, token: string): Effect.Effect<Outcome, ProgramRejected | SolanaUnavailable | NotOurs>
+  /**
+   * Checks a prepared transaction came back unchanged and signed by its customer, `account` (the signed-in one), within
+   * the co-signs a day we pay for an account (SOLANA_DAILY_COSIGNS), then signs as fee payer, sends and waits.
+   */
+  cosign(transaction: string, token: string, account: string): Effect.Effect<Outcome, ProgramRejected | SolanaUnavailable | NotOurs>
   /**
    * Sends a transaction its signers paid for themselves, as they signed it, and waits: the owner's (prepared with
    * `payer`). We sign nothing, so a wallet that adds its own instructions before signing (Phantom's Lighthouse checks)
@@ -365,6 +373,7 @@ export class Solana extends Context.Service<Solana, {
       const feePayer = Option.getOrUndefined(yield* keypair("SOLANA_FEE_PAYER_SECRET_KEY"))
       const payWallet = Option.getOrUndefined(yield* keypair("SOLANA_PAY_WALLET_SECRET_KEY"))
       const priority = yield* Config.Int("SOLANA_PRIORITY_MICROLAMPORTS").pipe(Config.withDefault(DEFAULT_PRIORITY))
+      const dailyCosigns = yield* Config.Int("SOLANA_DAILY_COSIGNS").pipe(Config.withDefault(DEFAULT_DAILY_COSIGNS))
       // Binds a prepared transaction's bytes. Its blockhash expires in about a minute, so a restart's new secret costs nothing.
       const prepareSecret = randomBytes(32)
       const bind = (message: Buffer) => createHmac("sha256", prepareSecret).update(message).digest("base64url")
@@ -456,8 +465,25 @@ export class Solana extends Context.Service<Solana, {
           }
         })
 
+      // ponytail: in memory, one process (ADR-0006), per UTC day, so a restart counts the day afresh; count in the
+      // database over the last 24 hours if that ever matters.
+      let today = 0
+      const cosigned = new Map<string, number>()
+      /** Counts one of `account`'s co-signs today; false once it has had its day's. */
+      const spendCosign = (account: string) => {
+        const day = Math.floor(Date.now() / 86_400_000)
+        if (day !== today) {
+          today = day
+          cosigned.clear()
+        }
+        const n = cosigned.get(account) ?? 0
+        if (n >= dailyCosigns) return false
+        cosigned.set(account, n + 1)
+        return true
+      }
+
       // Legacy and v0 alike: the message's bytes are what the token binds and what every signature signs.
-      const cosign: Solana["Service"]["cosign"] = (transaction, token) =>
+      const cosign: Solana["Service"]["cosign"] = (transaction, token, account) =>
         Effect.gen(function*() {
           const payer = yield* need(feePayer, "SOLANA_FEE_PAYER_SECRET_KEY")
           const tx = yield* Effect.try({
@@ -473,6 +499,11 @@ export class Solana extends Context.Service<Solana, {
           const others = signers.flatMap((key, i) => (key.equals(payer.publicKey) ? [] : [{ key, signature: tx.signatures[i]! }]))
           if (others.length === 0 || others.some((s) => !signedBy(s.key, message, s.signature))) {
             return yield* new NotOurs({ message: "That transaction isn't signed by its customer" })
+          }
+          // Each account's own transactions count against its own day, whoever sends them.
+          if (!others.some((s) => s.key.toBase58() === account)) return yield* new NotOurs({ message: "That transaction isn't yours" })
+          if (!spendCosign(account)) {
+            return yield* new NotOurs({ message: `That's ${dailyCosigns} transactions today, the most Luckout pays for in a day. Try again tomorrow (UTC).` })
           }
           tx.sign([payer])
           const lastValidBlockHeight = (yield* chain.blockHeight) + 150

@@ -12,13 +12,15 @@ import { solanaLayer, solanaWorld } from "./testing.ts"
 
 const USDC = 1_000_000n
 
-const setup = () => {
+/** `env`: server settings over the test world's own. */
+const setup = (env: Record<string, string> = {}) => {
   const world = solanaWorld()
   const told: Array<[string, string]> = []
   const alerted: Array<string> = []
   const alerts = Layer.succeed(Alerts, Alerts.of({ admin: (t) => Effect.sync(() => void alerted.push(t)), customer: (a, t) => Effect.sync(() => (told.push([a, t]), true)) }))
+  const solana = solanaLayer({ ...world, env: { ...world.env, ...env } })
   // One database and one Deposits for the whole test, as in the server.
-  const runtime = ManagedRuntime.make(Deposits.layer.pipe(Layer.provideMerge(Layer.mergeAll(solanaLayer(world), DbMemory, alerts))))
+  const runtime = ManagedRuntime.make(Deposits.layer.pipe(Layer.provideMerge(Layer.mergeAll(solana, DbMemory, alerts))))
   const run = <A, E>(f: Effect.Effect<A, E, Deposits | Solana | SqlClient.SqlClient>) => runtime.runPromise(f)
   return { world, told, alerted, run, done: () => runtime.dispose() }
 }
@@ -39,7 +41,7 @@ const approved = (run: ReturnType<typeof setup>["run"]) =>
     const deposits = yield* Deposits
     const solana = yield* Solana
     const { transaction, token } = yield* deposits.approval(wallet.publicKey.toBase58(), { lucky: 1 })
-    yield* solana.cosign(signAs(wallet, transaction), token)
+    yield* solana.cosign(signAs(wallet, transaction), token, wallet.publicKey.toBase58())
     return wallet
   }))
 
@@ -98,15 +100,44 @@ test("the fee payer signs only a transaction we prepared, unchanged, and signed 
     const b = yield* deposits.approval(Keypair.generate().publicKey.toBase58(), "normal")
     const flip = (e: Effect.Effect<unknown, { readonly message: string }>) => Effect.map(Effect.flip(e), (x) => x.message)
     return [
-      yield* flip(solana.cosign(a.transaction, a.token)),
-      yield* flip(solana.cosign(signAs(wallet, a.transaction), b.token)),
-      yield* flip(solana.cosign("junk", a.token))
+      yield* flip(solana.cosign(a.transaction, a.token, wallet.publicKey.toBase58())),
+      yield* flip(solana.cosign(signAs(wallet, a.transaction), b.token, wallet.publicKey.toBase58())),
+      yield* flip(solana.cosign("junk", a.token, wallet.publicKey.toBase58()))
     ]
   }))
   assert.match(errors[0]!, /isn't signed by its customer/)
   assert.match(errors[1]!, /isn't the one we prepared/)
   assert.match(errors[2]!, /isn't a transaction/)
   assert.equal(world.svm.getAccount(usdcOf(world, wallet.publicKey).toBase58() as never).exists, false, "nothing was sent")
+  await done()
+})
+
+test("the fee payer co-signs an account's transaction only for that account, and only so many a day for each", async () => {
+  const { run, done } = setup({ SOLANA_DAILY_COSIGNS: "3" })
+  // Each approval is its account's first co-sign of the day.
+  const wallet = await approved(run)
+  const other = await approved(run)
+  const [id, otherId] = [wallet.publicKey.toBase58(), other.publicKey.toBase58()]
+  const r = await run(Effect.gen(function*() {
+    const deposits = yield* Deposits
+    const solana = yield* Solana
+    const flip = (e: Effect.Effect<unknown, { readonly message: string }>) => Effect.map(Effect.flip(e), (x) => x.message)
+    const limits = (key: Keypair, n: bigint, account = key.publicKey.toBase58()) =>
+      Effect.flatMap(deposits.limits(key.publicKey.toBase58(), n, 2n ** 64n - 1n), (l) => solana.cosign(signAs(key, l.transaction), l.token, account))
+    // Sent from another account's session: refused, and not counted against either.
+    const notYours = yield* flip(limits(wallet, 7n, otherId))
+    yield* limits(wallet, 2n)
+    yield* limits(wallet, 3n)
+    const over = yield* flip(limits(wallet, 4n))
+    // The other account's day is its own.
+    yield* limits(other, 5n)
+    return { notYours, over, mine: yield* solana.customer(wallet.publicKey), theirs: yield* solana.customer(other.publicKey) }
+  }))
+  assert.match(r.notYours, /isn't yours/)
+  assert.match(r.over, /That's 3 transactions today/)
+  assert.equal(r.mine?.per_purchase_limit, 3n, "the third went through, the fourth didn't")
+  assert.equal(r.theirs?.per_purchase_limit, 5n)
+  assert.ok(id !== otherId)
   await done()
 })
 
@@ -178,9 +209,9 @@ test("a withdrawal goes to any Solana address, its USDC account opened for it; S
     const deposits = yield* Deposits
     const solana = yield* Solana
     const w = yield* deposits.withdrawal(wallet.publicKey.toBase58(), 2_000_000, friend.toBase58())
-    yield* solana.cosign(signAs(wallet, w.transaction), w.token)
+    yield* solana.cosign(signAs(wallet, w.transaction), w.token, wallet.publicKey.toBase58())
     const l = yield* deposits.limits(wallet.publicKey.toBase58(), 50_000_000n, 2n ** 64n - 1n)
-    yield* solana.cosign(signAs(wallet, l.transaction), l.token)
+    yield* solana.cosign(signAs(wallet, l.transaction), l.token, wallet.publicKey.toBase58())
     return yield* solana.customer(wallet.publicKey)
   }))
   assert.equal(world.tokens(usdcOf(world, friend)), 2n * USDC)

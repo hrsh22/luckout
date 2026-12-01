@@ -264,7 +264,7 @@ const DepositsHandlers = HttpApiBuilder.group(Api, "deposits", (handlers) =>
       approval: ({ payload }) =>
         CurrentAccount.use((a) => deposits.approval(a.accountId, payload.mode)).pipe(Effect.map((p) => new PreparedTransaction(p)), Effect.mapError(invalid)),
       submit: ({ payload }) =>
-        solana.cosign(payload.transaction, payload.token).pipe(
+        CurrentAccount.use((a) => solana.cosign(payload.transaction, payload.token, a.accountId)).pipe(
           Effect.tap(() => deposits.nudge),
           Effect.map((o) => new Submitted({ signature: o.signature })),
           Effect.mapError(invalid)
