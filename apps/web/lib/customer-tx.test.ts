@@ -46,7 +46,7 @@ const setup = () => {
     const wallet = await generateKeyPairSigner()
     const prepared = await runtime.runPromise(Effect.flatMap(Deposits, (d) => d.approval(wallet.address, "normal")))
     const signed = await partiallySignTransaction([wallet.keyPair], getTransactionDecoder().decode(getBase64Encoder().encode(prepared.transaction)))
-    await runtime.runPromise(Effect.flatMap(Solana, (s) => s.cosign(getBase64Decoder().decode(getTransactionEncoder().encode(signed)), prepared.token)))
+    await runtime.runPromise(Effect.flatMap(Solana, (s) => s.cosign(getBase64Decoder().decode(getTransactionEncoder().encode(signed)), prepared.token, wallet.address)))
     return wallet.address
   }
 
