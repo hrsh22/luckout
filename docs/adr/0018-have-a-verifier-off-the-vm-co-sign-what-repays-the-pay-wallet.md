@@ -58,7 +58,8 @@ A Cloudflare Worker (`apps/verifier`) holds the key, with its own copy of the se
 ## What it doesn't stop
 
 - A stolen VM can still spend customers' Balances on real cards of its choosing, since customers don't sign. The Vault repays only what the Pay Wallet paid Bitrefill for cards it delivered.
-- We trust Bitrefill's answers and our RPC's.
+- We trust Bitrefill's answers and our RPC's. The cap at the invoice's cost reads `detected_payment_info.price` as what the invoice cost, not what it received: still to confirm with Bitrefill.
+- A partly delivered invoice whose delivered cards got more than 2% cheaper since the order is refused. An admin removes the verifier and presses Retry now. Partial deliveries are rare, and such a drop rarer.
 
 ## Later
 
