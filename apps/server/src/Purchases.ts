@@ -190,14 +190,13 @@ export const usd = (micro: number | bigint) => `$${(Number(micro) / 1e6).toFixed
 const WAIT_MINUTES = 60
 /**
  * Why Bitrefill would refuse `count` more cards costing `price` (micro-USDC) in all for a Checkout Email that has
- * `used` this much of its limits (GUEST_LIMITS), if it would; undefined if they fit.
+ * `used` this much of its limits (GUEST_LIMITS), if it would; undefined if they fit. It never says how much the email
+ * has used: that counts other accounts' cards with the same email.
  */
 export const guestLimitRefusal = (used: { readonly orders: number; readonly day: number; readonly month: number }, price: number, count: number) => {
   const these = count === 1 ? "this one" : "this cart"
   return used.orders + count > GUEST_LIMITS.orders
-    ? `Bitrefill allows ${GUEST_LIMITS.orders} cards a day per email, and yours has had ${used.orders} in the last 24 hours. ${
-      used.orders < GUEST_LIMITS.orders ? `This cart can have at most ${GUEST_LIMITS.orders - used.orders}.` : "Try again later."
-    }`
+    ? `Bitrefill allows ${GUEST_LIMITS.orders} cards a day per email; ${these} would go over it. ${count === 1 ? "Try again later." : "Try fewer cards or wait a day."}`
     : used.day + price > GUEST_LIMITS.daily
     ? `Bitrefill allows ${usd(GUEST_LIMITS.daily)} of cards a day per email; ${these} would go over it. Try ${count === 1 ? "a smaller card" : "fewer cards"} or wait a day.`
     : used.month + price > GUEST_LIMITS.monthly
@@ -470,7 +469,8 @@ export class Purchases extends Context.Service<Purchases, {
         Effect.gen(function*() {
           const [e, connected] = yield* Effect.all([Option.isNone(key) ? Effect.succeed(undefined) : emailOf(accountId), connect.connected(accountId)])
           const needed = bitrefill.guest && !connected
-          const used = needed && e ? yield* guestUse(e.key) : undefined
+          // Only this account's own cards: anyone can save any email, so the email's total isn't theirs to see.
+          const used = needed && e ? yield* guestUse(e.key, accountId) : undefined
           return new CheckoutEmail({ needed, ...(e ? { email: e.email } : {}), ...(connect.offered ? { bitrefill: connected } : {}), ...(used ? { used } : {}) })
         })
       const setCheckoutEmail = (accountId: string, input: string) =>
@@ -486,14 +486,18 @@ export class Purchases extends Context.Service<Purchases, {
       // A card is ordered within two days of being placed (a day waiting for the float at most, then refunded before
       // Reclaim), so one placed longer ago than 32 days can't count, and the email's index still narrows the rows.
       const counted = sql.literal(GUEST_COUNTED_AT)
-      /** What an email has used of a guest's limits: every card ordered for it through Luckout, on any account. */
-      const guestUse = (emailKeyValue: string) =>
+      /**
+       * What an email has used of a guest's limits: every card ordered for it through Luckout, on any account, or only
+       * `accountId`'s when it's given.
+       */
+      const guestUse = (emailKeyValue: string, accountId?: string) =>
         sql<{ orders: number; day: string; month: string }>`
           SELECT count(*) FILTER (WHERE ${counted} > now() - interval '1 day')::int AS orders,
                  COALESCE(sum(reference_price) FILTER (WHERE ${counted} > now() - interval '1 day'), 0)::text AS day,
                  COALESCE(sum(reference_price) FILTER (WHERE ${counted} > now() - interval '30 days'), 0)::text AS month
           FROM purchases
           WHERE email_key = ${emailKeyValue} AND created_at > now() - interval '32 days'
+            ${accountId === undefined ? sql`` : sql`AND account_id = ${accountId}`}
             AND step <> 'rejected' AND NOT (step = 'failed' AND invoice_id IS NULL)`.pipe(
           Effect.orDie,
           Effect.map(([u]) => ({ orders: u?.orders ?? 0, day: Number(u?.day ?? 0), month: Number(u?.month ?? 0) }))

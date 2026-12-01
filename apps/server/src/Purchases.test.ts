@@ -1493,13 +1493,16 @@ test("a guest card needs the customer's email first, and a malformed one is refu
 
 test("Bitrefill's limits count per email, across accounts: the 16th card in a day is refused before anything is signed", async () => {
   const w = world({ real: true, guest: true })
-  const e = await w.run(Effect.gen(function*() {
+  const r = await w.run(Effect.gen(function*() {
     yield* withEmail("shared@example.com", w.bob.id)
-    yield* withEmail("SHARED@example.com", w.alice.id)
     yield* boughtFor(w.bob.id, 15)
-    return yield* w.buy().pipe(Effect.flip)
+    // Alice saves the same email: she is shown only her own cards' use of it, and still can't pass its limits.
+    const shown = yield* withEmail("SHARED@example.com", w.alice.id)
+    return { shown, e: yield* w.buy().pipe(Effect.flip) }
   }))
-  assert.match(e.message, /15 cards a day per email/)
+  assert.deepEqual(r.shown.used, { orders: 0, day: 0, month: 0 }, "none of bob's cards")
+  assert.match(r.e.message, /15 cards a day per email; this one would go over it/)
+  assert.doesNotMatch(r.e.message, /\b(has had|at most) \d/, "nor how many the email has had")
   assert.deepEqual(w.calls, [])
 })
 
@@ -1981,7 +1984,7 @@ test("a guest cart counts all its cards against the email's 15 a day", async () 
     yield* boughtFor(w.alice.id, 12)
     return yield* w.cart(keys(4)).pipe(Effect.flip)
   }))
-  assert.match(e.message, /15 cards a day per email, and yours has had 12 in the last 24 hours\. This cart can have at most 3\./)
+  assert.match(e.message, /15 cards a day per email; this cart would go over it\. Try fewer cards or wait a day\./)
   assert.deepEqual(w.calls, [])
 })
 
@@ -2072,7 +2075,7 @@ test("a card counts against its email's day from when it was ordered, not when i
     yield* boughtFor(w.alice.id, 15, { created: "now() - interval '25 hours'", ordered: "now() - interval '1 hour'" })
     return yield* w.buy().pipe(Effect.flip)
   }))
-  assert.match(e.message, /15 cards a day per email, and yours has had 15/)
+  assert.match(e.message, /15 cards a day per email; this one would go over it/)
   assert.deepEqual(w.calls, [])
 })
 
@@ -2267,7 +2270,7 @@ test("cards sent back to delivery by the runbook's restart take their own orders
 
 test("Bitrefill's guest limits, as one rule the shop and the bot share", () => {
   assert.equal(guestLimitRefusal({ orders: 11, day: 0, month: 0 }, 4_000_000, 4), undefined)
-  assert.match(guestLimitRefusal({ orders: 12, day: 0, month: 0 }, 4_000_000, 4) ?? "", /yours has had 12 in the last 24 hours\. This cart can have at most 3\./)
+  assert.equal(guestLimitRefusal({ orders: 12, day: 0, month: 0 }, 4_000_000, 4), "Bitrefill allows 15 cards a day per email; this cart would go over it. Try fewer cards or wait a day.")
   assert.match(guestLimitRefusal({ orders: 0, day: 450_000_000, month: 450_000_000 }, 60_000_000, 1) ?? "", /a day per email; this one would go over it/)
   assert.match(guestLimitRefusal({ orders: 0, day: 0, month: 950_000_000 }, 60_000_000, 2) ?? "", /a month per email; this cart would go over it/)
 })

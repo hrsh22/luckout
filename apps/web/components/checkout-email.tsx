@@ -146,7 +146,7 @@ function Meter({ label, used, of, text }: { label: string; used: number; of: num
 
 /**
  * Bitrefill's own purchase limits (ADR-0012). A guest's count per Checkout Email, and the server refuses a card that
- * would pass them, so the same counts are shown here. A connected account has Bitrefill's account limits instead;
+ * would pass them; this account's own cards are shown here, since others may have used the same email. A connected account has Bitrefill's account limits instead;
  * Bitrefill has no API for an account's level, so both levels are shown.
  */
 export function BitrefillLimits() {

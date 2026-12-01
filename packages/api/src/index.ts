@@ -441,8 +441,9 @@ export class CheckoutEmail extends Schema.Class<CheckoutEmail>("CheckoutEmail")(
   email: Schema.optional(Schema.String),
   bitrefill: Schema.optional(Schema.Boolean),
   /**
-   * What this email has used of a guest's limits (GUEST_LIMITS) through Luckout: cards in the last 24 hours, and
-   * micro-USDC in the last 24 hours and 30 days. Only with an email that orders need.
+   * What this account's cards with this email have used of a guest's limits (GUEST_LIMITS) through Luckout: cards in
+   * the last 24 hours, and micro-USDC in the last 24 hours and 30 days. Only with an email that orders need. The
+   * server counts every account's cards with the email when it checks a purchase.
    */
   used: Schema.optional(Schema.Struct({ orders: Schema.Int, day: MicroUsdc, month: MicroUsdc }))
 }) {}
