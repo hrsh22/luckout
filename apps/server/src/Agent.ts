@@ -175,7 +175,7 @@ What you know:
 - Normal pays exactly the price.
 - Lucky modes cost more up front, then a fair draw on Solana may pay cashback: Lite +10% (23% get cashback, 1% get 100% off), Classic +20% (40%, 2% get 100% off; the one we recommend), Jackpot +50% (56%, 10% get 100% off). Call the top outcome "100% off", never "free". Cashback comes in fixed slabs and any cashback means they paid less than the price. Each lucky mode averages 5.6% above the price over many buys. They always get the card.
 - One purchase's cashback is capped (the lower of a fixed amount and a share of the reserve), so on big buys only part of the price plays (the quote's lucky_part). Purchases start at $0.50, so smaller amounts aren't sold.
-- Add funds or change limits: ${web}/wallet. Browse: ${web}/shop.
+- Add funds: ${web}/wallet. Change limits or default mode: ${web}/settings. Browse: ${web}/shop.
 - Help pages: for "how does it work" questions, answer in a line, then give the one page that fits. Modes and odds ${web}/docs/modes. The draw ${web}/docs/draw. Fairness and how Luckout earns ${web}/docs/fairness. Adding funds ${web}/docs/add-funds. Limits ${web}/docs/limits. Refunds and stuck purchases ${web}/docs/refunds. What the bot can do with their money ${web}/docs/telegram/safety. A code that doesn't work, or anything else ${web}/docs/support, or they can message @hrsh22 on Telegram.
 
 How you talk:
@@ -232,11 +232,11 @@ export const overLimits = (a: Account | null, maxPrice: number, web: string, now
   const perPurchase = Number(a?.per_purchase_limit ?? DEFAULT_LIMITS.perPurchase)
   const daily = Number(a?.daily_limit ?? DEFAULT_LIMITS.daily)
   if (largest > perPurchase) {
-    return `Over their per-purchase limit of ${usd(perPurchase)}. They can raise it in one tap when they buy on the web, or at ${web}/wallet#limits`
+    return `Over their per-purchase limit of ${usd(perPurchase)}. They can raise it in one tap when they buy on the web, or at ${web}/settings#limits`
   }
   const spent = a && a.day === Math.floor(now / 86_400_000) ? Number(a.spent_today) : 0
   if (spent + maxPrice > daily) {
-    return `Over their daily limit: ${usd(spent)} of ${usd(daily)} used today. It resets in ${untilReset(now)} (00:00 UTC), or they can raise it in one tap when they buy on the web, or at ${web}/wallet#limits`
+    return `Over their daily limit: ${usd(spent)} of ${usd(daily)} used today. It resets in ${untilReset(now)} (00:00 UTC), or they can raise it in one tap when they buy on the web, or at ${web}/settings#limits`
   }
   return undefined
 }
@@ -352,7 +352,7 @@ export const makeAgent = (deps: {
               cards_last_24h: `${e.used.orders} of ${GUEST_LIMITS.orders}`,
               spent_last_24h: `${usd(e.used.day)} of ${usd(GUEST_LIMITS.daily)}`,
               spent_last_30_days: `${usd(e.used.month)} of ${usd(GUEST_LIMITS.monthly)}`,
-              raise_them: `Connect a Bitrefill account at ${deps.web}/wallet`
+              raise_them: `Connect a Bitrefill account at ${deps.web}/settings#bitrefill`
             }
           }
           : {}),
@@ -409,7 +409,7 @@ export const makeAgent = (deps: {
         if (email.needed && !email.email) {
           return {
             error: `They haven't given an email for their cards yet. Ask for one, save it with set_checkout_email, then prepare again.${
-              email.bitrefill === false ? ` Or they can connect their own Bitrefill account at ${deps.web}/wallet instead, for higher limits.` : ""
+              email.bitrefill === false ? ` Or they can connect their own Bitrefill account at ${deps.web}/settings#bitrefill instead, for higher limits.` : ""
             }`
           }
         }
@@ -417,7 +417,7 @@ export const makeAgent = (deps: {
         // figures. Test cards don't count (Purchases.place).
         const real = quotes.filter((_, i) => !vouchers[i]!.id.startsWith("test-"))
         const overLimit = real.length > 0 && email.used && guestLimitRefusal(email.used, real.reduce((s, q) => s + q.referencePrice, 0), real.length)
-        if (overLimit) return { error: `${overLimit} Or they can connect their own Bitrefill account at ${deps.web}/wallet for higher limits.` }
+        if (overLimit) return { error: `${overLimit} Or they can connect their own Bitrefill account at ${deps.web}/settings#bitrefill for higher limits.` }
         const luckyFrom = quotes.some((q) => q.belowMin) ? yield* deps.minLuckyCheckout : undefined
         turn.offer = { ...(short > 0 ? { short } : {}), cards: cards.map((c, i) => {
           const v = vouchers[i]!

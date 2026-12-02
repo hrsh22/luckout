@@ -60,7 +60,7 @@ export function CheckoutEmailForm({ label = "Save", onSaved, titled = false }: {
 
 /**
  * Connect Bitrefill (ADR-0012): the customer logs in to their own Bitrefill account, and their cards are bought on
- * it, under its limits instead of a guest's. Bitrefill sends them back to /wallet?bitrefill=finish (or failed).
+ * it, under its limits instead of a guest's. Bitrefill sends them back to /settings?bitrefill=finish (or failed).
  */
 export function BitrefillAccount() {
   const { token } = useSession()

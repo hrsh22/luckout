@@ -17,7 +17,7 @@ import { ACTIVE_PHASES, arriving, dataOf, useIsAdmin, useTransfers } from "@/lib
 import { usd } from "@/lib/format"
 import type { Transfer, TransferPhase } from "@luckout/api"
 import { useExportWallet } from "@privy-io/react-auth/solana"
-import { ChevronDown, Copy, KeyRound, LoaderCircle, LogOut, MonitorSmartphone, ReceiptText, RotateCw, ShieldCheck, ShoppingCart, Wallet } from "lucide-react"
+import { ChevronDown, Copy, KeyRound, LoaderCircle, LogOut, MonitorSmartphone, ReceiptText, RotateCw, Settings, ShieldCheck, ShoppingCart, Wallet } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
@@ -163,7 +163,10 @@ function AccountMenu({ id }: { id: string }) {
                 <Copy size={18} className="text-muted" />Copy address
               </Menu.Item>
               <Menu.Item className={item} onClick={() => router.push("/wallet")}>
-                <Wallet size={18} className="text-muted" />Wallet and limits
+                <Wallet size={18} className="text-muted" />Wallet
+              </Menu.Item>
+              <Menu.Item className={item} onClick={() => router.push("/settings")}>
+                <Settings size={18} className="text-muted" />Settings
               </Menu.Item>
               <Menu.Item className={item} onClick={() => router.push("/purchases")}>
                 <ReceiptText size={18} className="text-muted" />Your purchases

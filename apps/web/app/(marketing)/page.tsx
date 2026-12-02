@@ -1,15 +1,13 @@
 import { HeroArt } from "@/components/hero-art"
 import { OddsGrid } from "@/components/odds-grid"
 import { buttonVariants } from "@/components/ui/button"
-import { cluster, liveAverage, programInfo } from "@/lib/chain"
+import { cluster } from "@/lib/chain"
 import { usdUp } from "@/lib/format"
 import { AMPLE_RESERVE, cashbackChanceBps, MODES, pricedOutcomes, RECOMMENDED, simpleQuote } from "@/lib/modes"
 import { modePalette } from "@/lib/palette"
 import { EXAMPLE_DRAW_HREF } from "@/lib/site"
 import { Lock, Repeat2, ShieldCheck, SlidersHorizontal } from "lucide-react"
 import Link from "next/link"
-
-export const revalidate = 60
 
 const EXAMPLE = 20_000_000
 
@@ -30,11 +28,7 @@ const FAQ = [
   { q: "Do I need a wallet?", a: "No. Sign in with email, Google, Telegram or Phantom and you get one. We pay the network fees.", more: "/docs/sign-in" }
 ]
 
-export default async function Home() {
-  // Read again at most every 60 s (revalidate above).
-  const stats = await programInfo("10 seconds").then((p) => p.stats, () => undefined)
-  const avg = stats && liveAverage(stats)
-
+export default function Home() {
   return (
     <main id="main" className="relative">
       <div className="blob top-10 right-[8%] size-[420px] bg-[#FFE1A6] opacity-70" aria-hidden="true" />
@@ -117,11 +111,9 @@ export default async function Home() {
           <div className="relative grid gap-12 lg:grid-cols-[1fr_1.2fr]">
             <div>
               <h2 className="font-display text-5xl leading-none font-extrabold tracking-[-0.03em] sm:text-[56px]">Built to be checked, not trusted.</h2>
-              <p className="mt-4 max-w-[44ch] text-lg text-white/70">What lucky buyers have actually paid, live from Solana.</p>
-              <p className="font-display mt-8 text-7xl font-extrabold text-gold">{avg === undefined ? "105.6%" : `${avg.toFixed(1)}%`}</p>
-              <p className="text-white/70">
-                {avg === undefined ? "promised average, for every mode" : `of the price, on average, over ${stats!.luckySettled} Draws. Promised: 105.6%.`}
-              </p>
+              <p className="mt-4 max-w-[44ch] text-lg text-white/70">What lucky buyers pay, on average.</p>
+              <p className="font-display mt-8 text-7xl font-extrabold text-gold">105.6%</p>
+              <p className="text-white/70">of the price, in every lucky mode</p>
               <Link href="/fair" className={`${buttonVariants({ variant: "light" })} mt-6`}>See the live numbers</Link>
             </div>
             <ul className="grid gap-4 sm:grid-cols-2">
@@ -146,7 +138,7 @@ export default async function Home() {
         <div>
           <h2 className="font-display text-5xl font-extrabold tracking-[-0.03em] sm:text-[56px]">Or just ask in Telegram.</h2>
           <p className="mt-4 max-w-[46ch] text-lg text-ink-soft">The bot finds and quotes cards. Nothing is bought until you tap Buy.</p>
-          <Link href="/wallet" className={`${buttonVariants({ variant: "light", size: "lg" })} mt-7`}>Connect Telegram</Link>
+          <Link href="/settings#telegram" className={`${buttonVariants({ variant: "light", size: "lg" })} mt-7`}>Connect Telegram</Link>
         </div>
         <div className="flex flex-col gap-3 rounded-[2.25rem] bg-sky-soft p-6 text-[15px] sm:p-8" aria-label="Example chat with the Luckout bot">
           <p className="self-end rounded-3xl rounded-br-md bg-ink px-4 py-2.5 text-white">A $10 Steam card, Classic</p>

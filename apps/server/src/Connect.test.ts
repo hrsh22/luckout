@@ -60,7 +60,7 @@ test("connecting exchanges the code with PKCE and saves the login sealed", async
   assert.match(asked.state!, /^[\w-]+$/, "a URL-safe state")
   assert.ok(!r.url.href.includes("client-secret"))
   const back = new URL(r.back)
-  assert.equal(`${back.origin}${back.pathname}`, "https://luckout.test/wallet")
+  assert.equal(`${back.origin}${back.pathname}`, "https://luckout.test/settings")
   assert.deepEqual([back.searchParams.get("bitrefill"), back.searchParams.get("code"), back.searchParams.get("state")], ["finish", "the-code", asked.state])
   assert.equal(r.exchangedBefore, 0, "the callback has no session, so it exchanges nothing")
   const exchange = oauth.grants("authorization_code")[0]!.params
@@ -92,7 +92,7 @@ test("the callback refuses a state that's altered or expired, a reply not from B
     }
   }))
   const { connected, ...backs } = r
-  for (const [what, to] of Object.entries(backs)) assert.equal(to, "https://luckout.test/wallet?bitrefill=failed", what)
+  for (const [what, to] of Object.entries(backs)) assert.equal(to, "https://luckout.test/settings?bitrefill=failed", what)
   assert.deepEqual(oauth.calls, [], "no code exchanged")
   assert.equal(connected, false)
 })
@@ -130,7 +130,7 @@ test("a login started from another Luckout account is refused when finished here
   const oauth = fakeBitrefillOAuth()
   const r = await run(oauth, Effect.gen(function*() {
     const connect = yield* Connect
-    // Mallory starts connecting, then gets Alice to finish the Bitrefill login: Alice's browser lands on our Wallet page.
+    // Mallory starts connecting, then gets Alice to finish the Bitrefill login: Alice's browser lands on our Settings page.
     const state = new URL(yield* connect.url("mallory.test")).searchParams.get("state")!
     const back = new URL(yield* connect.callback(new URLSearchParams({ code: "alices-code", state, iss: ISS }))).searchParams
     const refused = yield* connect.finish("alice.test", back.get("code")!, back.get("state")!).pipe(Effect.flip)

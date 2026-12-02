@@ -137,7 +137,7 @@ function Row({ a, open, onToggle }: { a: Activity; open: boolean; onToggle: () =
       <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-center gap-3 py-3 text-left">
         {r.icon}
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-semibold">{r.title}</span>
+          <span className="line-clamp-2 font-semibold break-words">{r.title}</span>
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-muted">{r.sub}</span>
         </span>
         <span className="shrink-0 text-right font-semibold whitespace-nowrap tabular-nums">{r.amount}</span>

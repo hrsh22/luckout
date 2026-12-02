@@ -1626,7 +1626,7 @@ test("a guest invoice costing more than the admitted price is never paid: the cu
 // Connect Bitrefill: a customer who logs in to their own Bitrefill account has their cards ordered on it, under its
 // limits instead of a guest's, and still paid from the Pay Wallet.
 
-/** Connects `who`'s Bitrefill account the way the browser does: our authorize URL, Bitrefill's redirect back, then the Wallet page. */
+/** Connects `who`'s Bitrefill account the way the browser does: our authorize URL, Bitrefill's redirect back, then the Settings page. */
 const connectAs = (who: string) =>
   Connect.use((c) =>
     Effect.gen(function*() {
