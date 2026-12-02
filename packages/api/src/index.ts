@@ -182,6 +182,8 @@ export class Purchase extends Schema.Class<Purchase>("Purchase")({
   /** The purchase's id in the contract, once admitted: what reclaim and retry_draw take. */
   contractPurchaseId: Schema.optional(Schema.Int),
   createdAt: Schema.String,
+  /** When it last moved on a step (ISO): delivered, failed, its Draw or refund recorded. Marking it used doesn't count. */
+  updatedAt: Schema.optional(Schema.String),
   /** When the customer marked this delivered card used (ISO); absent while unused. Only their own note. */
   usedAt: Schema.optional(Schema.String)
 }) {}
@@ -190,6 +192,28 @@ export class Purchase extends Schema.Class<Purchase>("Purchase")({
 export class PurchasePage extends Schema.Class<PurchasePage>("PurchasePage")({
   items: Schema.Array(Purchase),
   next: Schema.optional(Schema.String)
+}) {}
+
+/**
+ * One change to the Balance (the Wallet's Activity), at `at`. A card charged to it: one that fails comes back to it, in
+ * full or in part later (`purchase.refund`), on the same item. A Lucky card's Draw paying cashback into it. USDC from the
+ * Deposit Address moved in, or a withdrawal to `to`, of which `fee` opened that address's USDC account (`id`: the
+ * transaction).
+ */
+export const Activity = Schema.Union([
+  Schema.Struct({ kind: Schema.Literals(["card", "cashback"]), at: Schema.String, purchase: Purchase }),
+  Schema.Struct({ kind: Schema.Literal("deposit"), at: Schema.String, id: Schema.String, amount: MicroUsdc }),
+  Schema.Struct({ kind: Schema.Literal("withdrawal"), at: Schema.String, id: Schema.String, amount: MicroUsdc, fee: MicroUsdc, to: Schema.optional(Schema.String) })
+])
+export type Activity = typeof Activity.Type
+
+/** One page of the Activity, newest first. `seenAt`: until when the customer has seen it; `asOf`: when this was read. */
+export class ActivityPage extends Schema.Class<ActivityPage>("ActivityPage")({
+  items: Schema.Array(Activity),
+  /** The `before` of the following page; absent on the last. */
+  next: Schema.optional(Schema.String),
+  seenAt: Schema.optional(Schema.String),
+  asOf: Schema.String
 }) {}
 
 export class NewPurchase extends Schema.Class<NewPurchase>("NewPurchase")({
@@ -466,6 +490,16 @@ export class PurchasesApi extends HttpApiGroup.make("purchases").add(
     success: PurchasePage
   }),
   HttpApiEndpoint.get("get", "/purchases/:id", { params: { id: Schema.String }, success: Purchase, error: NotFound }),
+  /** The Balance's Activity, newest first, a page at a time. `before` is the `next` of the page before. */
+  HttpApiEndpoint.get("activity", "/activity", {
+    query: { before: Schema.optional(Schema.String.check(Schema.isPattern(/^(card|cashback|deposit|withdrawal):[0-9A-Za-z-]{1,100}$/))) },
+    success: ActivityPage
+  }),
+  /** The customer has seen their Activity up to `at`: the `asOf` of the page they were shown. */
+  HttpApiEndpoint.post("activitySeen", "/activity/seen", {
+    payload: Schema.Struct({ at: Schema.String.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/)) }),
+    success: HttpApiSchema.NoContent
+  }),
   /** Cancels a purchase still waiting for credit; nothing was charged. */
   HttpApiEndpoint.post("cancel", "/purchases/:id/cancel", { params: { id: Schema.String }, success: Purchase, error: [NotFound, PurchaseInvalid] }),
   /**

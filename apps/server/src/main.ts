@@ -266,7 +266,7 @@ const DepositsHandlers = HttpApiBuilder.group(Api, "deposits", (handlers) =>
       approval: ({ payload }) =>
         CurrentAccount.use((a) => deposits.approval(a.accountId, payload.mode)).pipe(Effect.map((p) => new PreparedTransaction(p)), Effect.mapError(invalid)),
       submit: ({ payload }) =>
-        CurrentAccount.use((a) => solana.cosign(payload.transaction, payload.token, a.accountId)).pipe(
+        CurrentAccount.use((a) => solana.cosign(payload.transaction, payload.token, a.accountId).pipe(Effect.tap((o) => deposits.record(a.accountId, o)))).pipe(
           Effect.tap(() => deposits.nudge),
           Effect.map((o) => new Submitted({ signature: o.signature })),
           Effect.mapError(invalid)
@@ -299,6 +299,8 @@ const PurchaseHandlers = HttpApiBuilder.group(Api, "purchases", (handlers) =>
       create: ({ payload }) => CurrentAccount.use((a) => purchases.create(a.accountId, payload)),
       createCart: ({ payload }) => CurrentAccount.use((a) => purchases.createCart(a.accountId, payload.items)),
       list: ({ query }) => CurrentAccount.use((a) => purchases.list(a.accountId, { before: query.before })),
+      activity: ({ query }) => CurrentAccount.use((a) => purchases.activity(a.accountId, { before: query.before })),
+      activitySeen: ({ payload }) => CurrentAccount.use((a) => purchases.activitySeen(a.accountId, payload.at)),
       get: ({ params }) =>
         UUID.test(params.id)
           ? CurrentAccount.use((a) => purchases.get(a.accountId, params.id))

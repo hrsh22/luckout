@@ -32,6 +32,10 @@ _Avoid_: Order (that's Bitrefill's), batch
 The customer's USDC held by the contract on their behalf; purchases debit it, Cashback and failed purchases credit it, and any unlocked amount can be withdrawn at any time.
 _Avoid_: Wallet, account credit, house funds
 
+**Activity**:
+Every change to a customer's Balance, newest first, on the Wallet page: deposits, cards (a failed one with its refund on the same line), Cashback and withdrawals. What changed since they last opened it is summed up once at the top.
+_Avoid_: History (that's the Purchases page), transactions, notifications
+
 **Top-Up**:
 Moving value from any supported chain into a customer's Balance through a NEAR Intents swap followed by a deposit. A token NEAR Intents doesn't take (ORE) first goes through a Jupiter swap, in a transaction the customer's own Solana wallet signs (ADR-0014).
 _Avoid_: Payment, bridge

@@ -13,6 +13,7 @@ import {
   Quote,
   redemptionFields
 } from "@luckout/api"
+import { type Activity, ActivityPage } from "@luckout/api"
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token"
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js"
 import { Cause, Config, Context, Deferred, Effect, Fiber, FiberSet, Layer, Option, Schedule, Semaphore } from "effect"
@@ -418,6 +419,10 @@ export class Purchases extends Context.Service<Purchases, {
   /** Newest first. `before`: the id of the last purchase already seen; `limit`: the page size (100 unless given). */
   list(accountId: string, page?: { readonly before?: string | undefined; readonly limit?: number | undefined }): Effect.Effect<PurchasePage>
   get(accountId: string, id: string): Effect.Effect<Purchase, NotFound>
+  /** Every change to the Balance, newest first (ActivityPage). `before`: a page's `next`; `limit`: 50 unless given. */
+  activity(accountId: string, page?: { readonly before?: string | undefined; readonly limit?: number | undefined }): Effect.Effect<ActivityPage>
+  /** The customer has seen their Activity up to `at`: never later than now, and never moved back. */
+  activitySeen(accountId: string, at: string): Effect.Effect<void>
   /** The customer cancels a checkout still waiting for money, by any of its cards: nothing was charged. */
   cancel(accountId: string, id: string): Effect.Effect<Purchase, NotFound | PurchaseInvalid>
   /** The customer marks their own delivered card used, or unused again; nothing else changes. */
@@ -1375,6 +1380,7 @@ export class Purchases extends Context.Service<Purchases, {
           ...(row.settle_tx ? { settleTx: row.settle_tx.signature } : {}),
           ...(row.contract_purchase_id !== null ? { contractPurchaseId: Number(row.contract_purchase_id) } : {}),
           createdAt: new Date(row.created_at).toISOString(),
+          updatedAt: new Date(row.updated_at).toISOString(),
           ...(row.used_at && row.step === "settled" ? { usedAt: new Date(row.used_at).toISOString() } : {})
         })
       }
@@ -1714,6 +1720,64 @@ export class Purchases extends Context.Service<Purchases, {
           Effect.flatMap((r) => (r[0] ? Effect.succeed(view(r[0])) : Effect.fail(new NotFound())))
         )
 
+      // Cards and cashback come from purchases, deposits and withdrawals from balance_moves; Postgres orders them all,
+      // and reads `before` ("kind:id") back from the same list, so a page boundary never drops or repeats one.
+      const activity = (accountId: string, page: { readonly before?: string | undefined; readonly limit?: number | undefined } = {}) =>
+        Effect.gen(function*() {
+          const limit = page.limit ?? 50
+          // Read first, so whatever lands while the page is read comes after it, unseen.
+          const [seen] = yield* sql<{ seen: Date | string | null; now: Date | string }>`
+            SELECT (SELECT activity_seen_at FROM known_accounts WHERE account_id = ${accountId}) AS seen, now() AS now`
+          const [kind, id] = (page.before ?? "").split(/:(.*)/s)
+          const rows = yield* sql<{ kind: Activity["kind"]; id: string; at: Date | string }>`
+            WITH items AS (
+              SELECT 'card' AS kind, id::text AS id, created_at AS at FROM purchases WHERE account_id = ${accountId} AND contract_purchase_id IS NOT NULL
+              UNION ALL
+              SELECT 'cashback', id::text, updated_at FROM purchases WHERE account_id = ${accountId} AND step = 'settled' AND (draw->>'cashback')::bigint > 0
+              UNION ALL
+              SELECT kind, signature, at FROM balance_moves WHERE account_id = ${accountId})
+            SELECT kind, id, at FROM items
+            WHERE ${page.before ? sql`(at, kind, id) < (SELECT at, kind, id FROM items WHERE kind = ${kind ?? ""} AND id = ${id ?? ""})` : sql`true`}
+            ORDER BY at DESC, kind DESC, id DESC LIMIT ${limit + 1}`
+          const shown = rows.slice(0, limit)
+          const ids = (kinds: ReadonlyArray<string>) => [...new Set(shown.filter((r) => kinds.includes(r.kind)).map((r) => r.id))]
+          const cards = ids(["card", "cashback"])
+          const moves = ids(["deposit", "withdrawal"])
+          // Without codes: the Activity never needs them.
+          const purchases = new Map(
+            (cards.length === 0 ? [] : yield* sql<Row>`SELECT * FROM purchases WHERE account_id = ${accountId} AND id::text IN ${sql.in(cards)}`)
+              .map((r) => [String(r.id), view({ ...r, redemption: null })])
+          )
+          const moved = new Map(
+            (moves.length === 0 ? [] : yield* sql<{ signature: string; kind: string; amount: string; fee: string; to_address: string | null }>`
+              SELECT signature, kind, amount::text AS amount, fee::text AS fee, to_address FROM balance_moves
+              WHERE account_id = ${accountId} AND signature IN ${sql.in(moves)}`).map((m) => [m.signature, m])
+          )
+          const items = shown.flatMap((r): Array<Activity> => {
+            const at = new Date(r.at).toISOString()
+            const p = purchases.get(r.id)
+            if (r.kind === "card" || r.kind === "cashback") return p ? [{ kind: r.kind, at, purchase: p }] : []
+            const m = moved.get(r.id)
+            if (!m) return []
+            return m.kind === "deposit"
+              ? [{ kind: "deposit", at, id: m.signature, amount: Number(m.amount) }]
+              : [{ kind: "withdrawal", at, id: m.signature, amount: Number(m.amount), fee: Number(m.fee), ...(m.to_address ? { to: m.to_address } : {}) }]
+          })
+          const last = shown.at(-1)
+          return new ActivityPage({
+            items,
+            ...(rows.length > limit && last ? { next: `${last.kind}:${last.id}` } : {}),
+            ...(seen?.seen ? { seenAt: new Date(seen.seen).toISOString() } : {}),
+            asOf: new Date(seen!.now).toISOString()
+          })
+        }).pipe(Effect.orDie)
+
+      const activitySeen = (accountId: string, at: string) =>
+        sql`UPDATE known_accounts SET activity_seen_at = GREATEST(activity_seen_at, LEAST(${at}::timestamptz, now())) WHERE account_id = ${accountId}`.pipe(
+          Effect.asVoid,
+          Effect.orDie
+        )
+
       const cancel = (accountId: string, id: string) =>
         Effect.gen(function*() {
           const [row] = yield* sql<Row>`SELECT * FROM purchases WHERE id = ${id} AND account_id = ${accountId}`.pipe(Effect.orDie)
@@ -1874,6 +1938,8 @@ export class Purchases extends Context.Service<Purchases, {
         createCart,
         list,
         get,
+        activity,
+        activitySeen,
         cancel,
         setUsed,
         promoteWaiting: promote,

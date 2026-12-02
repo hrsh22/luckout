@@ -1975,6 +1975,80 @@ test("the purchase list pages newest first, every purchase exactly once, and onl
   }))
 })
 
+test("the Activity lists charged cards, cashback, deposits and withdrawals newest first, each once across pages, only the caller's own", async () => {
+  const w = world()
+  const r = await w.run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const card = (who: string, step: string, minutesAgo: number, extra: { charged?: boolean; cashback?: number; changedAgo?: number } = {}) =>
+      sql<{ id: string }>`
+        WITH co AS (INSERT INTO checkouts (account_id, step) VALUES ('test', 'done') RETURNING id) INSERT INTO purchases (checkout_id, account_id, idempotency_key, voucher_id, voucher_name, package_value, requested_mode, reference_price, max_debit, step, contract_purchase_id, draw, created_at, updated_at)
+        VALUES ((SELECT id FROM co), ${who}, ${crypto.randomUUID()}, 'amazon-us', 'Card', '10', '"normal"', 10000000, 10000000, ${step}, ${extra.charged === false ? null : 0},
+                ${extra.cashback === undefined ? null : JSON.stringify({ game_version: 1, final_price: 10000000 - extra.cashback, cashback: extra.cashback })}::jsonb,
+                date_trunc('minute', now()) - make_interval(mins => ${minutesAgo}), date_trunc('minute', now()) - make_interval(mins => ${extra.changedAgo ?? minutesAgo}))
+        RETURNING id`.pipe(Effect.map((r) => r[0]!.id))
+    const move = (who: string, kind: string, minutesAgo: number, amount: number) =>
+      sql`INSERT INTO balance_moves (signature, account_id, kind, amount, fee, to_address, at)
+          VALUES (${crypto.randomUUID()}, ${who}, ${kind}, ${amount}, ${kind === "withdrawal" ? 230000 : 0}, ${kind === "withdrawal" ? "friend" : null},
+                  date_trunc('minute', now()) - make_interval(mins => ${minutesAgo}))`
+    yield* move("alice.test", "deposit", 10, 25_000_000)
+    const lucky = yield* card("alice.test", "settled", 8, { cashback: 2_000_000, changedAgo: 7 })
+    const failed = yield* card("alice.test", "failed", 6)
+    yield* card("alice.test", "rejected", 5, { charged: false })
+    yield* move("alice.test", "withdrawal", 4, 5_000_000)
+    // Two at one instant: both listed, in a fixed order.
+    const plain = yield* card("alice.test", "settled", 2)
+    yield* move("alice.test", "deposit", 2, 1_000_000)
+    yield* card("bob.test", "settled", 0)
+    yield* move("bob.test", "deposit", 0, 9_000_000)
+    const p = yield* Purchases
+    const seen: Array<string> = []
+    let before: string | undefined
+    for (let i = 0; i < 6; i++) {
+      const page = yield* p.activity("alice.test", { limit: 2, before })
+      assert.ok(page.items.length <= 2)
+      seen.push(...page.items.map((x) => `${x.kind} ${"purchase" in x ? x.purchase.id : x.amount}`))
+      before = page.next
+      if (!before) break
+    }
+    const all = yield* p.activity("alice.test")
+    return { seen, all, lucky, failed, plain }
+  }))
+  assert.deepEqual(r.seen, [
+    "deposit 1000000",
+    `card ${r.plain}`,
+    "withdrawal 5000000",
+    `card ${r.failed}`,
+    `cashback ${r.lucky}`,
+    `card ${r.lucky}`,
+    "deposit 25000000"
+  ], "newest first, the cashback when its Draw paid, nothing uncharged, nothing of bob's, each once")
+  assert.equal(r.all.items.length, 7)
+  assert.equal(r.all.next, undefined)
+  const withdrawal = r.all.items.find((x) => x.kind === "withdrawal")
+  assert.deepEqual(withdrawal && { fee: withdrawal.fee, to: withdrawal.to }, { fee: 230000, to: "friend" })
+})
+
+test("the Activity is seen up to a time that never moves back, nor past now", async () => {
+  const w = world()
+  const r = await w.run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`INSERT INTO known_accounts (account_id) VALUES ('alice.test')`
+    const p = yield* Purchases
+    const first = yield* p.activity("alice.test")
+    yield* p.activitySeen("alice.test", first.asOf)
+    const marked = (yield* p.activity("alice.test")).seenAt
+    yield* p.activitySeen("alice.test", "2020-01-01T00:00:00Z")
+    const back = (yield* p.activity("alice.test")).seenAt
+    yield* p.activitySeen("alice.test", "2999-01-01T00:00:00.000Z")
+    const ahead = yield* p.activity("alice.test")
+    return { first, marked, back, ahead }
+  }))
+  assert.equal(r.first.seenAt, undefined, "never seen yet")
+  assert.equal(r.marked, r.first.asOf)
+  assert.equal(r.back, r.first.asOf, "an older time doesn't move it back")
+  assert.ok(Date.parse(r.ahead.seenAt!) <= Date.parse(r.ahead.asOf), "a later one stops at now")
+})
+
 test("a customer marks their own delivered card used, again changes nothing, and unused clears it; the list carries it", async () => {
   const w = world()
   const r = await w.run(Effect.gen(function*() {

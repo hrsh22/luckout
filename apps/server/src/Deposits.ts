@@ -17,7 +17,7 @@ import { SqlClient } from "effect/sql"
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { Alerts } from "./Alerts.ts"
 import type { Customer } from "./Program.ts"
-import { type RawAccount, Solana, SolanaUnavailable } from "./Solana.ts"
+import { type Outcome, type RawAccount, Solana, SolanaUnavailable } from "./Solana.ts"
 import { Swap } from "./Swap.ts"
 
 const MAX_APPROVAL = 2n ** 64n - 1n
@@ -85,6 +85,8 @@ export class Deposits extends Context.Service<Deposits, {
   defaultMode(wallet: string, mode: Mode): Effect.Effect<Prepared, SolanaUnavailable>
   /** Takes back a card nobody confirmed or failed within 24 hours (the program checks the time). */
   reclaim(wallet: string, purchaseId: string): Effect.Effect<Prepared, SolanaUnavailable>
+  /** Keeps what a landed transaction deposited into or withdrew from `wallet`'s Balance, for its Activity. Never fails. */
+  record(wallet: string, outcome: Outcome): Effect.Effect<void>
 }>()("luckout/Deposits") {
   static readonly layer = Layer.effect(
     Deposits,
@@ -133,6 +135,30 @@ export class Deposits extends Context.Service<Deposits, {
           }
         })
 
+      const record = (walletText: string, o: Outcome) =>
+        Effect.gen(function*() {
+          const wallet = new PublicKey(walletText)
+          const mine = (name: string) => o.events.filter((e) => e.name === name && (e.data.customer as PublicKey).equals(wallet))
+          const sum = (es: ReadonlyArray<{ readonly data: Record<string, unknown> }>) => es.reduce((s, e) => s + BigInt(String(e.data.amount)), 0n)
+          const keep = (kind: "deposit" | "withdrawal", amount: bigint, fee = 0n, to: string | null = null) =>
+            sql`INSERT INTO balance_moves (signature, account_id, kind, amount, fee, to_address)
+                VALUES (${o.signature}, ${walletText}, ${kind}, ${Number(amount)}, ${Number(fee)}, ${to}) ON CONFLICT DO NOTHING`
+          const deposited = mine("Deposited")
+          if (deposited.length > 0) yield* keep("deposit", sum(deposited))
+          const withdrawn = mine("Withdrawn")
+          if (withdrawn.length === 0) return
+          // A withdrawal to an address with no USDC account pays for opening it with a part to the Pay Wallet (withdrawal).
+          const { pay_wallet } = yield* solana.config
+          const toUs = withdrawn.filter((e) => (e.data.to as PublicKey).equals(pay_wallet))
+          const main = withdrawn.find((e) => !(e.data.to as PublicKey).equals(pay_wallet))
+          if (!main) return yield* keep("withdrawal", sum(withdrawn))
+          // Named by the address the customer gave: the owner of the USDC account it landed in.
+          const usdc = main.data.to as PublicKey
+          const [account] = yield* solana.accounts([usdc])
+          const to = account && account.data.length >= 64 ? new PublicKey(account.data.subarray(32, 64)) : usdc
+          yield* keep("withdrawal", sum(withdrawn), sum(toUs), to.toBase58())
+        }).pipe(Effect.catchCause((cause) => Effect.logWarning(`couldn't keep ${o.signature} in ${walletText}'s Activity`, cause)))
+
       const depositFor = (wallet: PublicKey, usdc: PublicKey) =>
         solana.send([
           program.instruction("deposit_for", {
@@ -177,6 +203,7 @@ export class Deposits extends Context.Service<Deposits, {
           const movable = ours ? (t.amount < t.delegated ? t.amount : t.delegated) : 0n
           if (movable >= MIN_DEPOSIT) {
             yield* depositFor(c.wallet, c.usdc).pipe(
+              Effect.tap((o) => record(c.account_id, o)),
               Effect.andThen(Effect.sync(() => failures.delete(c.account_id))),
               Effect.andThen(alerts.customer(c.account_id, `$${(Number(movable) / 1e6).toFixed(2)} arrived in your Luckout balance.`)),
               Effect.catch((e) => depositFailed(c.account_id, e.message))
@@ -276,7 +303,7 @@ export class Deposits extends Context.Service<Deposits, {
           Effect.map(accountOf)
         )
 
-      return Deposits.of({ approval, status, account, sweep, nudge, withdrawalFee, withdrawal, limits, defaultMode, reclaim })
+      return Deposits.of({ approval, status, account, sweep, nudge, withdrawalFee, withdrawal, limits, defaultMode, reclaim, record })
     })
   )
 }
