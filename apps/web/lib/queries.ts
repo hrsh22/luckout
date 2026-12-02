@@ -397,6 +397,44 @@ const transfers = readFamily((_token: string) => (c) => c.topup.transfers(), {
 export const useTransfers = (token: string | undefined) => useAtomValue(orIdle(token && transfers(token)))
 
 /**
+ * The Balance's Activity (Wallet), newest first. Its first page is read on every page, for the balance chip's dot:
+ * again every minute, every 5 s while a card bought in the last 15 minutes is on its way, when the tab comes back, and
+ * after a buy. Older pages once asked for.
+ */
+const newestActivity = readFamily((_token: string) => (c) => c.purchases.activity({ query: {} }), {
+  focus: true,
+  keys: { activity: [], purchases: [] },
+  every: (page) => (page?.items.some((a) => a.kind === "card" && pending(a.purchase) && fresh(a.purchase)) ? 5000 : 60_000)
+})
+const olderActivity = Atom.family((k: { token: string; from: string }) =>
+  Atom.withServerValueInitial(Luckout.runtime.pull(Stream.paginate(k.from, (before: string) =>
+    call((c) => c.purchases.activity({ query: { before } })).pipe(Effect.map((page) => [[page], Option.fromNullishOr(page.next)] as const))
+  )))
+)
+export const useActivity = (token: string | undefined) => {
+  const registry = useContext(RegistryContext)
+  const result = useAtomValue(orIdle(token && newestActivity(token)))
+  const first = dataOf(result)
+  const [wanted, setWanted] = useState(false)
+  const older = token && first?.next ? olderActivity({ token, from: first.next }) : undefined
+  const olderResult = useAtomValue(orIdle(wanted && older))
+  const pages = first ? [first, ...(dataOf(olderResult)?.items ?? [])] : undefined
+  return {
+    first,
+    /** Its first page is being read again: what shows may be an older answer. */
+    waiting: result.waiting,
+    items: pages?.flatMap((p) => p.items),
+    hasNextPage: pages?.at(-1)?.next !== undefined,
+    loadingMore: olderResult.waiting,
+    more: () => {
+      if (!older) return
+      if (!wanted) setWanted(true)
+      else registry.set(older, undefined)
+    }
+  }
+}
+
+/**
  * The customer's Deposit Address, whether its one-time approval stands, the USDC waiting there and any USDT or ORE
  * there (ADR-0015). Read again every 20 seconds while it's on screen: deposits land by themselves.
  */

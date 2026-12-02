@@ -474,6 +474,21 @@ export const migrationSteps = {
     const seed = yield* Config.option(Config.String("BITREFILL_CLIENT_ID"))
     yield* sql`ALTER TABLE bitrefill_connections ADD COLUMN client_id TEXT`
     if (Option.isSome(seed)) yield* sql`UPDATE bitrefill_connections SET client_id = ${seed.value}`
+  }),
+  // The Balance's Activity (Wallet): each deposit the sweep moved in and each withdrawal we co-signed, as it landed;
+  // cards, refunds and cashback are on their purchases already. Until when the customer has seen it all.
+  "0040_balance_moves": Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE balance_moves (
+      signature TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('deposit', 'withdrawal')),
+      amount BIGINT NOT NULL,
+      fee BIGINT NOT NULL DEFAULT 0,
+      to_address TEXT,
+      at TIMESTAMPTZ NOT NULL DEFAULT now())`
+    yield* sql`CREATE INDEX balance_moves_account ON balance_moves (account_id, at)`
+    yield* sql`ALTER TABLE known_accounts ADD COLUMN activity_seen_at TIMESTAMPTZ`
   })
 }
 const migrations = Migrator.fromRecord(migrationSteps)

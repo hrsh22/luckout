@@ -233,15 +233,27 @@ test("a withdrawal to an address with no USDC account pays for opening it, from 
     const tooSmall = yield* messageOf(deposits.withdrawal(id, fee, to.toBase58(), fee))
     const before = lamportsOf(world, world.feePayer.publicKey)
     const w = yield* deposits.withdrawal(id, 2_000_000, to.toBase58(), fee)
-    yield* solana.cosign(signAs(wallet, w.transaction), w.token, wallet.publicKey.toBase58())
+    const first = yield* solana.cosign(signAs(wallet, w.transaction), w.token, wallet.publicKey.toBase58())
     const spent = before - lamportsOf(world, world.feePayer.publicKey)
     const feeNow = yield* deposits.withdrawalFee(id, to.toBase58())
     const w2 = yield* deposits.withdrawal(id, 1_000_000, to.toBase58(), 0)
-    yield* solana.cosign(signAs(wallet, w2.transaction), w2.token, wallet.publicKey.toBase58())
+    const second = yield* solana.cosign(signAs(wallet, w2.transaction), w2.token, wallet.publicKey.toBase58())
     const l = yield* deposits.limits(id, 50_000_000n, 2n ** 64n - 1n)
-    yield* solana.cosign(signAs(wallet, l.transaction), l.token, wallet.publicKey.toBase58())
-    return { fee, unagreed, tooSmall, spent, feeNow, customer: yield* solana.customer(wallet.publicKey) }
+    const limits = yield* solana.cosign(signAs(wallet, l.transaction), l.token, wallet.publicKey.toBase58())
+    // As the submit route does with each one; again changes nothing.
+    for (const o of [first, second, limits, first]) yield* deposits.record(id, o)
+    const sql = yield* SqlClient.SqlClient
+    const moves = yield* sql<{ kind: string; amount: string; fee: string; to_address: string | null; signature: string }>`
+      SELECT kind, amount::text AS amount, fee::text AS fee, to_address, signature FROM balance_moves WHERE account_id = ${id} ORDER BY at, kind DESC`
+    return { fee, unagreed, tooSmall, spent, feeNow, customer: yield* solana.customer(wallet.publicKey), moves, first: first.signature, second: second.signature }
   }))
+  // The Activity: the sweep's deposit, then each withdrawal as a whole, named by the address given, not its USDC account.
+  assert.deepEqual(r.moves.map((m) => [m.kind, m.amount, m.fee, m.to_address]), [
+    ["deposit", "5000000", "0", null],
+    ["withdrawal", "2000000", "230000", to.toBase58()],
+    ["withdrawal", "1000000", "0", to.toBase58()]
+  ])
+  assert.deepEqual(r.moves.slice(1).map((m) => m.signature), [r.first, r.second])
   assert.equal(world.svm.minimumBalanceForRentExemption(165n), RENT)
   assert.equal(r.fee, 230_000, "its rent at $150, rounded up to the cent")
   assert.match(r.unagreed, /no USDC account yet\. Opening one costs \$0\.23/, "refused unless the customer agreed to it")

@@ -44,7 +44,7 @@ const open = (t: Transfer) => t.deadline !== undefined && Date.parse(t.deadline)
  */
 export function InTransit() {
   const { token } = useSession()
-  // Finished ones go to RecentTransfers, at the bottom: only what's moving or needs a look stays up here.
+  // Finished ones show in the Activity, as what they added: only what's moving or needs a look stays up here.
   const list = (dataOf(useTransfers(token)) ?? []).filter((t) => t.phase !== "done")
   if (list.length === 0) return null
   const active = list.some((t) => ACTIVE_PHASES.has(t.phase))
@@ -55,36 +55,6 @@ export function InTransit() {
       <ul className="flex flex-col divide-y divide-line">
         {list.map((t) => <Row key={t.depositAddress} t={t} />)}
       </ul>
-    </section>
-  )
-}
-
-/** Top-Ups that landed in the last day, one line each, at the bottom of the wallet. */
-export function RecentTransfers() {
-  const { token } = useSession()
-  const done = (dataOf(useTransfers(token)) ?? []).filter((t) => t.phase === "done")
-  const [all, setAll] = useState(false)
-  if (done.length === 0) return null
-  return (
-    <section className="flex flex-col gap-3">
-      <h2 className="font-display text-3xl font-extrabold">Recent top-ups</h2>
-      <ul className="card flex flex-col divide-y divide-line px-6 py-1">
-        {(all ? done : done.slice(0, 3)).map((t) => (
-          <li key={t.depositAddress} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3 text-sm">
-            <CircleCheck size={18} className="shrink-0 text-good" aria-hidden="true" />
-            <span className="font-semibold">{titleOf(t)}</span>
-            <span className="text-muted">{when(t.createdAt)}</span>
-            <a href={t.explorer} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 text-muted underline-offset-2 hover:underline">
-              Track<ExternalLink size={14} aria-hidden="true" />
-            </a>
-          </li>
-        ))}
-      </ul>
-      {done.length > 3 && (
-        <button type="button" className="self-start text-sm font-semibold text-muted underline-offset-4 hover:text-ink hover:underline" onClick={() => setAll(!all)}>
-          {all ? "Show fewer" : `Show all ${done.length}`}
-        </button>
-      )}
     </section>
   )
 }

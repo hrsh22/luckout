@@ -3,7 +3,8 @@
 import { BitrefillAccount, BitrefillLimits, CheckoutEmailForm } from "@/components/checkout-email"
 import { AddFundsSheet, DepositPanel, WithdrawSheet } from "@/components/funds"
 import { HelpLink } from "@/components/help-link"
-import { InTransit, RecentTransfers } from "@/components/in-transit"
+import { ActivityList, AwayBanner } from "@/components/activity"
+import { InTransit } from "@/components/in-transit"
 import { DailyReset } from "@/components/local-time"
 import { ModePicker } from "@/components/mode-picker"
 import { Money } from "@/components/money"
@@ -107,6 +108,10 @@ export default function WalletPage() {
         </div>
       </section>
 
+      <AwayBanner />
+      <InTransit />
+      <ActivityList />
+
       <section id="deposit" className="flex scroll-mt-28 flex-col gap-4">
         <div>
           <h2 className="font-display text-3xl font-extrabold">{approved === false && !account ? "Set up deposits" : "Deposit Address"}</h2>
@@ -117,8 +122,6 @@ export default function WalletPage() {
           <Button variant="light" className="self-start" onClick={() => add("chain")}>Top up from another chain</Button>
         )}
       </section>
-
-      <InTransit />
 
       <section className="flex flex-col gap-4">
         <div>
@@ -156,8 +159,6 @@ export default function WalletPage() {
         <h2 className="font-display text-3xl font-extrabold">Telegram</h2>
         <TelegramLink />
       </section>
-
-      <RecentTransfers />
 
       <AddFundsSheet open={adding} onOpenChange={setAdding} tab={addTab} />
       <WithdrawSheet open={withdrawing} onOpenChange={setWithdrawing} />
