@@ -329,7 +329,7 @@ test("tracking follows every Top-Up, sweeps the Deposit Address once one is deli
     Effect.gen(function*() {
       yield* Effect.sleep("100 millis") // the start-up pass is done
       const add = (address: string, o: Record<string, unknown>) =>
-        sql`INSERT INTO intents_swaps ${sql.insert({ deposit_address: address, account_id: ME, direction: "in", usdc: 2_500_000, symbol: "USDC", chain: "base", amount_in: "2.525765", time_estimate: 60, refund_to: EVM, ...o })}`
+        sql`INSERT INTO intents_swaps ${sql.insert({ deposit_address: address, account_id: ME, usdc: 2_500_000, symbol: "USDC", chain: "base", amount_in: "2.525765", time_estimate: 60, refund_to: EVM, ...o })}`
       yield* add("delivered", {})
       yield* add("refunded", {})
       yield* add("late", { status: "PROCESSING", deposit_seen_at: new Date(Date.now() - 30 * 60_000) })
@@ -360,7 +360,7 @@ test("tracking follows every Top-Up, sweeps the Deposit Address once one is deli
 test("a Top-Up's status is 1Click's, for the customer's own Top-Ups only", async () => {
   const r = await world().run((t, sql) =>
     Effect.gen(function*() {
-      yield* sql`INSERT INTO intents_swaps (deposit_address, account_id, direction, usdc) VALUES ('mine', ${ME}, 'in', 1000000)`
+      yield* sql`INSERT INTO intents_swaps (deposit_address, account_id, usdc) VALUES ('mine', ${ME}, 1000000)`
       return [(yield* t.status(ME, "mine")).status, yield* said(t.status(OTHER, "mine"))]
     })
   )
@@ -415,8 +415,8 @@ test("paid Top-Ups 1Click hasn't seen reach the admin one by one only up to a ha
     Effect.gen(function*() {
       yield* Effect.sleep("100 millis") // the start-up pass is done
       // Twelve Top-Ups of several accounts, each with a transaction named for it, ten minutes past their deadline.
-      yield* sql`INSERT INTO intents_swaps (deposit_address, account_id, direction, usdc, symbol, chain, amount_in, deposit_tx, deadline)
-                 SELECT 'named-' || i, 'someone' || i, 'in', 1000000, 'USDC', 'base', '1.01', 'tx-' || i, now() - interval '10 minutes' FROM generate_series(1, 12) i`
+      yield* sql`INSERT INTO intents_swaps (deposit_address, account_id, usdc, symbol, chain, amount_in, deposit_tx, deadline)
+                 SELECT 'named-' || i, 'someone' || i, 1000000, 'USDC', 'base', '1.01', 'tx-' || i, now() - interval '10 minutes' FROM generate_series(1, 12) i`
       yield* t.trackNow
     })
   )
@@ -472,8 +472,8 @@ test("two real quotes for one account at the same moment: one goes ahead, so the
 
 test("a Top-Up 1Click has seen money in is checked every pass, however many unpaid quotes are waiting; unpaid ones still get part of each pass", async () => {
   const quotes = (sql: SqlClient.SqlClient, n: number, prefix: string, status: string | null, checkedAt: Date, deposit_tx: string | null = null) =>
-    sql`INSERT INTO intents_swaps (deposit_address, account_id, direction, usdc, status, checked_at, deadline, deposit_tx)
-        SELECT ${prefix} || i, 'someone', 'in', 1000000, ${status}, ${checkedAt}, now() + interval '30 minutes', ${deposit_tx} FROM generate_series(1, ${n}) i`
+    sql`INSERT INTO intents_swaps (deposit_address, account_id, usdc, status, checked_at, deadline, deposit_tx)
+        SELECT ${prefix} || i, 'someone', 1000000, ${status}, ${checkedAt}, now() + interval '30 minutes', ${deposit_tx} FROM generate_series(1, ${n}) i`
   const anHourAgo = new Date(Date.now() - 3_600_000)
   // 200 quotes nobody paid into (or only named a hash for, which 1Click now knows of), none checked for an hour; one
   // in flight, checked a moment ago.

@@ -389,9 +389,10 @@ export class Admin extends Context.Service<Admin, {
           LEFT JOIN checkout_emails e ON e.account_id = k.account_id
           LEFT JOIN bitrefill_connections b ON b.account_id = k.account_id
           GROUP BY k.account_id, t.telegram_name, e.account_id, b.account_id
-          -- Buyers first, then accounts the contract knows, then the newest sign-ups: signing in is free, so
+          -- Buyers first, then accounts that deposited, then the newest sign-ups: signing in is free, so
           -- sign-ups that never deposited can't crowd the rest out.
-          ORDER BY max(p.created_at) DESC NULLS LAST, k.onchain DESC, k.first_seen DESC
+          ORDER BY max(p.created_at) DESC NULLS LAST, EXISTS (SELECT 1 FROM balance_moves m WHERE m.account_id = k.account_id AND m.kind = 'deposit') DESC,
+                   k.first_seen DESC
           LIMIT ${USERS_SHOWN}`.pipe(Effect.orDie)
         const accounts = yield* Effect.forEach(rows, (r) =>
           Effect.suspend(() => solana.customer(new PublicKey(r.account_id))).pipe(

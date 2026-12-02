@@ -264,9 +264,9 @@ export class TopUp extends Context.Service<TopUp, {
         const problem = echoProblem(echo, flex)
         if (problem) return yield* fail(`${problem}. Try again.`)
         // Every Top-Up is recorded, so the customer can always see where their money is, even after leaving.
-        yield* sql`INSERT INTO intents_swaps (deposit_address, account_id, direction, usdc, symbol, chain, amount_in, amount_in_raw, deposit_memo,
+        yield* sql`INSERT INTO intents_swaps (deposit_address, account_id, usdc, symbol, chain, amount_in, amount_in_raw, deposit_memo,
                                               deadline, time_estimate, refund_to)
-                   VALUES (${q.depositAddress}, ${accountId}, 'in', ${Number(q.amountOut)}, ${asset.symbol}, ${asset.chain}, ${q.amountInFormatted},
+                   VALUES (${q.depositAddress}, ${accountId}, ${Number(q.amountOut)}, ${asset.symbol}, ${asset.chain}, ${q.amountInFormatted},
                            ${q.amountIn}, ${q.depositMemo ?? null}, ${deadline}, ${q.timeEstimate}, ${refundTo})`.pipe(Effect.orDie)
         return new TopUpQuote({
           ...shown,
