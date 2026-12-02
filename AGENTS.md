@@ -1,6 +1,6 @@
 # Luckout
 
-Start with `README.md`, `CONTEXT.md` (use its terms), `docs/plan.md`, and `docs/adr/`.
+Start with `README.md`, `CONTEXT.md` (use its terms), `docs/solana-migration.md`, and `docs/adr/`.
 
 ## Working rules
 

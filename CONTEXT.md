@@ -1,6 +1,6 @@
 # Luckout
 
-Luckout ("checkout, but lucky") is a voucher shop, run on NEAR with a Web App and a Telegram Agent, where customers buy at the current Bitrefill price or pay a little extra up front for Cashback, sometimes all of it. See `docs/adr/`, starting with ADR-0001 and ADR-0002.
+Luckout ("checkout, but lucky") is a voucher shop, run on Solana with a Web App and a Telegram Agent, where customers buy at the current Bitrefill price or pay a little extra up front for Cashback, sometimes all of it. See `docs/adr/`, starting with ADR-0001 and ADR-0002.
 
 ## Language
 
@@ -25,11 +25,11 @@ Up to 15 Purchase Quotes a customer gathers and then confirms together, from the
 _Avoid_: Basket, bundle
 
 **Checkout**:
-The cards a customer confirmed together: one for Buy, a whole Cart otherwise. The contract admits them in one call, all or none, and Bitrefill gets one invoice and one Base payment for them. Each card stays its own purchase, with its own Draw, refund and Reclaim, and a card that is slow or can't be delivered doesn't hold up the others (ADR-0013).
+The cards a customer confirmed together: one for Buy, a whole Cart otherwise. The program admits them in one transaction, all or none, and Bitrefill gets one invoice and one payment from the Pay Wallet for them. Each card stays its own purchase, with its own Draw, refund and Reclaim, and a card that is slow or can't be delivered doesn't hold up the others (ADR-0013).
 _Avoid_: Order (that's Bitrefill's), batch
 
 **Balance**:
-The customer's USDC held by the contract on their behalf; purchases debit it, Cashback and failed purchases credit it, and any unlocked amount can be withdrawn at any time.
+The customer's USDC held by the program on their behalf; purchases debit it, Cashback and failed purchases credit it, and any unlocked amount can be withdrawn at any time.
 _Avoid_: Wallet, account credit, house funds
 
 **Activity**:
@@ -37,48 +37,24 @@ Every change to a customer's Balance, newest first, on the Wallet page: deposits
 _Avoid_: History (that's the Purchases page), transactions, notifications
 
 **Top-Up**:
-Moving value from any supported chain into a customer's Balance through a NEAR Intents swap followed by a deposit. A token NEAR Intents doesn't take (ORE) first goes through a Jupiter swap, in a transaction the customer's own Solana wallet signs (ADR-0014).
+Moving value from another chain into a customer's Balance: a 1Click swap delivers USDC on Solana to their Deposit Address, and the deposit sweep moves it in (ADR-0015).
 _Avoid_: Payment, bridge
 
+**Deposit Address**:
+A customer's own Privy Solana wallet, where USDC sent from any wallet or exchange lands. After a one-time approval, anyone may call `deposit_for` to move what arrives there into that customer's Balance and nowhere else; the server sweeps it every two minutes (ADR-0015).
+_Avoid_: Intents account, sub-account, hot wallet
+
 **Swap Token**:
-A Solana token that NEAR Intents doesn't take (ORE today), paid for a Top-Up through one Jupiter swap that Luckout builds and the customer's own Solana wallet signs, in the app or by scanning the Top-Up's Solana Pay code (ADR-0014).
-_Avoid_: Supported token (1Click takes those directly), deposit token
-
-**Send-Back**:
-Moving money that 1Click returned to a customer's Intents Account (a refund or a Top-Up's change) back to their own wallet, through a 1Click swap the server quotes and the customer signs.
-_Avoid_: Withdrawal (that's from the Balance), refund
-
-**Intents Account**:
-A customer's own account in NEAR Intents, controlled only by their own key: a NEAR wallet's is its NEAR account, and an EVM or Solana wallet's is named after its EVM address or Solana key (in hex). An EVM or Solana wallet's Top-Ups pass through it and its withdrawals return to it, 1Click's refunds and change can land in it for any wallet, and Luckout moves money out of it only with the customer's signature.
-_Avoid_: Deposit address, wallet, sub-account
+A Solana token other than USDC (USDT and ORE today) in a customer's Deposit Address, which reaches their Balance through one Jupiter swap that Luckout builds and pays the fee for and the customer signs (ADR-0014).
+_Avoid_: Supported token (1Click takes those from other chains), deposit token
 
 **Agent**:
-The Telegram chat bot that searches, quotes, and prepares purchases for a customer, who confirms each one with a tap; the only thing it saves is the Checkout Email the customer typed. Like the Web App, it can only buy through the server, whose NEAR key is restricted to the contract's purchase methods.
+The Telegram chat bot that searches, quotes, and prepares purchases for a customer, who confirms each one with a tap; the only thing it saves is the Checkout Email the customer typed. Like the Web App, it can only buy through the server, whose operator key the program lets only admit and settle Checkouts.
 _Avoid_: Custodian, operator, wallet
 
 **Web App**:
-The browser storefront where a customer connects their NEAR, EVM or Solana wallet, tops up, sets Spending Limits, links Telegram, buys, watches Draws, and reads purchase history and Redemption Data.
+The browser storefront where a customer signs in with Privy, tops up, sets Spending Limits, links Telegram, buys, watches Draws, and reads purchase history and Redemption Data.
 _Avoid_: Dashboard, admin console
-
-**Bitrefill Credit**:
-Our USD store credit at Bitrefill. Retired on mainnet (ADR-0012): only local testnet still buys its free test cards with it.
-_Avoid_: Float, balance (that's the customer's), wallet
-
-**Refill**:
-Topping up the Base Float: a NEAR Intents swap from the Treasury's USDC into the Base Wallet.
-_Avoid_: Top-Up (that's the customer's), recharge
-
-**Treasury**:
-The server-held account that pays Refills. The contract lets it pull Proceeds only to itself, within a daily cap the owner sets, or not at all in manual mode.
-_Avoid_: Hot wallet, float account
-
-**Base Wallet**:
-Our address on Base, derived from the Treasury through NEAR Chain Signatures, with no key of its own. Refills land here, and every card is paid from here.
-_Avoid_: EVM wallet, hot wallet
-
-**Base Float**:
-The USDC in the Base Wallet that pays each card's Bitrefill invoice; kept between a floor and a ceiling at about a day of sales and topped up from the Treasury by Refills.
-_Avoid_: Buffer, reserve (that's the Cashback Reserve)
 
 **Pay Wallet**:
 Our key on the server that holds a small USDC float and pays each Checkout's Bitrefill invoice on Solana; `settle` repays it from the Vault, within the owner's daily repay cap (ADR-0015).
@@ -101,15 +77,11 @@ The email a customer gives for their cards. Each guest order on Bitrefill carrie
 _Avoid_: Login, account email
 
 **Bitrefill Connection**:
-A customer's own Bitrefill account, logged in from our site, that their cards are then bought on, under its limits instead of a guest's. We still pay for every card from the Base Wallet. While it lasts, buying needs no Checkout Email.
+A customer's own Bitrefill account, logged in from our site, that their cards are then bought on, under its limits instead of a guest's. We still pay for every card from the Pay Wallet. While it lasts, buying needs no Checkout Email.
 _Avoid_: Linked account, Bitrefill login (that's the act of connecting)
 
-**Relayer**:
-The server's NEAR account that sends a customer's own wallet-signed calls (deposits, withdrawals, settings, Reclaims, Draw reruns, Send-Backs, and an EVM or Solana wallet's signed NEAR Intents payloads) and pays their network fee, within a number of free actions in any 24 hours, so customers need no NEAR; it can only send what the customer signed.
-_Avoid_: Paymaster, gas station, sponsor
-
 **Spending Limit**:
-A per-purchase or per-day cap the customer sets on their own Balance, enforced by the contract on every purchase, whoever submits it. New accounts start at $200 a purchase and $1,000 a day. Either can be set to No limit, which leaves only the Balance.
+A per-purchase or per-day cap the customer sets on their own Balance, enforced by the program on every purchase, whoever submits it. New accounts start at $200 a purchase and $1,000 a day. Either can be set to No limit, which leaves only the Balance.
 _Avoid_: Admission Policy, allowance
 
 **Standard Purchase**:
@@ -181,11 +153,11 @@ The customer's right to recover the full amount debited for a purchase the opera
 _Avoid_: Cancellation, chargeback
 
 **Cashback Reserve**:
-The operator-funded pool in the contract that backs Lucky Buy Cashback; the portion locked for accepted purchases forms Locked Draw Liabilities and the rest is Free Reserve.
+The owner-funded pool in the program that backs Lucky Buy Cashback; the portion locked for accepted purchases forms Locked Draw Liabilities and the rest is Free Reserve.
 _Avoid_: Refund Reserve, liquidity pool, treasury
 
 **Locked Draw Liability**:
-The Free Reserve held for one accepted Lucky Buy: its largest possible Reference Discount, which is the part of its largest Cashback not already covered by its own Risk Premium. It is taken when the contract admits the purchase and held until its Draw runs, or until the purchase is failed or reclaimed: from about a minute to most of a day (ADR-0002).
+The Free Reserve held for one accepted Lucky Buy: its largest possible Reference Discount, which is the part of its largest Cashback not already covered by its own Risk Premium. It is taken when the program admits the purchase and held until its Draw runs, or until the purchase is failed or reclaimed: from about a minute to most of a day (ADR-0002).
 _Avoid_: Free Reserve, operator funds
 
 **Free Reserve**:
