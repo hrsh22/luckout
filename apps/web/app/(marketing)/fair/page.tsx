@@ -1,4 +1,3 @@
-import { DailyReset } from "@/components/local-time"
 import { api } from "@/lib/api"
 import { explorerAccount, liveAverage, programInfo } from "@/lib/chain"
 import { usd, usdDown } from "@/lib/format"
@@ -27,7 +26,7 @@ export default async function Fair() {
       <div className="blob top-0 -right-40 size-[380px] bg-[#CDBEFF] opacity-60" aria-hidden="true" />
       <div className="relative">
         <h1 className="font-display text-[56px] leading-[0.93] font-extrabold tracking-[-0.03em] sm:text-[80px]">Is it fair?</h1>
-        <p className="mt-6 max-w-[56ch] text-lg text-ink-soft">Lucky modes average 105.6% of the price. That 5.6% is our only revenue.</p>
+        <p className="mt-6 max-w-[56ch] text-lg text-ink-soft">What lucky buyers have actually paid, and the reserve behind every cashback, live from Solana.</p>
       </div>
 
       {!stats && <p role="alert" className="font-medium text-bad">Couldn't reach Solana just now. Reload in a moment.</p>}
@@ -42,13 +41,13 @@ export default async function Fair() {
         <div className="card p-8">
           <h2 className="text-ink-soft">Promised</h2>
           <p className="font-display mt-1 text-7xl font-extrabold">105.6%</p>
-          <p className="mt-2 text-ink-soft">in the long run, for every mode and every size</p>
+          <p className="mt-2 text-ink-soft">in the long run, for every mode and size. That 5.6% is our only revenue.</p>
         </div>
       </section>
       <p className="max-w-[64ch] text-ink-soft">
-        A few Draws swing a lot; thousands settle near 105.6%.{" "}
+        A few Draws swing a lot; thousands settle near the promise.{" "}
         {EXAMPLE_DRAW_HREF && <><Link href={EXAMPLE_DRAW_HREF} className="font-semibold text-ink underline underline-offset-4">See a Draw Proof</Link>{" · "}</>}
-        <Link href="/docs/fairness" className="font-semibold text-ink underline underline-offset-4">How it works</Link>
+        <Link href="/docs/fairness#what-the-program-guarantees" className="font-semibold text-ink underline underline-offset-4">What the program guarantees, and what it can't</Link>
       </p>
 
       {reserve && (
@@ -62,22 +61,6 @@ export default async function Fair() {
           <p className="text-ink-soft">Every lucky buy locks its biggest possible cashback before it starts.</p>
         </section>
       )}
-
-      <section className="flex flex-col gap-4">
-        <h2 className="font-display text-3xl font-extrabold">What the program guarantees</h2>
-        <ul className="grid gap-3 sm:grid-cols-2">
-          {[
-            "Game Versions never change, and each averages exactly 105.6%. Any cashback leaves you below the price.",
-            "Randomness comes after delivery, with a proof checked on Solana. Nobody can retry a Draw, us included.",
-            <>Your limits apply to every purchase. The daily one resets at <DailyReset />.</>,
-            "A purchase we neither deliver nor cancel can be reclaimed in full after 24 hours."
-          ].map((t, i) => <li key={i} className="card p-6 text-ink-soft">{t}</li>)}
-        </ul>
-        <p className="max-w-[64ch] text-ink-soft">
-          Not provable on chain: delivery (Bitrefill isn't on Solana) and that we buy in your mode. Both stay within your limits. We can
-          upgrade the program, publicly.
-        </p>
-      </section>
 
       {tee && (
         <section className="card flex flex-col gap-4 p-8">
