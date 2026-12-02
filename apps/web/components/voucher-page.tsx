@@ -230,16 +230,10 @@ function Voucher() {
             <ModePicker value={fellBack ? "normal" : mode} onChange={(m) => choose({ mode: m })} price={pkg?.priceMicroUsdc} savedDefault={account?.default_mode} />
           </section>
 
-          {(v?.howToRedeem || v?.terms) && (
-            <section className="flex flex-col gap-3" aria-labelledby="about">
-              <h2 id="about" className="font-display text-2xl font-extrabold">Before you buy</h2>
-              {v.howToRedeem && <Details title="How to redeem"><RichText text={v.howToRedeem} /></Details>}
-              {v.terms && <Details title="Terms and validity"><RichText text={v.terms} list /></Details>}
-            </section>
-          )}
         </div>
 
-        <aside ref={panel} className="flex flex-col gap-4 lg:sticky lg:top-28" aria-live="polite">
+        {/* Below lg the panel follows the modes, before the details; from lg it has the right column. */}
+        <aside ref={panel} className="flex flex-col gap-4 lg:sticky lg:top-28 lg:col-start-2 lg:row-span-2 lg:row-start-1" aria-live="polite">
           <AnimatePresence mode="wait" initial={false}>
             {live
               ? <PurchaseResult key="result" p={live} onAgain={() => (buy.reset(), setRound((r) => r + 1))} />
@@ -316,6 +310,14 @@ function Voucher() {
               )}
           </AnimatePresence>
         </aside>
+
+        {(v?.howToRedeem || v?.terms) && (
+          <section className="flex flex-col gap-3 lg:col-start-1" aria-labelledby="about">
+            <h2 id="about" className="font-display text-2xl font-extrabold">Before you buy</h2>
+            {v.howToRedeem && <Details title="How to redeem"><RichText text={v.howToRedeem} /></Details>}
+            {v.terms && <Details title="Terms and validity"><RichText text={v.terms} list /></Details>}
+          </section>
+        )}
       </div>
       {shown && !live && !buying && !checkout.result.waiting && (
         <JumpToBuy panel={panel} name={many ? `${quantity} × ${info.name}` : shownInfo.name} amount={many && cartQuote ? totals(cartQuote).pay : shown.maxPrice * quantity} />

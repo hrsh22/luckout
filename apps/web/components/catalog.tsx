@@ -216,7 +216,7 @@ export function Catalog() {
 
       {results.result._tag === "Failure" && <p role="alert" className="font-medium text-bad">{errorMessage(failure(results.result))}</p>}
 
-      <ul className={`grid grid-cols-2 gap-4 transition-opacity sm:grid-cols-3 lg:grid-cols-4 ${results.placeholder ? "opacity-60" : ""}`} aria-busy={results.result.waiting}>
+      <ul className={`grid grid-cols-2 gap-4 transition-opacity sm:grid-cols-3 lg:grid-cols-6 ${results.placeholder ? "opacity-60" : ""}`} aria-busy={results.result.waiting}>
         {AsyncResult.isInitial(results.result) && Array.from({ length: 8 }, (_, i) => (
           <li key={i} className="flex flex-col gap-3">
             <span className="skeleton aspect-[1.6] rounded-[1.25rem]" />

@@ -146,7 +146,7 @@ function AccountMenu({ id }: { id: string }) {
           aria-label={`Account ${id}`}
         >
           <Avatar id={id} size={32} />
-          <span className="hidden max-w-[9rem] truncate text-sm sm:block">{shortAccount(id)}</span>
+          <span className="hidden max-w-[9rem] truncate text-sm lg:block">{shortAccount(id)}</span>
           <ChevronDown size={16} className="text-muted" aria-hidden="true" />
         </Menu.Trigger>
         <Menu.Portal>

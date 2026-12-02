@@ -54,7 +54,8 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="flex flex-col gap-10">
+    // A readable width on wide screens: a form, not a dashboard.
+    <div className="flex max-w-[860px] flex-col gap-10">
       <h1 className={title}>Settings</h1>
 
       <section id="mode" className="flex scroll-mt-28 flex-col gap-4">
