@@ -1,4 +1,4 @@
-import { docLink as link, Table, Td, Th } from "@/components/docs"
+import { docLink as link, sectionHeading, Table, Td, Th } from "@/components/docs"
 import type { MDXComponents } from "mdx/types"
 import Link from "next/link"
 
@@ -15,7 +15,7 @@ const heading = (Tag: "h2" | "h3", className: string) =>
   }
 
 const components: MDXComponents = {
-  h2: heading("h2", "font-display mt-14 text-[30px] leading-tight font-extrabold tracking-[-0.02em] sm:text-[34px]"),
+  h2: heading("h2", sectionHeading),
   h3: heading("h3", "mt-8 text-xl font-semibold"),
   p: (p) => <p className="mt-4" {...p} />,
   ul: (p) => <ul className="mt-4 flex list-disc flex-col gap-2 pl-5 marker:text-ink/30" {...p} />,

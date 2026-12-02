@@ -1,3 +1,5 @@
+import { sectionHeading } from "@/components/docs"
+import { OnThisPage } from "@/components/docs-toc"
 import { childrenOf, type Doc, docFile, docHref, DOCS, parentOf } from "@/lib/docs"
 import { ArrowRight, ChevronDown } from "lucide-react"
 import type { Metadata } from "next"
@@ -13,7 +15,10 @@ export const docMetadata = (d: Doc): Metadata => ({
 
 const SECTIONS = [...new Set(DOCS.map((d) => d.section))]
 
-/** One docs page: the sidebar (a folding menu on phones), the page's MDX, its subpages, then previous and next. */
+/**
+ * One docs page: the sidebar (a folding menu on phones), the page's MDX and its subpages on one white sheet, previous
+ * and next, and on wide screens what's on this page.
+ */
 export async function DocView({ doc }: { doc: Doc }) {
   const { default: Content } = await import(`@/content/docs/${docFile(doc)}.mdx`)
   const i = DOCS.indexOf(doc)
@@ -22,7 +27,7 @@ export async function DocView({ doc }: { doc: Doc }) {
   const children = childrenOf(doc)
 
   return (
-    <main id="main" className="relative mx-auto grid w-full max-w-[1240px] gap-8 px-6 pt-8 sm:px-10 lg:grid-cols-[230px_minmax(0,1fr)] lg:gap-16 lg:pt-14">
+    <main id="main" className="relative mx-auto grid w-full max-w-[1240px] gap-6 px-6 pt-8 sm:px-10 lg:grid-cols-[230px_minmax(0,1fr)] lg:gap-10 lg:pt-14 xl:grid-cols-[230px_minmax(0,1fr)_180px]">
       <div className="blob top-0 -right-40 size-[380px] bg-[#CDBEFF] opacity-50" aria-hidden="true" />
 
       <nav aria-label="Docs" className="relative lg:hidden">
@@ -34,40 +39,49 @@ export async function DocView({ doc }: { doc: Doc }) {
           <div className="px-2 pb-4"><Pages current={doc} /></div>
         </details>
       </nav>
-      <nav aria-label="Docs" className="sticky top-28 hidden max-h-[calc(100dvh-8rem)] self-start overflow-y-auto pb-6 lg:block">
+      <nav aria-label="Docs" className="card sticky top-28 hidden max-h-[calc(100dvh-8rem)] self-start overflow-y-auto px-2 py-5 lg:block">
         <Pages current={doc} />
       </nav>
 
-      <article className="relative max-w-[68ch] min-w-0 text-[17px] leading-relaxed text-ink-soft">
-        {parent
-          ? <Link href={docHref(parent)} className="text-sm font-semibold text-muted hover:text-ink">{parent.title}</Link>
-          : <p className="text-sm font-semibold text-muted">{doc.section}</p>}
-        <h1 className="font-display mt-2 text-[44px] leading-[0.95] font-extrabold tracking-[-0.03em] text-ink sm:text-[64px]">{doc.title}</h1>
-        <div className="mt-6 [&>p:first-child]:text-lg">
-          <Content />
-        </div>
-        {children.length > 0 && (
-          <section aria-labelledby="in-this-part" className="mt-14">
-            <h2 id="in-this-part" className="font-display text-[30px] leading-tight font-extrabold tracking-[-0.02em] text-ink sm:text-[34px]">In this part</h2>
-            <ul className="mt-6 grid gap-3 sm:grid-cols-2">
-              {children.map((c) => (
-                <li key={c.slug} className="flex">
-                  <Link href={docHref(c)} className="card group flex flex-1 flex-col p-5 transition-shadow hover:shadow-float">
-                    <span className="flex items-center justify-between gap-3 font-semibold text-ink">
-                      {c.title}<ArrowRight size={18} className="shrink-0 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-                    </span>
-                    <span className="mt-1 text-[15px] leading-snug">{c.description}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        <nav aria-label="Previous and next" className="mt-16 grid gap-3 sm:grid-cols-2">
+      <div className="relative min-w-0">
+        {/* One white sheet; its sections are numbered (sectionHeading) and split by a rule. */}
+        <article className="doc-sheet rounded-[1.75rem] bg-white p-6 text-[17px] leading-relaxed text-ink-soft shadow-card [counter-reset:section] sm:rounded-[2rem] sm:p-10 lg:p-12">
+          <div className="max-w-[68ch]">
+            {parent
+              ? <Link href={docHref(parent)} className="text-sm font-semibold text-muted hover:text-ink">{parent.title}</Link>
+              : <p className="text-sm font-semibold text-muted">{doc.section}</p>}
+            <h1 className="font-display mt-2 text-[44px] leading-[0.95] font-extrabold tracking-[-0.03em] text-ink sm:text-[60px]">{doc.title}</h1>
+            <div className="mt-6 [&>p:first-child]:text-lg">
+              <Content />
+            </div>
+            {children.length > 0 && (
+              <section aria-labelledby="in-this-part">
+                <h2 id="in-this-part" className={`scroll-mt-28 ${sectionHeading}`}>In this part</h2>
+                <ul className="mt-6 grid gap-3 sm:grid-cols-2">
+                  {children.map((c) => (
+                    <li key={c.slug} className="flex">
+                      <Link href={docHref(c)} className="card group flex flex-1 flex-col p-5 transition-colors hover:bg-lilac-soft">
+                        <span className="flex items-center justify-between gap-3 font-semibold text-ink">
+                          {c.title}<ArrowRight size={18} className="shrink-0 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                        </span>
+                        <span className="mt-1 text-[15px] leading-snug">{c.description}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+        </article>
+        <nav aria-label="Previous and next" className="mt-6 grid gap-3 sm:grid-cols-2">
           {prev && <Step doc={prev} label="Previous" />}
           {next && <Step doc={next} label="Next" className="text-right sm:col-start-2" />}
         </nav>
-      </article>
+      </div>
+
+      <aside className="sticky top-28 hidden self-start xl:block">
+        <OnThisPage />
+      </aside>
     </main>
   )
 }

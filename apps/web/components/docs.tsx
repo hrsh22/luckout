@@ -5,6 +5,10 @@ import { EXAMPLE_DRAW_HREF } from "@/lib/site"
 import { ArrowDown, ArrowRight } from "lucide-react"
 import Link from "next/link"
 
+/** A docs section's heading: a rule above it and its number, "01", from the sheet's counter (DocView). */
+export const sectionHeading =
+  "font-display mt-12 border-t border-line pt-8 text-[28px] leading-tight font-extrabold tracking-[-0.02em] text-ink [counter-increment:section] before:mb-2 before:block before:font-sans before:text-xs before:font-bold before:tracking-[0.08em] before:text-muted before:content-[counter(section,decimal-leading-zero)] sm:text-[32px]"
+
 export const docLink = "font-semibold text-ink underline decoration-ink/25 underline-offset-4 hover:decoration-ink"
 
 /** " See one.", linking the example Draw Proof, whose address depends on the program (JSX in MDX skips

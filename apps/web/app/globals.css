@@ -66,6 +66,9 @@
   .font-display { font-family: var(--font-display); letter-spacing: -0.025em; }
 
   .card { background: #fff; border-radius: 1.75rem; box-shadow: var(--shadow-card); }
+  /* A docs page is one white sheet: its cards turn soft to stand out on it, and a card inside one turns white again. */
+  .doc-sheet .card { background: var(--color-soft); box-shadow: none; }
+  .doc-sheet .card .card { background: #fff; }
 
   .pill {
     display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
