@@ -14,7 +14,8 @@ allowBuilds:
 # ws, "memory exhaustion from tiny fragments" (GHSA-96hv-2xvq-fx4p): Privy's wallet libraries pull in 8.x releases
 # before the fix; 8.21 fixes it within the same major.
 overrides:
-  'ws@>=8.0.0 <8.21.0': ^8.21.0
+  'ws@>=7.0.0 <7.5.14': ^7.5.14
+  'ws@>=8.0.0 <8.23.0': ^8.23.0
 # Advisories pnpm audit (CI's audit job) accepts, each with why. Remove an entry once its fix is installed.
 auditConfig:
   ignoreGhsas:
