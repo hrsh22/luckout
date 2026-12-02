@@ -35,7 +35,7 @@ export class Connect extends Context.Service<Connect, {
   url(accountId: string): Effect.Effect<string, PurchaseInvalid>
   /**
    * Bitrefill sends the browser back with these. Checks the state and that the reply is Bitrefill's, then sends the
-   * browser to the Wallet page with the code, which finishes there in the customer's own session (`finish`).
+   * browser to the Settings page with the code, which finishes there in the customer's own session (`finish`).
    */
   callback(query: URLSearchParams): Effect.Effect<string>
   /**
@@ -169,10 +169,10 @@ export class Connect extends Context.Service<Connect, {
         }
       }
 
-      // Anyone can call this (it has no session), so it only checks the reply and hands the code to the Wallet page.
+      // Anyone can call this (it has no session), so it only checks the reply and hands the code to the Settings page.
       const callback = (q: URLSearchParams) =>
         Effect.suspend(() => {
-          const failed = (why: string) => Effect.as(Effect.logWarning(`Bitrefill connect failed: ${why}`), `${webOrigin}/wallet?bitrefill=failed`)
+          const failed = (why: string) => Effect.as(Effect.logWarning(`Bitrefill connect failed: ${why}`), `${webOrigin}/settings?bitrefill=failed`)
           if (!offered) return failed("not offered here")
           const state = q.get("state")
           const s = openState(state)
@@ -181,7 +181,7 @@ export class Connect extends Context.Service<Connect, {
           const code = q.get("code")
           // Declined at Bitrefill (access_denied) or anything else without a code.
           if (!code) return failed(`${s.account}: ${(q.get("error") ?? "no code").slice(0, 60)}`)
-          return Effect.succeed(`${webOrigin}/wallet?${new URLSearchParams({ bitrefill: "finish", code, state: state! })}`)
+          return Effect.succeed(`${webOrigin}/settings?${new URLSearchParams({ bitrefill: "finish", code, state: state! })}`)
         })
 
       const finish = (accountId: string, code: string, state: string) =>

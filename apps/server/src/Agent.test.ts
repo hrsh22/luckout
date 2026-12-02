@@ -515,7 +515,7 @@ test("no Buy button for cards Bitrefill would refuse for their Checkout Email", 
   assert.equal(turn.offer, undefined, "the tap would only be refused")
   const refusal = String(model.seen[1]!.messages.at(-1)!.content)
   assert.match(refusal, /15 cards a day per email; this cart would go over it/, "the server's own refusal (Purchases.guestLimitRefusal)")
-  assert.match(refusal, /connect their own Bitrefill account at https:\/\/luckout\.test\/wallet/, "and how to raise the limits")
+  assert.match(refusal, /connect their own Bitrefill account at https:\/\/luckout\.test\/settings#bitrefill/, "and how to raise the limits")
 })
 
 test("test cards don't count toward Bitrefill's limits for the Checkout Email", async () => {

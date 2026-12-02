@@ -558,7 +558,7 @@ function BuyAction({ need, largest = need, label, onBuy, onAdd }: {
           Raise to {[overPer && `${usd(per)} a purchase`, overDay && `${usd(daily)} a day`].filter(Boolean).join(", ")}
         </Button>
         <p className="text-sm">
-          Or <Link href="/wallet#limits" className="font-semibold underline underline-offset-4">set your own limits</Link>.
+          Or <Link href="/settings#limits" className="font-semibold underline underline-offset-4">set your own limits</Link>.
         </p>
       </div>
     )
@@ -579,7 +579,7 @@ function BuyAction({ need, largest = need, label, onBuy, onAdd }: {
       {checkout?.needed && checkout.email && (
         <p className="text-sm text-muted">
           Also emailed to <span className="font-medium break-all text-ink-soft">{checkout.email}</span>.{" "}
-          <Link href="/wallet" className="underline underline-offset-2">Change</Link>
+          <Link href="/settings#email" className="underline underline-offset-2">Change</Link>
         </p>
       )}
     </div>

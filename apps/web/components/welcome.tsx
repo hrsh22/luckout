@@ -131,7 +131,7 @@ export function Welcome({ onDone }: { onDone?: () => void }) {
 
           {step === 1 && (
             <>
-              <Heading title="How do you like to pay?" body="Your default. Change it per purchase or in Wallet." />
+              <Heading title="How do you like to pay?" body="Your default. Change it per purchase or in Settings." />
               <ModePicker value={mode} onChange={setMode} label="Default mode" compact />
               <p className="text-sm text-muted">
                 Odds for a $20 card. <HelpLink href="/docs/modes">How modes work</HelpLink>
@@ -174,7 +174,7 @@ export function Welcome({ onDone }: { onDone?: () => void }) {
 
           {step === 4 && accountId && (
             <>
-              <Heading title="You're all set." body="Change any of this in Wallet." />
+              <Heading title="You're all set." body="Change any of this in Settings." />
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="card flex flex-col gap-2 p-6">
                   <span className="flex items-center gap-2 text-sm text-muted"><Avatar id={accountId} size={20} />{shortAccount(accountId)}</span>

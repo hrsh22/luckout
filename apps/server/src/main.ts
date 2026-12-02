@@ -438,7 +438,7 @@ const Routes = Layer.mergeAll(
   // Read-only tools for other AI agents (Mcp.ts).
   McpRoute,
   // Bitrefill sends the customer's browser back here after they log in. No session here: it checks the reply and
-  // forwards the code to the Wallet page, which finishes connecting in the customer's own session.
+  // forwards the code to the Settings page, which finishes connecting in the customer's own session.
   Layer.unwrap(Effect.gen(function*() {
     const connect = yield* Connect
     return HttpRouter.add("GET", "/bitrefill/callback", (request) =>
