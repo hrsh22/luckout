@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Deploys the server on the VM, as the site user. Runs from the CI deploy key's forced command in
 # ~/.ssh/authorized_keys (which fixes the branch per site, so CI can't choose it), or by hand:
-#   bash deploy/remote-deploy.sh testnet     # testnet-api.luckout.wtf
 #   bash deploy/remote-deploy.sh main        # api.luckout.wtf (mainnet)
-#   bash deploy/remote-deploy.sh staging     # staging-api.luckout.wtf (mainnet, its own contract)
+#   bash deploy/remote-deploy.sh staging     # staging-api.luckout.wtf (mainnet, its own program)
 # CI sends the commit it tested as the SSH command, which the forced command leaves in
 # SSH_ORIGINAL_COMMAND; then the branch must still point at it. By hand, there's no such check.
 # Going back, by hand only: a second argument names an earlier commit of the same branch to run instead,
@@ -14,13 +13,11 @@ back="${2:-}"
 cd "$(dirname "$0")/.."
 . ~/.nvm/nvm.sh >/dev/null
 port=$(grep -E '^PORT=' .env | cut -d= -f2)
-# SOLANA_CLUSTER on Solana sites (ADR-0015); NEAR_NETWORK on NEAR ones.
 network=$(grep -E '^SOLANA_CLUSTER=' .env | cut -d= -f2)
-[ -n "$network" ] || network=$(grep -E '^NEAR_NETWORK=' .env | cut -d= -f2)
-# A site only ever runs its own branch: testnet code on mainnet (or the reverse) is refused, and so is
-# staging code on production (or the reverse), which share a network but never a site user.
+# A site only ever runs its own branch: staging code on production (or the reverse) is refused, as is a site
+# not set up for Solana mainnet.
 case "$branch:$network:$(id -un)" in
-  testnet:testnet:luckout-testnet-api | main:mainnet:luckout-api | staging:mainnet:luckout-staging-api) ;;
+  main:mainnet:luckout-api | staging:mainnet:luckout-staging-api) ;;
   *) echo "refusing to deploy $branch on $(id -un), a $network site" >&2; exit 1 ;;
 esac
 # A file edited by hand on the VM would ride along into the new checkout unseen, and the commit this
