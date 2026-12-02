@@ -1,6 +1,6 @@
 // Only Effect-free entry points here: the landing page formats prices, and the root of @luckout/api would
 // pull the whole API schema into it.
-import { tokenAmount } from "@luckout/api/intents"
+import { tokenAmount } from "@luckout/api/amounts"
 import { noLimit } from "@luckout/api/limits"
 
 const fmt = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })

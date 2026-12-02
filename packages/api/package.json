@@ -2,7 +2,7 @@
   "name": "@luckout/api",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts", "./draw": "./src/draw.ts", "./intents": "./src/intents.ts", "./limits": "./src/limits.ts" },
+  "exports": { ".": "./src/index.ts", "./draw": "./src/draw.ts", "./amounts": "./src/amounts.ts", "./limits": "./src/limits.ts" },
   "scripts": { "typecheck": "tsc" },
   "dependencies": { "effect": "4.1.7" },
   "devDependencies": { "typescript": "6.0.3" }

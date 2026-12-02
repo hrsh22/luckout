@@ -217,7 +217,7 @@ test("the session token reaches the browser only as an HttpOnly cookie, which ev
     const signedIn = await post("/auth/privy", {}, tokens(DAVE))
     assert.equal(signedIn.status, 200)
     const body = await signedIn.json()
-    assert.deepEqual(Object.keys(body).sort(), ["accountId", "expiresAt", "wallet"], "no token in the body")
+    assert.deepEqual(Object.keys(body).sort(), ["accountId", "expiresAt"], "no token in the body")
     const setCookie = signedIn.headers.get("set-cookie") ?? ""
     assert.match(setCookie, /^__Host-luckout_session=[\w-]+\.[\w-]+;/)
     for (const part of ["HttpOnly", "Secure", "SameSite=Lax", "Path=/", `Expires=${new Date(body.expiresAt).toUTCString()}`]) assert.ok(setCookie.includes(part), `${part} in ${setCookie}`)

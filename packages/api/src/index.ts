@@ -1,7 +1,7 @@
 import { Context, Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity, OpenApi } from "effect/http-api"
 
-export * from "./intents.ts"
+export * from "./amounts.ts"
 export * from "./limits.ts"
 export * from "./redemption.ts"
 
@@ -79,7 +79,7 @@ export type Mode = typeof Mode.Type
 // ---------- auth ----------
 
 /** The signed-in account (their Privy Solana wallet), provided to authenticated endpoints. */
-export class CurrentAccount extends Context.Service<CurrentAccount, { readonly accountId: string; readonly wallet: Wallet }>()(
+export class CurrentAccount extends Context.Service<CurrentAccount, { readonly accountId: string }>()(
   "luckout/CurrentAccount"
 ) {}
 
@@ -103,14 +103,9 @@ export class Authorization extends HttpApiMiddleware.Service<Authorization, { pr
   { security: { cookie: sessionCookie }, error: Unauthorized }
 ) {}
 
-/** How the customer signed in. A Solana account is named like a NEAR implicit one, so only this tells them apart. */
-export const Wallet = Schema.Literals(["near", "evm", "solana"])
-export type Wallet = typeof Wallet.Type
-
-/** Who signed in, with which kind of wallet, and until when. The token itself is only ever in the `sessionCookie`. */
+/** Who signed in, and until when. The token itself is only ever in the `sessionCookie`. */
 export class Session extends Schema.Class<Session>("Session")({
   accountId: Schema.String,
-  wallet: Wallet,
   expiresAt: Schema.Number
 }) {}
 

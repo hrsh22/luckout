@@ -1,5 +1,5 @@
-import { Authorization, CurrentAccount, Session, sessionCookie, Unauthorized, Wallet, walletOf } from "@luckout/api"
-import { Config, Context, Effect, Layer, Option, Redacted, Schema } from "effect"
+import { Authorization, CurrentAccount, Session, sessionCookie, Unauthorized } from "@luckout/api"
+import { Config, Context, Effect, Layer, Option, Redacted } from "effect"
 import { HttpServerRequest } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { SqlClient } from "effect/sql"
@@ -12,7 +12,6 @@ const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000
 /** A new session: its token goes into the cookie (startSession), never into an answer's body. */
 export interface SignedIn {
   readonly accountId: string
-  readonly wallet: Wallet
   readonly token: string
   readonly expiresAt: number
 }
@@ -94,8 +93,8 @@ export const jwtClaims = (token: string, keys: ReadonlyMap<string, KeyObject>): 
 export class Auth extends Context.Service<Auth, {
   /** Signs in with Privy's tokens: the account is the customer's Privy Solana wallet (ADR-0015). */
   privy(tokens: PrivyTokens): Effect.Effect<SignedIn & { readonly linked: Linked }, Unauthorized>
-  /** The account a session token belongs to, and the kind of wallet it signed in with. */
-  authenticate(token: string): Effect.Effect<{ readonly accountId: string; readonly wallet: Wallet }, Unauthorized>
+  /** The account a session token belongs to. */
+  authenticate(token: string): Effect.Effect<{ readonly accountId: string }, Unauthorized>
   /** Ends the one session `token` is, so a copy of it kept elsewhere stops working. */
   signOut(token: string): Effect.Effect<void>
   /** Ends every session the account has now, on every device. */
@@ -173,7 +172,7 @@ export class Auth extends Context.Service<Auth, {
           }
           yield* sql`DELETE FROM pending_buys p WHERE NOT EXISTS (SELECT 1 FROM telegram_links t WHERE t.account_id = p.account_id AND t.chat_id = p.chat_id)`
         })).pipe(Effect.orDie)
-        const signedIn = yield* issue(wallet, "solana")
+        const signedIn = yield* issue(wallet)
         // For the admin's Users page. The login they just used is the newest; when their Privy user is new, it's the one
         // they signed up with, kept from then on. Without REDEMPTION_KEY nothing is kept: the lists hold emails.
         if (Option.isSome(sealKey)) {
@@ -187,15 +186,15 @@ export class Auth extends Context.Service<Auth, {
         return { ...signedIn, linked: { ...(email ? { email } : {}), ...(telegram ? { telegram } : {}) } }
       })
 
-      const issue = (accountId: string, wallet: Wallet) =>
+      const issue = (accountId: string) =>
         Effect.gen(function*() {
           // Remembered so the solvency check can count this customer's balance (Monitor).
           yield* sql`INSERT INTO known_accounts (account_id) VALUES (${accountId}) ON CONFLICT DO NOTHING`.pipe(Effect.orDie)
           const issuedAt = Date.now()
           const expiresAt = issuedAt + SESSION_TTL_MS
           // `c`: staging and production share mainnet, so the program, not the cluster, says which deployment it's for.
-          const payload = Buffer.from(JSON.stringify({ a: accountId, e: expiresAt, n: cluster, c: programId, i: issuedAt, w: wallet })).toString("base64url")
-          return { accountId, wallet, token: `${payload}.${mac(payload)}`, expiresAt } satisfies SignedIn
+          const payload = Buffer.from(JSON.stringify({ a: accountId, e: expiresAt, n: cluster, c: programId, i: issuedAt })).toString("base64url")
+          return { accountId, token: `${payload}.${mac(payload)}`, expiresAt } satisfies SignedIn
         })
 
       const authenticate = (token: string) =>
@@ -205,7 +204,7 @@ export class Auth extends Context.Service<Auth, {
           const given = Buffer.from(tag)
           if (given.length !== expected.length || !timingSafeEqual(given, expected)) return yield* denied("Invalid session")
           const session = yield* Effect.try({
-            try: () => JSON.parse(Buffer.from(payload, "base64url").toString()) as { a: string; e: number; n: string; c?: unknown; i: number; w?: unknown },
+            try: () => JSON.parse(Buffer.from(payload, "base64url").toString()) as { a: string; e: number; n: string; c?: unknown; i: number },
             catch: () => denied("Invalid session")
           })
           if (
@@ -220,8 +219,7 @@ export class Auth extends Context.Service<Auth, {
                    EXISTS (SELECT 1 FROM ended_sessions WHERE tag = ${tag}) AS ended`.pipe(Effect.orDie)
           if (state?.ended) return yield* denied("Signed out; sign in again")
           if (state?.after && session.i <= new Date(state.after).getTime()) return yield* denied("Signed out everywhere; sign in again")
-          // Signed by us, so `w` is one we wrote; tokens from before it named no wallet, and none of those was Solana.
-          return { accountId: session.a, wallet: Schema.is(Wallet)(session.w) ? session.w : walletOf(session.a) }
+          return { accountId: session.a }
         })
 
       // A token is its own proof until it expires, so ending one early means remembering it until then
@@ -254,7 +252,7 @@ export const startSession = <E, R>(signedIn: Effect.Effect<SignedIn, E, R>) =>
   Effect.flatMap(signedIn, (s) =>
     Effect.as(
       HttpApiBuilder.securitySetCookie(sessionCookie, s.token, { ...COOKIE, expires: new Date(s.expiresAt) }),
-      new Session({ accountId: s.accountId, wallet: s.wallet, expiresAt: s.expiresAt })
+      new Session({ accountId: s.accountId, expiresAt: s.expiresAt })
     ))
 
 /** The session token the request came with, "" without one. */
