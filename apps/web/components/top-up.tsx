@@ -1,20 +1,19 @@
 "use client"
 
-import { AmountField } from "@/components/amount-field"
 import { Qr } from "@/components/qr"
-import { chainLabel, sortAssets, TokenMark, TokenPicker } from "@/components/token-picker"
+import { chainLabel, TokenMark } from "@/components/token-picker"
 import { Button } from "@/components/ui/button"
 import { api, errorMessage, failure, invalidate } from "@/lib/api"
 import { cluster } from "@/lib/chain"
-import { dollars, tokenAmount, toMicro, usd } from "@/lib/format"
+import { tokenAmount, usd } from "@/lib/format"
 import { refundAddress, setRefundAddress } from "@/lib/onboarding"
-import { dataOf, orIdle, readFamily, useKept, useTopUpAssets } from "@/lib/queries"
+import { dataOf, orIdle, readFamily, useKept } from "@/lib/queries"
 import { useSession } from "@/lib/session"
-import { minimumOf, topUpMicro, topUpPicks } from "@/lib/top-up-quote"
+import { minimumOf } from "@/lib/top-up-quote"
 import type { TopUpAsset, TopUpQuote } from "@luckout/api"
 import { useAtomValue } from "@effect/atom-react"
-import { Circle, CircleCheck, Copy, LoaderCircle } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { ArrowLeft, Circle, CircleCheck, Copy, LoaderCircle, QrCode } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 // Top-Ups from other chains (ADR-0015): a 1Click quote that swaps whatever arrives above its minimum (FLEX_INPUT)
@@ -42,25 +41,54 @@ export const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour
 export const copy = (text: string, what: string) =>
   navigator.clipboard.writeText(text).then(() => toast.success(`${what} copied`), () => toast.error("Couldn't copy. Select and copy it."))
 
-/** An address to copy, or to scan from a phone wallet or an exchange app. `qr` is what the code holds, if not the address. */
-export function AddressBox({ address, qr = address, memo, label, size = 136 }: {
+/**
+ * An address to copy, or to scan with a phone wallet or exchange app. The QR shows on wider screens, where the money
+ * usually comes from a phone; on a phone it's a tap away. `qr` is what the code holds, if not the address.
+ */
+export function AddressBox({ address, qr = address, memo, label, size = 152 }: {
   address: string
   qr?: string
   memo?: string | undefined
   label: string
   size?: number
 }) {
+  const [showQr, setShowQr] = useState(false)
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-      <Qr value={qr} size={size} label={label} />
-      <div className="flex min-w-0 flex-col gap-2">
-        <p className="font-mono text-sm break-all text-ink select-all">{address}</p>
+    <div className="flex flex-col gap-4 rounded-[1.5rem] bg-soft p-4 sm:flex-row sm:items-center sm:gap-5">
+      <div className={`${showQr ? "flex" : "hidden"} flex-col items-center gap-2 sm:flex`}>
+        <Qr value={qr} size={size} label={label} />
+        <span className="hidden text-xs font-medium text-muted sm:block">Scan with your phone</span>
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-3">
+        <p className="font-mono text-[15px] leading-snug break-all text-ink select-all">{address}</p>
         {memo && <p className="text-sm">Memo (required): <span className="font-mono select-all">{memo}</span></p>}
         <div className="flex flex-wrap gap-2">
-          <Button variant="light" size="sm" onClick={() => copy(address, "Address")}><Copy />Copy address</Button>
+          <Button size="sm" onClick={() => copy(address, "Address")}><Copy />Copy address</Button>
           {memo && <Button variant="light" size="sm" onClick={() => copy(memo, "Memo")}><Copy />Copy memo</Button>}
+          <Button variant="light" size="sm" className="sm:hidden" aria-expanded={showQr} onClick={() => setShowQr(!showQr)}>
+            <QrCode />{showQr ? "Hide QR" : "QR code"}
+          </Button>
         </div>
       </div>
+    </div>
+  )
+}
+
+/** Back a step inside a flow. */
+export const Back = ({ onClick, children = "Back" }: { onClick: () => void; children?: React.ReactNode }) => (
+  <button type="button" onClick={onClick} className="-mb-1 inline-flex items-center gap-1.5 self-start text-sm font-semibold text-muted hover:text-ink">
+    <ArrowLeft size={16} aria-hidden="true" />{children}
+  </button>
+)
+
+/** A step's title, focused when it opens so a screen reader (and the scroll) starts there. */
+export function StepTitle({ children, sub }: { children: React.ReactNode; sub?: React.ReactNode }) {
+  const ref = useRef<HTMLHeadingElement>(null)
+  useEffect(() => ref.current?.focus({ preventScroll: false }), [])
+  return (
+    <div className="min-w-0">
+      <h3 ref={ref} tabIndex={-1} className="font-display text-[26px] leading-tight font-extrabold tracking-[-0.02em] outline-none">{children}</h3>
+      {sub && <p className="mt-1 text-ink-soft">{sub}</p>}
     </div>
   )
 }
@@ -122,43 +150,34 @@ function Steps({ at, minutes }: { at: number; minutes: number }) {
 }
 
 /**
- * Top up from another chain through 1Click: the customer picks the USDC to receive, the token and chain they pay with,
- * and an address there for refunds; then they get 1Click's deposit address. `onContinue` lets them go on without
- * waiting: it lands by itself.
+ * A Top-Up from another chain through 1Click, once Add funds has the amount and the token: an address there for
+ * refunds, a live price, then 1Click's deposit address. `onContinue` lets them go on without waiting: it lands by itself.
  */
-export function TopUp({ need, onContinue }: { need?: number | undefined; onContinue?: (() => void) | undefined }) {
+export function TopUp({ asset, micro, onBack, onContinue }: {
+  asset: TopUpAsset
+  micro: number
+  onBack: () => void
+  onContinue?: (() => void) | undefined
+}) {
   const { accountId, token } = useSession()
-  const all = useTopUpAssets(token)
-  // USDT and ORE on Solana go to the Deposit Address instead, and are swapped there with a tap.
-  const list = dataOf(all)
-  const assets = useMemo(() => sortAssets((list ?? []).filter((a) => !a.swap)), [list])
-  const [assetId, setAssetId] = useState("")
-  const asset = assets.find((a) => a.assetId === assetId) ?? assets[0]
-  const [amount, setAmount] = useState(() => dollars(topUpMicro(need)))
-  const [refundTo, setRefundTo] = useState("")
-  const micro = toMicro(amount)
-  const preview = usePreview(token, asset?.assetId, micro, refundTo)
-  const [quoted, setQuoted] = useState<{ quote: TopUpQuote; asset: TopUpAsset }>()
+  // The refund address they last gave on this chain, until they type another.
+  const [refundTo, setRefundTo] = useState(() => (accountId ? refundAddress(accountId, asset.chain) : ""))
+  const preview = usePreview(token, asset.assetId, micro, refundTo)
+  const [quote, setQuote] = useState<TopUpQuote>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
-  const chain = asset ? chainLabel(asset.chain) : ""
-
-  // The refund address they last gave on this chain, until they type another.
-  useEffect(() => {
-    if (accountId && asset) setRefundTo(refundAddress(accountId, asset.chain))
-  }, [accountId, asset?.chain]) // eslint-disable-line react-hooks/exhaustive-deps
+  const chain = chainLabel(asset.chain)
 
   if (!token || !accountId) return null
-  if (quoted) return <Quoted {...quoted} onAgain={() => setQuoted(undefined)} onContinue={onContinue} />
+  if (quote) return <Quoted quote={quote} asset={asset} onBack={() => setQuote(undefined)} onContinue={onContinue} />
 
   const getAddress = async () => {
-    if (!asset) return
     setBusy(true)
     setError(undefined)
     try {
-      const quote = await api((c) => c.topup.quote({ payload: { originAsset: asset.assetId, usdc: micro, refundTo: refundTo.trim() } }), token)
+      const q = await api((c) => c.topup.quote({ payload: { originAsset: asset.assetId, usdc: micro, refundTo: refundTo.trim() } }), token)
       setRefundAddress(accountId, asset.chain, refundTo.trim())
-      setQuoted({ quote, asset })
+      setQuote(q)
       // Recorded on the server now: it shows under "Money on its way" even if this closes.
       void invalidate({ transfers: [] })
     } catch (e) {
@@ -169,46 +188,38 @@ export function TopUp({ need, onContinue }: { need?: number | undefined; onConti
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
+      <Back onClick={onBack} />
+      <div className="flex items-center gap-4">
+        <TokenMark symbol={asset.symbol} chain={asset.chain} size={44} />
+        <StepTitle sub={<>on {chain}, for <b>{usd(micro)}</b> USDC</>}>Pay with {asset.symbol}</StepTitle>
+      </div>
       {cluster !== "mainnet" && (
         <p role="note" className="rounded-2xl bg-warn-soft p-3 text-sm text-warn">{cluster}: prices only, deposit addresses on mainnet.</p>
       )}
-      <AmountField label="USDC to receive" value={amount} onChange={setAmount} picks={topUpPicks(need)} />
       <div className="flex flex-col gap-2">
-        <span className="text-sm font-semibold text-muted">Pay with</span>
-        {all._tag === "Failure" && !list
-          ? <p role="alert" className="text-sm font-medium text-bad">{errorMessage(failure(all))}</p>
-          : list
-          ? <TokenPicker assets={assets} value={asset?.assetId ?? ""} onChange={setAssetId} />
-          : <span className="skeleton h-14 rounded-[1.25rem]" />}
+        <label htmlFor="refund-to" className="font-semibold">Your address on {chain}, for refunds</label>
+        <input
+          id="refund-to"
+          className="field font-mono text-sm"
+          value={refundTo}
+          onChange={(e) => setRefundTo(e.target.value)}
+          placeholder={PLACEHOLDERS[asset.chain] ?? "Your address"}
+          spellCheck={false}
+          autoComplete="off"
+          autoCapitalize="off"
+        />
+        <p className="text-sm text-muted">If the swap fails, money returns here, not to the sender. Use an address you control.</p>
       </div>
-      {asset && (
-        <div className="flex flex-col gap-2">
-          <label htmlFor="refund-to" className="text-sm font-semibold text-muted">Refund address on {chain}</label>
-          <input
-            id="refund-to"
-            className="field font-mono text-sm"
-            value={refundTo}
-            onChange={(e) => setRefundTo(e.target.value)}
-            placeholder={PLACEHOLDERS[asset.chain] ?? "Your address"}
-            spellCheck={false}
-            autoComplete="off"
-            autoCapitalize="off"
-          />
-          <p className="text-sm text-muted">If the swap fails, money returns here, not to the sender. Use an address you control.</p>
-        </div>
-      )}
-      {micro >= 1_000_000 && asset && refundTo.trim() && <Preview q={dataOf(preview.result)} stale={preview.result.waiting} error={failure(preview.result)} />}
-      <Button size="lg" loading={busy} disabled={busy || !asset || !(micro >= 1_000_000) || !refundTo.trim()} onClick={getAddress}>
-        Get deposit address
-      </Button>
+      {refundTo.trim() && <Preview q={dataOf(preview.result)} stale={preview.result.waiting} error={failure(preview.result)} />}
+      <Button size="lg" loading={busy} disabled={busy || !refundTo.trim()} onClick={getAddress}>Get deposit address</Button>
       {error && <p role="alert" className="text-sm font-medium text-bad">{error}</p>}
     </div>
   )
 }
 
-/** The quote to pay: where, exactly how much, the least that's swapped, until when, and where refunds go; then where it is. */
-function Quoted({ quote, asset, onAgain, onContinue }: { quote: TopUpQuote; asset: TopUpAsset; onAgain: () => void; onContinue?: (() => void) | undefined }) {
+/** The quote to pay: how much, where, until when, and where refunds go; then where it is. */
+function Quoted({ quote, asset, onBack, onContinue }: { quote: TopUpQuote; asset: TopUpAsset; onBack: () => void; onContinue?: (() => void) | undefined }) {
   const { token } = useSession()
   const [status, setStatus] = useState("PENDING_DEPOSIT")
   const done = FINAL.has(status)
@@ -227,32 +238,29 @@ function Quoted({ quote, asset, onAgain, onContinue }: { quote: TopUpQuote; asse
   const min = minimumOf(quote, asset.decimals)
   const by = time(quote.deadline)
   return (
-    <div className="flex flex-col gap-4 rounded-[1.5rem] bg-soft p-5 text-sm">
-      <p className="text-base">
-        Send <b>{send} {quote.symbol}</b> on <b>{chain}</b> before <b>{by}</b> for about <b>{usd(quote.usdcOut)}</b>.
-      </p>
+    <div className="flex flex-col gap-5">
+      <Back onClick={onBack} />
+      <div className="flex items-center gap-4">
+        <TokenMark symbol={quote.symbol} chain={quote.chain} size={44} />
+        <StepTitle sub={<>on <b>{chain}</b> before <b>{by}</b>, for about <b>{usd(quote.usdcOut)}</b></>}>Send {send} {quote.symbol}</StepTitle>
+      </div>
       <AddressBox address={quote.depositAddress} memo={quote.depositMemo} label={`QR code of 1Click's deposit address on ${chain}`} />
-      <Button variant="light" size="sm" className="self-start" onClick={() => copy(send, "Amount")}><Copy />Copy amount</Button>
-      <ul className="flex list-disc flex-col gap-1.5 pl-5 text-ink-soft">
-        <li>Only {quote.symbol} on {chain}. Anything else can't be swapped.</li>
-        <li>More is fine: all of it is swapped. Add a little for exchange fees.</li>
+      <Button variant="light" size="sm" className="-mt-2 self-start" onClick={() => copy(send, "Amount")}><Copy />Copy amount</Button>
+      <div className="rounded-[1.5rem] border border-line p-4">
+        {status === "REFUNDED" || status === "FAILED"
+          ? <p className="font-medium text-warn">Didn't go through: refunded to your {chain} address.</p>
+          : status === "INCOMPLETE_DEPOSIT"
+          ? <p className="font-medium text-warn">Only part arrived. Send the rest before {by}, or it's refunded.</p>
+          : <Steps at={stepOf(status)} minutes={Math.max(1, Math.ceil(quote.timeEstimateSeconds / 60))} />}
+      </div>
+      <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-ink-soft">
+        <li>Only {quote.symbol} on {chain}. More is fine: all of it is swapped.</li>
         {min && <li>At least {tokenAmount(min, quote.symbol, "up")} {quote.symbol} by {by}, or it's refunded.</li>}
-        <li>Refunds to <span className="font-mono break-all">{quote.refundTo}</span></li>
+        <li>Refunds go to <span className="font-mono break-all">{quote.refundTo}</span></li>
       </ul>
-      {status === "REFUNDED" || status === "FAILED"
-        ? <p className="font-medium text-warn">Didn't go through: refunded to your {chain} address.</p>
-        : status === "INCOMPLETE_DEPOSIT"
-        ? <p className="font-medium text-warn">Only part arrived. Send the rest before {by}, or it's refunded.</p>
-        : <Steps at={stepOf(status)} minutes={Math.max(1, Math.ceil(quote.timeEstimateSeconds / 60))} />}
-      {!done && (
-        <div className="flex flex-col gap-2 rounded-2xl bg-white p-3">
-          <p>No need to wait: it lands by itself. Track it in Wallet.</p>
-          {onContinue && <Button size="sm" className="self-start" onClick={onContinue}>Continue</Button>}
-        </div>
-      )}
-      <Button variant={done ? "primary" : "ghost"} size="sm" className="self-start" onClick={onAgain}>
-        {done ? "Top up again" : "New Top-Up"}
-      </Button>
+      {done
+        ? <Button size="lg" onClick={onBack}>Top up again</Button>
+        : onContinue && <Button variant="soft" size="lg" onClick={onContinue}>I've sent it</Button>}
     </div>
   )
 }

@@ -4,10 +4,37 @@ import { formatUnits, type HeldToken, type TopUpAsset } from "@luckout/api"
 // Top-Ups from other chains.
 
 /**
- * The Deposit Address as a Solana Pay link for USDC: a wallet app that scans it opens a USDC transfer to it. The plain
- * address is shown beside it for exchanges.
+ * The Deposit Address as a Solana Pay link for a token (USDC, by its mint): a wallet app that scans it opens a transfer
+ * to it, of `amount` when given ("25", in the token's units). The plain address is shown beside it for exchanges.
  */
-export const solanaPayUri = (address: string, usdcMint: string) => `solana:${address}?spl-token=${usdcMint}`
+export const solanaPayUri = (address: string, mint: string, amount?: string) =>
+  `solana:${address}?${amount ? `amount=${amount}&` : ""}spl-token=${mint}`
+
+/**
+ * A way to pay in Add funds: USDC on Solana straight to the Deposit Address (no asset), a token swapped there with a
+ * tap (`asset.swap`), or a 1Click Top-Up from another chain.
+ */
+export interface Way {
+  readonly id: string
+  readonly symbol: string
+  readonly chain: string
+  readonly asset?: TopUpAsset
+}
+
+export const USDC_ON_SOLANA: Way = { id: "usdc-sol", symbol: "USDC", chain: "sol" }
+
+/** After USDC on Solana, the ways most people have: exchanges' Solana USDT, Base USDC, Tron USDT, ETH and BTC. */
+const FEATURED = ["USDT:sol", "USDC:base", "USDT:tron", "ETH:eth", "BTC:btc"]
+
+/** Every way to pay, the common ones first; the rest in the order given (sortAssets). */
+export const waysToPay = (sorted: ReadonlyArray<TopUpAsset>): Array<Way> => {
+  const ways = sorted.map((a): Way => ({ id: a.assetId, symbol: a.symbol, chain: a.chain, asset: a }))
+  const rank = (w: Way) => {
+    const i = FEATURED.indexOf(`${w.symbol}:${w.chain}`)
+    return i < 0 ? FEATURED.length : i
+  }
+  return [USDC_ON_SOLANA, ...ways.map((w, i) => ({ w, i })).sort((a, b) => rank(a.w) - rank(b.w) || a.i - b.i).map(({ w }) => w)]
+}
 
 // Shared with the bot, which writes the same lines (Agent.ts).
 export { formatUnits, minimumOf } from "@luckout/api"

@@ -20,8 +20,6 @@ export default function WalletPage() {
   const approved = dataOf(useDepositAddress(token))?.approved
   const hasActivity = !!useActivity(token).items?.length
   const [adding, setAdding] = useState(false)
-  const [addTab, setAddTab] = useState<"solana" | "chain">("solana")
-  const add = (tab: "solana" | "chain") => (setAddTab(tab), setAdding(true))
   const [withdrawing, setWithdrawing] = useState(false)
 
   if (ready && !accountId) {
@@ -56,7 +54,7 @@ export default function WalletPage() {
               {loading ? <span className="skeleton inline-block h-14 w-48 rounded-full opacity-30" /> : <Money micro={balance} down />}
             </p>
             <div className="mt-8 flex flex-wrap gap-2">
-              <Button variant="gold" onClick={() => add("solana")}><Plus />Add funds</Button>
+              <Button variant="gold" onClick={() => setAdding(true)}><Plus />Add funds</Button>
               <Button variant="light" disabled={!balance} onClick={() => setWithdrawing(true)}>Withdraw</Button>
             </div>
           </div>
@@ -97,12 +95,12 @@ export default function WalletPage() {
           </div>
           <div className="card p-6"><DepositPanel /></div>
           {approved && (
-            <Button variant="light" className="self-start" onClick={() => add("chain")}>Top up from another chain</Button>
+            <Button variant="light" className="self-start" onClick={() => setAdding(true)}>More ways to add funds</Button>
           )}
         </section>
       </div>
 
-      <AddFundsSheet open={adding} onOpenChange={setAdding} tab={addTab} />
+      <AddFundsSheet open={adding} onOpenChange={setAdding} />
       <WithdrawSheet open={withdrawing} onOpenChange={setWithdrawing} />
     </div>
   )
