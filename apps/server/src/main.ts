@@ -228,7 +228,7 @@ const AuthHandlers = HttpApiBuilder.group(Api, "auth", (handlers) =>
     const purchases = yield* Purchases
     return handlers.handleAll({
       // The token goes only into the HttpOnly session cookie; the answer says who signed in and until when. The login
-      // email becomes the Checkout Email if the customer has none yet (ADR-0015); they can change it in Wallet.
+      // email becomes the Checkout Email if the customer has none yet (ADR-0015); they can change it in Settings.
       privy: ({ payload }) =>
         startSession(Effect.tap(auth.privy(payload), (s) =>
           s.linked.email

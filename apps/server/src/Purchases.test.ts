@@ -1704,7 +1704,7 @@ test("a lapsed Bitrefill login falls back to a guest order with the Checkout Ema
     return yield* bare.buy()
   }))
   assert.equal(p.status, "failed")
-  assert.match(p.error ?? "", /Your Bitrefill login expired\. Connect again or add an email in Wallet\. The full amount went back/)
+  assert.match(p.error ?? "", /Your Bitrefill login expired\. Connect again or add an email in Settings\. The full amount went back/)
   assert.deepEqual(bare.calls, ["admit", "settle"], "nothing ordered or paid")
   assert.equal(balanceOf(bare), 500 * USDC)
 })

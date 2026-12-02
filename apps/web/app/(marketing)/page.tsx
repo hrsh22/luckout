@@ -2,6 +2,7 @@ import { HeroArt } from "@/components/hero-art"
 import { OddsGrid } from "@/components/odds-grid"
 import { buttonVariants } from "@/components/ui/button"
 import { cluster } from "@/lib/chain"
+import { BITREFILL_NOTE } from "@/lib/docs"
 import { usdUp } from "@/lib/format"
 import { AMPLE_RESERVE, cashbackChanceBps, MODES, pricedOutcomes, RECOMMENDED, simpleQuote } from "@/lib/modes"
 import { modePalette } from "@/lib/palette"
@@ -20,7 +21,7 @@ const STEPS = [
 // Each answer ends in a link to the docs page with the rest (`more`).
 const FAQ = [
   { q: "Do I always get the card?", a: "Yes. The Draw only sets your cashback. If a card can't be delivered, you get it all back.", more: "/docs/refunds" },
-  { q: "Is Luckout part of Bitrefill?", a: "No. We source cards from Bitrefill, but Luckout isn't affiliated with Bitrefill.", more: "/docs#where-the-cards-come-from" },
+  { q: "Is Luckout part of Bitrefill?", a: `No. ${BITREFILL_NOTE}`, more: "/docs#where-the-cards-come-from" },
   { q: "How does Luckout make money?", a: "Lucky modes average 105.6% of the price. That 5.6% is our only revenue.", more: "/docs/fairness" },
   { q: "Where is my money?", a: "In the Luckout program on Solana, under your account. Withdraw anytime.", more: "/docs/balance" },
   { q: "How random is the Draw?", a: "MagicBlock's verifiable randomness, checked on Solana after delivery. Nobody can pick or retry it, us included.", more: "/docs/draw" },

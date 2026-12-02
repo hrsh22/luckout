@@ -300,7 +300,7 @@ const INVOICE_TTL_MS = 40 * 60_000
 /** This long after its invoice, a payment is never signed again: the invoice expires at 60 minutes. */
 const PAY_SEND_LIMIT_MS = 50 * 60_000
 /** Why a card couldn't be ordered: their Bitrefill login lapsed, and there's no Checkout Email to fall back on. */
-const LOGIN_LAPSED = "Your Bitrefill login expired. Connect again or add an email in Wallet."
+const LOGIN_LAPSED = "Your Bitrefill login expired. Connect again or add an email in Settings."
 /** A delivered card's use-by date from its Redemption Data, as ISO; null if it has none or it isn't a date. */
 export const useByOf = (redemption: Readonly<Record<string, unknown>>) => {
   const at = Date.parse(redemptionFields(redemption).expires ?? "")
