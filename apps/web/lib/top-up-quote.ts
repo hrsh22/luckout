@@ -26,6 +26,9 @@ export const USDC_ON_SOLANA: Way = { id: "usdc-sol", symbol: "USDC", chain: "sol
 /** After USDC on Solana, the ways most people have: exchanges' Solana USDT, Base USDC, Tron USDT, ETH and BTC. */
 const FEATURED = ["USDT:sol", "USDC:base", "USDT:tron", "ETH:eth", "BTC:btc"]
 
+/** The chains among `ways`, for filtering: Solana first, then in the order the ways list them (the common ones first). */
+export const chainsOf = (ways: ReadonlyArray<Way>) => [...new Set(["sol", ...ways.map((w) => w.chain)])]
+
 /** Every way to pay, the common ones first; the rest in the order given (sortAssets). */
 export const waysToPay = (sorted: ReadonlyArray<TopUpAsset>): Array<Way> => {
   const ways = sorted.map((a): Way => ({ id: a.assetId, symbol: a.symbol, chain: a.chain, asset: a }))

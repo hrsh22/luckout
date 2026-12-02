@@ -472,7 +472,7 @@ export const makeAgent = (deps: {
         // Either way it lands at the Deposit Address, which moves it into the Balance only once approved.
         const d = yield* deps.deposits.status(accountId)
         if (!d.approved) {
-          return { approve_first: `Their Deposit Address needs a one-time approval in the app first; it's free and takes one tap: ${deps.web}/wallet. Give them that link and ask them to come back once it's done.` }
+          return { approve_first: `Their Deposit Address needs a one-time approval in the app first; it's free and takes one tap: ${deps.web}/wallet?add=1. Give them that link and ask them to come back once it's done.` }
         }
         if (asset) {
           const on = chainName(asset.chain)

@@ -12,6 +12,8 @@ const CHAIN_NAMES: Record<string, string> = {
 }
 
 export const chainLabel = (chain: string) => CHAIN_NAMES[chain] ?? chain
+/** The chain's small logo, where there is one. */
+export const chainIcon = (chain: string) => (CHAINS.has(chain) ? `/crypto/chain-${chain}.svg` : undefined)
 const tokenIcon = (symbol: string) => {
   const k = symbol.toLowerCase().replace(/^wnear$/, "near")
   return TOKENS.has(k) ? `/crypto/${k}.svg` : undefined

@@ -1,25 +1,26 @@
 "use client"
 
 import { ActivityList, AwayBanner } from "@/components/activity"
-import { AddFundsSheet, DepositPanel, WithdrawSheet } from "@/components/funds"
+import { AddFundsSheet, DepositNotices, WithdrawSheet } from "@/components/funds"
 import { InTransit } from "@/components/in-transit"
 import { DailyReset } from "@/components/local-time"
 import { Money } from "@/components/money"
 import { SignInCard } from "@/components/sign-in-card"
 import { Button } from "@/components/ui/button"
 import { usd } from "@/lib/format"
-import { dataOf, useActivity, useDepositAddress } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { DEFAULT_LIMITS, noLimit } from "@luckout/api"
 import { Plus } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 
-/** The money: balance, what's moving, every change to it, and the Deposit Address. Settings has the rest. */
+/** The money: balance, what's moving, and every change to it. Add funds has the Deposit Address; Settings the rest. */
 export default function WalletPage() {
-  const { accountId, account, ready, token } = useSession()
-  const approved = dataOf(useDepositAddress(token))?.approved
-  const hasActivity = !!useActivity(token).items?.length
+  const { accountId, account, ready } = useSession()
   const [adding, setAdding] = useState(false)
+  // /wallet?add opens Add funds: the bot's links land on it.
+  useEffect(() => {
+    if (new URLSearchParams(location.search).has("add")) setAdding(true)
+  }, [])
   const [withdrawing, setWithdrawing] = useState(false)
 
   if (ready && !accountId) {
@@ -83,22 +84,9 @@ export default function WalletPage() {
 
       <AwayBanner />
       <InTransit />
-
-      {/* Wide screens: Activity beside the Deposit Address, rather than rows a whole screen wide. */}
-      <div className={`grid gap-10 lg:items-start ${hasActivity ? "lg:grid-cols-[minmax(0,1fr)_420px]" : ""}`}>
-        <ActivityList />
-
-        <section id="deposit" className="flex scroll-mt-28 flex-col gap-4">
-          <div>
-            <h2 className="font-display text-3xl font-extrabold">{approved === false && !account ? "Set up deposits" : "Deposit Address"}</h2>
-            <p className="mt-1 max-w-[60ch] text-ink-soft">Your own Solana address. Send from any exchange or wallet.</p>
-          </div>
-          <div className="card p-6"><DepositPanel /></div>
-          {approved && (
-            <Button variant="light" className="self-start" onClick={() => setAdding(true)}>More ways to add funds</Button>
-          )}
-        </section>
-      </div>
+      <DepositNotices />
+      {/* A readable width on wide screens, rather than rows a whole screen wide. */}
+      <div className="max-w-[860px]"><ActivityList /></div>
 
       <AddFundsSheet open={adding} onOpenChange={setAdding} />
       <WithdrawSheet open={withdrawing} onOpenChange={setWithdrawing} />

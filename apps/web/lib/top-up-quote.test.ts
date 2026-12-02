@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { formatUnits, minimumOf, solanaPayUri, tapsFor, topUpMicro, topUpPicks, waysToPay, withdrawProblem } from "./top-up-quote.ts"
+import { chainsOf, formatUnits, minimumOf, solanaPayUri, tapsFor, topUpMicro, topUpPicks, waysToPay, withdrawProblem } from "./top-up-quote.ts"
 
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 const ADDRESS = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
@@ -15,6 +15,7 @@ test("ways to pay: USDC on Solana, then the common ones, then the rest in the or
   const sorted = [a("USDC", "base"), a("USDC", "arb"), a("USDT", "tron"), a("ETH", "eth"), a("SOL", "sol"), a("USDT", "sol"), a("BTC", "btc")]
   assert.deepEqual(waysToPay(sorted).map((w) => w.id), ["usdc-sol", "USDT-sol", "USDC-base", "USDT-tron", "ETH-eth", "BTC-btc", "USDC-arb", "SOL-sol"])
   assert.deepEqual(waysToPay([]).map((w) => w.id), ["usdc-sol"])
+  assert.deepEqual(chainsOf(waysToPay(sorted)), ["sol", "base", "tron", "eth", "btc", "arb"])
 })
 
 test("base units read exactly, trailing zeros trimmed", () => {

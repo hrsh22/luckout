@@ -2,7 +2,7 @@
 
 import { AmountField } from "@/components/amount-field"
 import { HelpLink } from "@/components/help-link"
-import { chainLabel, sortAssets, TokenMark } from "@/components/token-picker"
+import { chainIcon, chainLabel, sortAssets, TokenMark } from "@/components/token-picker"
 import { AddressBox, Back, StepTitle, TopUp } from "@/components/top-up"
 import { Button } from "@/components/ui/button"
 import { Sheet } from "@/components/ui/sheet"
@@ -13,7 +13,7 @@ import { modeName } from "@/lib/modes"
 import { payWith, pendingMode, setPayWith, setPendingMode } from "@/lib/onboarding"
 import { dataOf, useDepositAddress, useProgram, useTopUpAssets, useWithdrawalFee } from "@/lib/queries"
 import { useSession } from "@/lib/session"
-import { solanaPayUri, tapsFor, topUpMicro, topUpPicks, USDC_ON_SOLANA, type Way, waysToPay, withdrawProblem } from "@/lib/top-up-quote"
+import { chainsOf, solanaPayUri, tapsFor, topUpMicro, topUpPicks, USDC_ON_SOLANA, type Way, waysToPay, withdrawProblem } from "@/lib/top-up-quote"
 import type { DepositAddress } from "@luckout/api"
 import { Check, LoaderCircle, Wallet } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
@@ -109,8 +109,8 @@ export function AddFundsPanel({ need, onDone, onContinue }: {
   return (
     <div className="flex flex-col gap-6">
       <AmountField label="USDC to add" value={amount} onChange={setAmount} picks={topUpPicks(need)} />
-      <div role="radiogroup" aria-label="Pay with" className="flex flex-col gap-3">
-        <span className="font-semibold">Pay with</span>
+      <div className="flex flex-col gap-3">
+        <span id="pay-with" className="font-semibold">Pay with</span>
         <Ways ways={ways} loading={!list} value={way.id} onChange={setWayId} />
       </div>
       <Button
@@ -126,14 +126,37 @@ export function AddFundsPanel({ need, onDone, onContinue }: {
 }
 
 const SHOWN = 6
+const POPULAR = "popular"
 
-/** The ways to pay as tiles: the common six, the rest a tap away. The chosen one always shows. */
+/**
+ * The ways to pay as tiles, filtered by chain: the common six first, or every token on one chain. The chosen one
+ * always shows; picking a chain picks its first token, so the button below says what's chosen.
+ */
 function Ways({ ways, loading, value, onChange }: { ways: ReadonlyArray<Way>; loading: boolean; value: string; onChange: (id: string) => void }) {
-  const [all, setAll] = useState(false)
-  const shown = ways.filter((w, i) => all || i < SHOWN || w.id === value)
+  const [filter, setFilter] = useState(POPULAR)
+  const chosen = ways.find((w) => w.id === value)
+  const shown = filter === POPULAR ? ways.filter((w, i) => i < SHOWN || w.id === value) : ways.filter((w) => w.chain === filter)
+  const pick = (chain: string) => {
+    setFilter(chain)
+    const first = ways.find((w) => w.chain === chain)
+    if (chain !== POPULAR && chosen?.chain !== chain && first) onChange(first.id)
+  }
+  const chip = "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-soft px-3.5 text-sm font-semibold transition-colors hover:bg-[#ebe9f3] aria-pressed:bg-ink aria-pressed:text-white"
   return (
     <>
-      <div className="grid grid-cols-2 gap-2">
+      <div role="group" aria-label="Filter by chain" className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <button type="button" aria-pressed={filter === POPULAR} onClick={() => pick(POPULAR)} className={chip}>Popular</button>
+        {!loading && chainsOf(ways).map((c) => {
+          const icon = chainIcon(c)
+          return (
+            <button key={c} type="button" aria-pressed={filter === c} onClick={() => pick(c)} className={chip}>
+              {icon && <img src={icon} alt="" width={16} height={16} className="rounded-full bg-white" />}
+              {chainLabel(c)}
+            </button>
+          )
+        })}
+      </div>
+      <div role="radiogroup" aria-labelledby="pay-with" className="grid grid-cols-2 gap-2">
         {shown.map((w) => {
           const on = w.id === value
           return (
@@ -158,11 +181,6 @@ function Ways({ ways, loading, value, onChange }: { ways: ReadonlyArray<Way>; lo
         })}
         {loading && Array.from({ length: SHOWN - 1 }, (_, i) => <span key={i} className="skeleton h-[60px] rounded-[1.25rem]" />)}
       </div>
-      {ways.length > SHOWN && (
-        <button type="button" onClick={() => setAll(!all)} className="self-start text-sm font-semibold text-ink-soft underline decoration-line underline-offset-4 hover:text-ink">
-          {all ? "Fewer" : `${ways.length - SHOWN} more: SOL, wNEAR, other chains`}
-        </button>
-      )}
     </>
   )
 }
@@ -311,21 +329,23 @@ function SetUp({ d }: { d: DepositAddress }) {
   )
 }
 
-/** The Deposit Address on the Wallet page: the approval first, then the address with its QR, and what's arrived there. */
-export function DepositPanel() {
-  const { accountId } = useSession()
-  const deposit = useDeposit()
-  const usdcMint = dataOf(useProgram())?.usdcMint
-  if (!accountId) return null
-  const d = dataOf(deposit)
-  if (!d) return <Unread deposit={deposit} />
-  if (!d.approved) return <SetUp d={d} />
+/**
+ * The Deposit Address on the Wallet page, only when it needs the customer: approving again after another app replaced
+ * the approval, or money that arrived there (USDC moving in, a token to swap). Add funds has the rest. While it's on
+ * screen the address is read every 20 s, which keeps the balance fresh as deposits land.
+ */
+export function DepositNotices() {
+  const { account, token } = useSession()
+  const d = dataOf(useDeposit())
+  const assets = dataOf(useTopUpAssets(token)) ?? []
+  if (!d) return null
+  if (!d.approved) return account ? <section className="card p-6"><SetUp d={d} /></section> : null
+  if (d.waiting === 0 && tapsFor(d.held, assets).length === 0) return null
   return (
-    <div className="flex flex-col gap-4">
-      <AddressBox address={d.address} qr={usdcMint ? solanaPayUri(d.address, usdcMint) : d.address} label="QR code of your Deposit Address" />
-      <p className="text-sm text-ink-soft">USDC on Solana lands by itself, from 1 USDC. USDT or ORE needs one tap.</p>
+    <section className="card flex flex-col gap-3 p-6">
+      <h2 className="font-display text-2xl font-extrabold tracking-[-0.02em]">At your Deposit Address</h2>
       <Incoming d={d} />
-    </div>
+    </section>
   )
 }
 
