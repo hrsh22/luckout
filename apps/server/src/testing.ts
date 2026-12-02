@@ -258,9 +258,12 @@ export const solanaWorld = (): SolanaWorld => {
     landed: (signature) => Effect.sync(() => landed.get(signature)),
     simulate: (bytes, watch = []) =>
       Effect.sync(() => {
-        // As the RPC simulates: signatures unchecked, so a transaction still waiting for its signers can be tried.
+        // As the RPC simulates: signatures unchecked, so a transaction still waiting for its signers can be tried, and on
+        // the newest blockhash (replaceRecentBlockhash).
+        const tx = VersionedTransaction.deserialize(bytes)
+        tx.message.recentBlockhash = svm.latestBlockhash()
         svm.withSigverify(false)
-        const res = svm.simulateTransaction(kitTx.decode(bytes))
+        const res = svm.simulateTransaction(kitTx.decode(tx.serialize()))
         svm.withSigverify(true)
         if (res instanceof FailedTransactionMetadata) return { ...ranFrom(res.meta(), txError(res.err())), accounts: watch.map(() => undefined) }
         const post = new Map(res.postAccounts().map((a) => [String(a.address), a]))

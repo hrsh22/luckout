@@ -245,7 +245,7 @@ export const useQuote = (voucherId: string, value: string | undefined, mode: Mod
 
 /**
  * The program's public state (GET /program): Game Versions, reserve, Cashback Cap, smallest Lucky Checkout and the
- * Live Average figures. The server reads it at most every 30 seconds.
+ * Live Average figures. The server reads it every 15 seconds in the background and answers from that.
  */
 const program = read((c) => c.program(), { stale: "30 seconds" })
 export const useProgram = () => useAtomValue(program)

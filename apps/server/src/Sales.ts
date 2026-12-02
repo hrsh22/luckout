@@ -27,8 +27,6 @@ export const closedMessage = (s: ShopStatus) =>
 
 const SalesSetting = Schema.Struct({ open: Schema.Boolean })
 const OPEN = { open: true }
-/** The program's pause is read at most this often. */
-const PAUSE_TTL_MS = 15_000
 /** Admins hear once when only this many of Bitrefill's daily orders are left. */
 const FEW_LEFT = 3
 
@@ -43,20 +41,9 @@ export class Sales extends Context.Service<Sales, {
       const solana = yield* Solana
       const bitrefill = yield* Bitrefill
       const alerts = yield* Alerts
-      let paused = { value: false, at: 0 }
-
-      const programPaused = Effect.suspend(() =>
-        Date.now() - paused.at < PAUSE_TTL_MS
-          ? Effect.succeed(paused.value)
-          : solana.config.pipe(
-            Effect.map((c) => {
-              paused = { value: c.paused, at: Date.now() }
-              return c.paused
-            }),
-            // Unreadable: assume not paused; the program refuses a paused admission anyway.
-            Effect.orElseSucceed(() => paused.value)
-          )
-      )
+      // Read in the background every 15 s (Solana.recentConfig). Unreadable: assume not paused; the program refuses a
+      // paused admission anyway.
+      const programPaused = solana.recentConfig.pipe(Effect.map((c) => c.paused), Effect.orElseSucceed(() => false))
 
       // Purchases admitted but not yet ordered take a slot too, so two buyers can't both take the last one.
       const inFlight = sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step IN ('admit', 'ordering')`.pipe(

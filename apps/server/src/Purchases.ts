@@ -1451,7 +1451,8 @@ export class Purchases extends Context.Service<Purchases, {
 
       const quoteCart = Effect.fn("Purchases.quoteCart")(function*(lines: ReadonlyArray<CartLine>) {
         if (lines.length === 0 || lines.length > MAX_CART) return yield* new PurchaseInvalid({ message: `A cart holds 1 to ${MAX_CART} cards` })
-        const prices = yield* Effect.forEach(lines, (l) => price(l.voucherId, l.value))
+        // A few at a time rather than one after another: Bitrefill's lookup budget counts them the same either way.
+        const prices = yield* Effect.forEach(lines, (l) => price(l.voucherId, l.value), { concurrency: 5 })
         return (yield* contractQuotes(lines.map((l, i) => ({ referencePrice: prices[i]!.referencePrice, mode: l.mode })))).map(toQuote)
       })
 

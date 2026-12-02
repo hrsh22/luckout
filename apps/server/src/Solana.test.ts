@@ -1,8 +1,9 @@
 import { Effect } from "effect"
+import { TestClock } from "effect/testing"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { decodeReturn, lucky, normal, type Quote } from "./Program.ts"
-import { rpc, type Signed, Solana } from "./Solana.ts"
+import { Chain, rpc, type Signed, Solana, SolanaUnavailable } from "./Solana.ts"
 import { solanaLayer, solanaWorld } from "./testing.ts"
 
 const USDC = 1_000_000n
@@ -45,6 +46,44 @@ test("quotes come from simulating the program's quote_many", async () => {
       })
     ]).pipe(Effect.map((o) => decodeReturn<Array<Quote>>("quote_many", o.returnData!))))
   assert.deepEqual(quotes.map((q) => [q.lucky_amount, q.max_price]), [[6n * USDC, 7_200_000n], [0n, 6n * USDC]])
+})
+
+test("recentConfig: every reader shares the Config read every 15 seconds in the background; past a minute old it's read live", async () => {
+  const w = solanaWorld()
+  let reads = 0
+  let down = false
+  const chain = Chain.of({
+    ...w.chain,
+    accounts: (keys) =>
+      Effect.suspend(() => {
+        if (keys.some((k) => k.equals(w.program.config))) reads++
+        return down ? Effect.fail(new SolanaUnavailable({ message: "accounts: fetch failed" })) : w.chain.accounts(keys)
+      })
+  })
+  const pause = () => w.send([w.program.instruction("set_paused", { owner: w.owner.publicKey, config: w.program.config }, { paused: true })], [w.owner])
+  const r = await Effect.runPromise(Effect.gen(function*() {
+    const s = yield* Solana
+    const seen = () => Effect.map(s.recentConfig, (c) => c.paused)
+    const tick = (d: "15 seconds") => Effect.andThen(TestClock.adjust(d), Effect.yieldNow)
+    yield* Effect.yieldNow
+    const atStart = [yield* seen(), yield* seen(), reads] as const
+    pause()
+    const beforeRefresh = [yield* seen(), reads] as const
+    yield* tick("15 seconds")
+    const refreshed = [yield* seen(), reads] as const
+    // The RPC stops answering: the last good one serves while it's under a minute old, then readers get the failure.
+    down = true
+    for (let i = 0; i < 3; i++) yield* tick("15 seconds")
+    const kept = yield* seen()
+    yield* tick("15 seconds")
+    const gone = yield* Effect.flip(s.recentConfig)
+    return { atStart, beforeRefresh, refreshed, kept, gone }
+  }).pipe(Effect.scoped, Effect.provide(solanaLayer({ ...w, chain })), Effect.provide(TestClock.layer())))
+  assert.deepEqual(r.atStart, [false, false, 1], "one background read serves every reader")
+  assert.deepEqual(r.beforeRefresh, [false, 1], "a change shows at the next background read, not before")
+  assert.deepEqual(r.refreshed, [true, 2])
+  assert.equal(r.kept, true)
+  assert.equal(r.gone._tag, "SolanaUnavailable")
 })
 
 test("the operator admits and settles; the Pay Wallet is repaid and the Checkout closes", async () => {

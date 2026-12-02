@@ -145,7 +145,7 @@ test("the program's public state: its Game Versions are the web app's mode table
   assert.deepEqual(p.stats, { luckySettled: 0, luckyAmountTotal: 0, luckyPaidTotal: 0 })
 })
 
-test("/program needs no sign-in, and every visitor shares one read for 30 seconds", async () => {
+test("/program needs no sign-in, and every visitor shares the Config read in the background", async () => {
   const world = solanaWorld()
   let reads = 0
   const chain = Chain.of({ ...world.chain, accounts: (keys) => Effect.suspend(() => (reads++, world.chain.accounts(keys))) })

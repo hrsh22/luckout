@@ -18,8 +18,9 @@ export const edge = (allowedOrigins: ReadonlyArray<string>) =>
     // Answers carry session tokens, gift card codes and balances: no browser or proxy may keep one. Listed
     // first so it wraps the others and also marks their own answers (a 429).
     HttpRouter.middleware((app) => Effect.map(app, HttpServerResponse.setHeader("cache-control", "no-store")), { global: true }),
-    // Our pages send the session cookie with their calls (credentials), so only our own origins may read answers.
-    HttpRouter.cors({ allowedOrigins, credentials: true }),
+    // Our pages send the session cookie with their calls (credentials), so only our own origins may read answers. A
+    // browser keeps a preflight's answer for 2 hours (Chrome's most; 5 seconds unsaid), not an extra trip per JSON POST.
+    HttpRouter.cors({ allowedOrigins, credentials: true, maxAge: 7200 }),
     // SameSite=Lax keeps the session cookie off other sites' requests, but our sibling sites (testnet., staging.)
     // count as the same site: a call that changes something must come from one of our own pages, or from no
     // page at all (a script), never from a page elsewhere.
