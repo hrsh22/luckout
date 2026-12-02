@@ -3,13 +3,13 @@ import { modeFromSlug, modeInfo } from "./modes.ts"
 
 /**
  * The amount a card page opens on: the one in its link, priced at once while the card loads and kept if the card
- * sells it; otherwise the middle one (the larger of two, packages being smallest first). A shared or bookmarked link to an amount Bitrefill no longer sells must still
- * open a card that can be bought.
+ * sells it; otherwise the smallest it sells (packages are smallest first, and those under the minimum purchase aren't
+ * among them). A shared or bookmarked link to an amount Bitrefill no longer sells must still open a card that can be bought.
  */
 export const openingAmount = (asked: string | null, packages: ReadonlyArray<{ value: string }> | undefined) =>
   asked !== null && (packages === undefined || packages.some((p) => p.value === asked))
     ? asked
-    : packages?.[Math.floor(packages.length / 2)]?.value
+    : packages?.[0]?.value
 
 /**
  * The mode a card page opens on: the link's, else the customer's Default Mode, else Normal. A Default Mode this
