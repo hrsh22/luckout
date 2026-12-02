@@ -326,9 +326,10 @@ function Voucher() {
 
 /**
  * Phones: the price and the buy panel sit below the amounts and modes, so a bar keeps the price in sight and
- * takes you to the panel (which handles signing in, adding funds and limits). Gone once the panel is on screen.
+ * takes you to the panel (which handles adding funds and limits), or signs you in first. Gone once the panel is on screen.
  */
 export function JumpToBuy({ panel, name, amount }: { panel: RefObject<HTMLElement | null>; name: string; amount: number }) {
+  const { accountId } = useSession()
   const [inView, setInView] = useState(true)
   useEffect(() => {
     const el = panel.current
@@ -345,7 +346,9 @@ export function JumpToBuy({ panel, name, amount }: { panel: RefObject<HTMLElemen
           <p className="text-sm text-muted">{name}</p>
           <p className="font-display text-2xl font-extrabold">{usdUp(amount)}</p>
         </div>
-        <Button size="lg" onClick={() => panel.current?.scrollIntoView({ behavior: "smooth", block: "center" })}>Review and buy</Button>
+        {accountId
+          ? <Button size="lg" onClick={() => panel.current?.scrollIntoView({ behavior: "smooth", block: "center" })}>Review and buy</Button>
+          : <SignInButton size="lg" label="Sign in to buy" />}
       </div>
     </div>
   )
@@ -398,6 +401,8 @@ function Receipt({ shown, exact, info, count = 1, total, copies, error, retry, c
   const later = !!copies && laterPlayLess(shown, copies)
   const outcomes = pricedOutcomes(info, shown)
   const best = outcomes[outcomes.length - 1]!
+  // Only part of the price plays: the best Cashback is the Cashback Cap.
+  const capped = shown.luckyAmount < shown.referencePrice
   return (
     <div className="card flex flex-col gap-5 p-6">
       <div className="flex items-center justify-between gap-3">
@@ -420,7 +425,7 @@ function Receipt({ shown, exact, info, count = 1, total, copies, error, retry, c
             <p className="mt-2 text-[15px] text-ink-soft">
               {count > 1 && <span className="font-semibold text-ink">{count} cards. Each: </span>}
               {lucky
-                ? `${usd(shown.referencePrice)} + ${usdUp(shown.maxPrice - shown.referencePrice)} for a chance at up to ${best.price === 0 ? "all of it" : usdDown(best.cashback)} back.`
+                ? `${usd(shown.referencePrice)} + ${usdUp(shown.maxPrice - shown.referencePrice)} for a chance at ${capped ? `cashback, capped at ${usdDown(best.cashback)} right now` : `up to ${best.price === 0 ? "all of it" : usdDown(best.cashback)} back`}.`
                 : `${count > 1 ? "exactly" : "Exactly"} the price, no cashback.`}
             </p>
           )}
@@ -438,12 +443,12 @@ function Receipt({ shown, exact, info, count = 1, total, copies, error, retry, c
           {later
             ? (
               <p className="rounded-2xl bg-soft p-3 text-sm text-ink-soft">
-                The first card's chances{shown.luckyAmount < shown.referencePrice ? `, with ${usd(shown.luckyAmount)} playing` : ""}. Later cards may play less.
+                The first card's chances{capped ? `, with ${usd(shown.luckyAmount)} playing` : ""}. Later cards may play less.
               </p>
             )
-            : shown.luckyAmount < shown.referencePrice && (
+            : capped && (
               <p className="rounded-2xl bg-soft p-3 text-sm text-ink-soft">
-                Cashback is capped at {usdDown(best.cashback)} now, so {usd(shown.luckyAmount)} of the price plays.
+                With the cap, {usd(shown.luckyAmount)} of the price plays.
               </p>
             )}
         </div>

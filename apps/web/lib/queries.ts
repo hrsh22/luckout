@@ -194,9 +194,9 @@ export const viewedCards = (): Array<VoucherSummary> => {
     return []
   }
 }
-export const rememberViewed = ({ id, name, countryCode, countryName, currency, image, background }: VoucherSummary) => {
+export const rememberViewed = ({ id, name, countryCode, countryName, currency, image, background, faceValues }: VoucherSummary) => {
   try {
-    const card = { id, name, countryCode, countryName, currency, image, background }
+    const card = { id, name, countryCode, countryName, currency, image, background, faceValues }
     localStorage.setItem(VIEWED, JSON.stringify([card, ...viewedCards().filter((v) => v.id !== id)].slice(0, 6)))
   } catch {}
 }

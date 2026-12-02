@@ -12,7 +12,8 @@ import { motion } from "motion/react"
 /**
  * The four ways to pay, as tiles in their own colours. With a price, each tile says what you'd pay
  * now and the most you could get back; without one, it shows the odds for a $20 card. Until the
- * Free Reserve is read, lucky tiles show no amounts: the reserve could change them.
+ * Free Reserve is read, lucky tiles show no amounts: the reserve could change them. Where the Cashback Cap is a
+ * tile's most back, it's the same on each such tile, so it's said once below them instead.
  */
 export function ModePicker({ value, onChange, price, savedDefault, saving, compact = false, label = "How do you want to pay?" }: {
   /** undefined while the account is still loading: nothing is marked as chosen yet. */
@@ -29,7 +30,9 @@ export function ModePicker({ value, onChange, price, savedDefault, saving, compa
   label?: string
 }) {
   const reserve = useReserve()
-  return (
+  // The most back on a capped tile, in cents.
+  let cap = 0
+  const tiles = (
     <div role="radiogroup" aria-label={label} className="grid gap-3 sm:grid-cols-2">
       {MODES.map((m) => {
         const selected = value !== undefined && sameMode(value, m.mode)
@@ -45,6 +48,9 @@ export function ModePicker({ value, onChange, price, savedDefault, saving, compa
         // Default Mode it still can, and each purchase falls back to Normal until the reserve has room again.
         const usedUp = m.premiumBps > 0 && !!quote && playable({ mode: m.mode, ...quote }).mode === "normal"
         const blocked = usedUp && price !== undefined
+        // Only part of the price plays: the most back is the Cashback Cap.
+        const capped = !usedUp && !!quote && quote.luckyAmount < example
+        if (capped && best) cap = Math.max(cap, best.cashback)
         // When only part of the price plays (a small Cashback Reserve), the extra is less than the mode's
         // percentage of the price: say what it really is.
         const extra = quote && quote.luckyAmount < example ? `+${usdUp(quote.maxPrice - example)}` : `+${m.premiumBps / 100}%`
@@ -94,7 +100,7 @@ export function ModePicker({ value, onChange, price, savedDefault, saving, compa
                     {outcomes ? <OddsBar outcomes={outcomes} className="h-2" /> : <span className="skeleton block h-2 rounded-full" />}
                     <span className={`mt-2 block text-sm ${selected ? "opacity-85" : "text-muted"}`}>
                       <b className="font-semibold">{chance}%</b> get cashback
-                      {best && (
+                      {best && !capped && (
                         <>
                           , up to{" "}
                           {best.free
@@ -113,5 +119,11 @@ export function ModePicker({ value, onChange, price, savedDefault, saving, compa
         )
       })}
     </div>
+  )
+  return (
+    <>
+      {tiles}
+      {cap > 0 && <p className="text-sm text-muted">Cashback is capped at {usdCents(cap)} right now.</p>}
+    </>
   )
 }

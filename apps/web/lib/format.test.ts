@@ -1,7 +1,14 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { backText, cartCents, centsUp, dollars, limitsText, receivedAmount, safeLink, shownOutcomes, tokenAmount, toMicro, typedAmount, usd, usdDown, usdUp } from "./format.ts"
+import { backText, cartCents, centsUp, dollars, faceValueRange, limitsText, receivedAmount, safeLink, shownOutcomes, tokenAmount, toMicro, typedAmount, usd, usdDown, usdUp } from "./format.ts"
 import { type ModeInfo, MODES, pricedOutcomes, simpleQuote } from "./modes.ts"
+
+test("a shop tile's amounts read in the card's own currency", () => {
+  assert.equal(faceValueRange("INR", { min: 50, max: 10_000 }), "₹50 – ₹10,000")
+  assert.equal(faceValueRange("USD", { min: 10, max: 10 }), "$10", "one amount")
+  assert.equal(faceValueRange("EUR", { min: 2.5, max: 100 }), "€2.50 – €100")
+  assert.equal(faceValueRange("not-a-code", { min: 5, max: 50 }), "5 not-a-code – 50 not-a-code", "a code Intl refuses is shown as given")
+})
 
 test("token amounts read at a sensible precision, rounded the safe way", () => {
   assert.equal(tokenAmount("1.0663783", "USDC", "up"), "1.07", "what you send: never less than leaves the wallet")

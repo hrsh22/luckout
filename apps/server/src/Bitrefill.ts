@@ -40,9 +40,16 @@ const Listed = Schema.Struct({
   base_name: Schema.optional(Schema.String),
   categories: Schema.optional(Schema.Array(Schema.String)),
   image: Schema.optional(Schema.String),
-  logo_background: Schema.optional(Schema.String)
+  logo_background: Schema.optional(Schema.String),
+  /** The smallest and largest amount Bitrefill sells, in `currency`: what a shop tile shows. */
+  faceValues: Schema.optional(Schema.Struct({ min: Schema.Number, max: Schema.Number }))
 })
 type Listed = typeof Listed.Type
+/** A card's smallest and largest amount; named ones ("Dinner for One") have no number to compare. */
+const faceValues = (p: typeof Product.Type) => {
+  const values = (p.packages ?? []).map((k) => Number(k.value)).filter((n) => n > 0 && n < Infinity)
+  return values.length ? { faceValues: { min: Math.min(...values), max: Math.max(...values) } } : {}
+}
 const listedOf = (p: typeof Product.Type): Listed => ({
   id: p.id,
   name: p.name,
@@ -52,7 +59,8 @@ const listedOf = (p: typeof Product.Type): Listed => ({
   ...(p.base_name ? { base_name: p.base_name } : {}),
   ...(p.categories ? { categories: p.categories } : {}),
   ...(p.image ? { image: p.image } : {}),
-  ...(p.logo_background ? { logo_background: p.logo_background } : {})
+  ...(p.logo_background ? { logo_background: p.logo_background } : {}),
+  ...faceValues(p)
 })
 /** Lowercase letters and digits, words split by single spaces: "Amazon.de" and "amazon de" read alike. */
 const searchable = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
@@ -466,8 +474,7 @@ const POPULAR_BRANDS: ReadonlyArray<RegExp> = [
   /^netflix\b/i,
   /^uber( eats| money [a-z]{3})?$/i,
   /^airbnb\b/i,
-  // Each country's own favourites.
-  /^flipkart\b/i, /^swiggy\b/i, /^zomato\b/i, /^myntra\b/i, /^bigbasket\b/i, /^makemytrip\b/i,
+  // Each country's own favourites (India's lead its row: LOCAL_FIRST).
   /^tesco\b/i, /^argos\b/i, /^deliveroo\b/i, /^just eat\b/i,
   /^zalando\b/i, /^media ?markt\b/i, /^lieferando\b/i,
   /^target\b/i, /^best buy\b/i, /^tim hortons\b/i, /^woolworths\b/i, /^coles\b/i,
@@ -478,6 +485,13 @@ const POPULAR_BRANDS: ReadonlyArray<RegExp> = [
   /^starbucks\b/i, /^hotels\.com\b/i, /^nike\b/i, /^adidas\b/i, /^sephora\b/i, /^decathlon\b/i, /^disney\b/i
 ]
 const POPULAR_LIMIT = 12
+/**
+ * Where people know their own brands better than global ones, these lead the country's row, most wanted first, before
+ * POPULAR_BRANDS. India has no Amazon gift card on Bitrefill (only Prime and Fresh), so none is listed.
+ */
+const LOCAL_FIRST: Readonly<Record<string, ReadonlyArray<RegExp>>> = {
+  IN: [/^swiggy\b/i, /^zomato\b/i, /^flipkart\b/i, /^myntra\b/i, /^blinkit\b/i, /^bookmyshow\b/i, /^makemytrip\b/i, /^bigbasket\b/i]
+}
 
 interface Branded {
   readonly name: string
@@ -485,22 +499,27 @@ interface Branded {
   readonly country_code: string
   readonly categories?: ReadonlyArray<string> | undefined
 }
-/** Gift cards grouped by popular brand, in POPULAR_BRANDS order. */
-export const popularBrands = <P extends Branded>(cards: ReadonlyArray<P>) =>
-  POPULAR_BRANDS.map((brand) => cards.filter((p) => brand.test(p.base_name ?? p.name)))
+const grouped = <P extends Branded>(cards: ReadonlyArray<P>, patterns: ReadonlyArray<RegExp>) =>
+  patterns.map((brand) => cards.filter((p) => brand.test(p.base_name ?? p.name)))
+/** Gift cards grouped by popular brand: in POPULAR_BRANDS order, and each LOCAL_FIRST country's own. */
+export const popularBrands = <P extends Branded>(cards: ReadonlyArray<P>) => ({
+  all: grouped(cards, POPULAR_BRANDS),
+  local: Object.fromEntries(Object.entries(LOCAL_FIRST).map(([c, patterns]) => [c, grouped(cards, patterns)]))
+})
 
 /**
  * Up to 12 popular cards, one per brand: the country's own card, else a Europe-wide one in an EU member,
  * else a worldwide one (as regionsFor). With no country, worldwide cards only.
  */
-export const pickPopular = <P extends Branded>(brands: ReadonlyArray<ReadonlyArray<P>>, country?: string, category?: Category) => {
+export const pickPopular = <P extends Branded>(brands: ReturnType<typeof popularBrands<P>>, country?: string, category?: Category) => {
   const regions = country ? regionsFor(country) : ["XI"]
   const cats = category ? CATEGORY_MAP[category] : undefined
   const picks: Array<P> = []
-  for (const brand of brands) {
+  for (const brand of [...(country ? brands.local[country] ?? [] : []), ...brands.all]) {
     const cards = cats ? brand.filter((p) => (p.categories ?? []).some((c) => cats.includes(c))) : brand
     const pick = regions.map((r) => cards.find((p) => p.country_code === r)).find((p) => p !== undefined)
-    if (pick) picks.push(pick)
+    // A local favourite may match a global pattern too: once is enough.
+    if (pick && !picks.includes(pick)) picks.push(pick)
     if (picks.length === POPULAR_LIMIT) break
   }
   return picks
@@ -672,7 +691,8 @@ export class Bitrefill extends Context.Service<Bitrefill, {
           countryCode: p.country_code,
           ...(p.country_name ? { countryName: p.country_name } : {}),
           currency: p.currency,
-          ...images(p)
+          ...images(p),
+          ...(p.faceValues ? { faceValues: p.faceValues } : {})
         })
       }
 
@@ -685,7 +705,7 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       let catalog: ReadonlyArray<Listed> = []
       /** What a search matches for each card of the copy, in the same order: its name, brand, id and country, each word after a space. */
       let texts: ReadonlyArray<string> = []
-      let brands: ReadonlyArray<ReadonlyArray<Listed>> = []
+      let brands: ReturnType<typeof popularBrands<Listed>> = { all: [], local: {} }
       /** Each card's logo, from the same copy: Bitrefill's price lookup (MCP) has none. */
       let logos = new Map<string, ReturnType<typeof images>>()
       const keep = (cards: ReadonlyArray<Listed>) => {
@@ -872,7 +892,8 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         }
         const p = yield* (options?.purchase ? purchasePrice(id) : shownPrice(id, options?.page ? PAGE_PRICE_MS : FRESH_PRICE_MS))
         if (isTestMerchant(p)) return yield* new BitrefillUnavailable({ message: NO_SUCH_VOUCHER })
-        const all = p.packages.map((pkg) => ({ value: pkg.package_value, priceMicroUsdc: usdToMicro(pkg.payment_price) }))
+        // Smallest first: Bitrefill lists most cards largest first.
+        const all = p.packages.map((pkg) => ({ value: pkg.package_value, priceMicroUsdc: usdToMicro(pkg.payment_price) })).sort((a, b) => a.priceMicroUsdc - b.priceMicroUsdc)
         return new Voucher({
           id: p.id,
           name: p.name,
