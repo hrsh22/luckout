@@ -39,7 +39,7 @@ export async function DocView({ doc }: { doc: Doc }) {
           <div className="px-2 pb-4"><Pages current={doc} /></div>
         </details>
       </nav>
-      <nav aria-label="Docs" className="card sticky top-28 hidden max-h-[calc(100dvh-8rem)] self-start overflow-y-auto px-2 py-5 lg:block">
+      <nav aria-label="Docs" className="card scroll-soft sticky top-28 hidden max-h-[calc(100dvh-8rem)] self-start overflow-y-auto px-2 py-5 lg:block">
         <Pages current={doc} />
       </nav>
 

@@ -7,8 +7,6 @@ import Link from "next/link"
 import { Suspense } from "react"
 
 const LINKS = [
-  { href: "/#how", label: "How it works" },
-  { href: "/#modes", label: "Modes" },
   { href: "/fair", label: "Fairness" },
   { href: "/docs", label: "Docs" }
 ]

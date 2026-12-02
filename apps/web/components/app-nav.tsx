@@ -17,7 +17,7 @@ import { ACTIVE_PHASES, arriving, dataOf, useIsAdmin, useTransfers } from "@/lib
 import { usd } from "@/lib/format"
 import type { Transfer, TransferPhase } from "@luckout/api"
 import { useExportWallet } from "@privy-io/react-auth/solana"
-import { ChevronDown, Copy, KeyRound, LoaderCircle, LogOut, MonitorSmartphone, ReceiptText, RotateCw, Settings, ShieldCheck, ShoppingCart, Wallet } from "lucide-react"
+import { ChevronDown, Copy, KeyRound, LoaderCircle, LogOut, MonitorSmartphone, RotateCw, Settings, ShieldCheck, ShoppingCart, Wallet } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
@@ -130,6 +130,7 @@ export function SignInButton({ size = "md", label = "Sign in", onDone, inline = 
   )
 }
 
+/** What's about the account itself. Shop, Purchases and Wallet are the nav's, on every screen size. */
 function AccountMenu({ id }: { id: string }) {
   const { signOut, token } = useSession()
   const { exportWallet } = useExportWallet()
@@ -162,14 +163,8 @@ function AccountMenu({ id }: { id: string }) {
               <Menu.Item className={item} onClick={() => navigator.clipboard.writeText(id).then(() => toast.success("Address copied"))}>
                 <Copy size={18} className="text-muted" />Copy address
               </Menu.Item>
-              <Menu.Item className={item} onClick={() => router.push("/wallet")}>
-                <Wallet size={18} className="text-muted" />Wallet
-              </Menu.Item>
               <Menu.Item className={item} onClick={() => router.push("/settings")}>
                 <Settings size={18} className="text-muted" />Settings
-              </Menu.Item>
-              <Menu.Item className={item} onClick={() => router.push("/purchases")}>
-                <ReceiptText size={18} className="text-muted" />Your purchases
               </Menu.Item>
               {/* The wallet is theirs (ADR-0015): Privy shows the key in its own window, which this page can't read. */}
               <Menu.Item className={item} onClick={() => void exportWallet({ address: id }).catch((e: unknown) => toast.error(errorMessage(e)))}>

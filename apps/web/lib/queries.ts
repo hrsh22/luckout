@@ -6,7 +6,7 @@ import { VoucherSummary } from "@luckout/api"
 import { type Duration, Effect, Option, Schedule, Stream } from "effect"
 import { AsyncResult, Atom, type Reactivity } from "effect/reactivity"
 import { useCallback, useContext, useRef, useState } from "react"
-import { Luckout, request, run, settled } from "./api.ts"
+import { failure, Luckout, request, run, settled } from "./api.ts"
 import type { ReserveView } from "./modes"
 import { purchasePollMs, withNewest } from "./purchase-poll.ts"
 
@@ -423,6 +423,8 @@ export const useActivity = (token: string | undefined) => {
     first,
     /** Its first page is being read again: what shows may be an older answer. */
     waiting: result.waiting,
+    /** Why the first page couldn't be read; undefined unless it failed. */
+    error: failure(result),
     items: pages?.flatMap((p) => p.items),
     hasNextPage: pages?.at(-1)?.next !== undefined,
     loadingMore: olderResult.waiting,

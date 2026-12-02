@@ -2,16 +2,16 @@
 
 import { GiftCard } from "@/components/gift-card"
 import { HelpLink } from "@/components/help-link"
-import { buttonVariants } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { cardName, dayLabel, debit, news, refundLeft } from "@/lib/activity"
-import { mutate } from "@/lib/api"
+import { errorMessage, invalidate, mutate } from "@/lib/api"
 import { explorer } from "@/lib/chain"
 import { usd } from "@/lib/format"
 import { modeName } from "@/lib/modes"
 import { useActivity } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { type Activity, drawProofPath } from "@luckout/api"
-import { ArrowDownLeft, ArrowUpRight, ExternalLink, Sparkles, X } from "lucide-react"
+import { ArrowDownLeft, ArrowUpRight, ExternalLink, History, Sparkles, X } from "lucide-react"
 import Link from "next/link"
 import { useEffect, useRef, useState } from "react"
 
@@ -66,7 +66,30 @@ export function ActivityList() {
   const a = useActivity(token)
   const [count, setCount] = useState(5)
   const [open, setOpen] = useState<string>()
-  if (!a.items?.length) return null
+  const heading = <h2 className="font-display text-3xl font-extrabold">Activity</h2>
+  if (!a.items?.length) {
+    return (
+      <section className="flex flex-col gap-3">
+        {heading}
+        {a.items
+          ? (
+            <div className="card flex flex-col items-center gap-2 px-6 py-10 text-center">
+              <span className="mb-1 grid size-12 place-items-center rounded-2xl bg-soft text-muted"><History size={22} aria-hidden="true" /></span>
+              <p className="font-semibold">Nothing here yet</p>
+              <p className="max-w-[40ch] text-sm text-muted">Money you add, cards you buy, cashback and withdrawals show up here.</p>
+            </div>
+          )
+          : a.error !== undefined
+          ? (
+            <div className="card flex flex-col items-start gap-3 p-5">
+              <p role="alert" className="text-sm font-medium text-bad">Couldn't read your activity. {errorMessage(a.error)}</p>
+              <Button variant="light" size="sm" loading={a.waiting} onClick={() => void invalidate({ activity: [] })}>Try again</Button>
+            </div>
+          )
+          : <span className="skeleton h-48 rounded-[1.75rem]" />}
+      </section>
+    )
+  }
   const days: Array<[string, Array<Activity>]> = []
   for (const x of a.items.slice(0, count)) {
     const day = dayLabel(x.at)
@@ -76,7 +99,7 @@ export function ActivityList() {
   const more = a.items.length > count || a.hasNextPage
   return (
     <section className="flex flex-col gap-3">
-      <h2 className="font-display text-3xl font-extrabold">Activity</h2>
+      {heading}
       {days.map(([day, items]) => (
         <div key={day} className="flex flex-col gap-2">
           <h3 className="px-1 text-xs font-bold tracking-wide text-muted uppercase">{day}</h3>
