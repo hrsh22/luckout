@@ -1,11 +1,8 @@
 // The session's decisions that need no Privy and no React, so node --test can check them. lib/session.tsx uses them.
 
-import type { Wallet } from "@luckout/api"
-
 /** What is saved of a session: who, and until when. The token never reaches the page (an HttpOnly cookie). */
 export interface Saved {
   accountId: string
-  wallet: Wallet
   expiresAt: number
 }
 /** A sign-in's name: it keys what was read for it. */

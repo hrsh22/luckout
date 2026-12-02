@@ -1,7 +1,5 @@
 import { toast } from "sonner"
 
-export { cn } from "cn"
-
 // ponytail: one flag for the whole tab, in memory. A wallet shows one request at a time anyway; make it
 // per-wallet if the app ever drives two wallets at once.
 let walletBusy = false

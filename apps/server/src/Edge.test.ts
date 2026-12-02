@@ -25,7 +25,7 @@ const AuthHandlers = HttpApiBuilder.group(Api, "auth", (handlers) =>
     privy: ({ payload }) =>
       payload.accessToken === "refused"
         ? Effect.fail(new Unauthorized({ message: "refused in this test" }))
-        : Effect.sync(() => (signedIn.push(payload.accessToken), new Session({ accountId: payload.accessToken, wallet: "solana", expiresAt: 0 })))
+        : Effect.sync(() => (signedIn.push(payload.accessToken), new Session({ accountId: payload.accessToken, expiresAt: 0 })))
   }))
 const Routes = Layer.mergeAll(
   HttpApiBuilder.layer(Api).pipe(Layer.provide(AuthHandlers)),

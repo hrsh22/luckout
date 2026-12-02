@@ -160,7 +160,6 @@ const decodeWith = (type: IdlType, data: Uint8Array) => decode(type, new Reader(
 export type Mode = { readonly kind: "Normal" } | { readonly kind: "Lucky"; readonly fields: readonly [number] }
 export const normal: Mode = { kind: "Normal" }
 export const lucky = (version: number): Mode => ({ kind: "Lucky", fields: [version] })
-export const gameVersionOf = (m: Mode) => (m.kind === "Lucky" ? m.fields[0] : undefined)
 
 export type CardStatus = "Pending" | "Drawing" | "Delivered" | "Failed" | "Reclaimed"
 

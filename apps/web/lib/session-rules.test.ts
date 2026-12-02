@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { onPrivy, privyWallet, type Saved, stillMaking } from "./session-rules.ts"
 
-const alice: Saved = { accountId: "AliceWallet111", wallet: "solana", expiresAt: 2_000_000_000_000 }
+const alice: Saved = { accountId: "AliceWallet111", expiresAt: 2_000_000_000_000 }
 const now = 1_900_000_000_000
 
 test("the account is the Privy Solana wallet, not an external one or an Ethereum one", () => {

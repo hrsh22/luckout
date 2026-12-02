@@ -142,7 +142,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if (!accessToken || !identityToken) throw new Error("Privy didn't finish signing you in. Try again.")
       try {
         const s: ServerSession = await api((c) => c.auth.privy({ payload: new PrivySignIn({ accessToken, identityToken }) }))
-        return { accountId: s.accountId, wallet: s.wallet, expiresAt: s.expiresAt }
+        return { accountId: s.accountId, expiresAt: s.expiresAt }
       } catch (e) {
         if (!stillMaking(e) || attempt >= 5) throw e
         await refreshUser().catch(() => {})

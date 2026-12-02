@@ -1,10 +1,10 @@
 name: CI
 on:
   push:
-    branches: [main, staging, testnet]
+    branches: [main, staging]
   pull_request:
 
-# A new push to a PR cancels that PR's run still in progress. Pushes to main, staging and testnet each get
+# A new push to a PR cancels that PR's run still in progress. Pushes to main and staging each get
 # their own group (head_ref is empty there), so every one of their commits is still tested and deployed.
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
@@ -46,76 +46,6 @@ jobs:
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       # The registry's audit service being down isn't a finding.
       - run: pnpm audit --prod --audit-level high --ignore-registry-errors
-
-  contract:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: contract
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.cargo/registry
-            contract/target
-          key: cargo-${{ hashFiles('contract/Cargo.lock', 'contract/rust-toolchain.toml') }}
-      # rustup reads contract/rust-toolchain.toml
-      - run: cargo test --workspace
-      - run: cargo test -p luckout --features migrate
-
-  # The contract built reproducibly (in the Docker image pinned in contract/Cargo.toml), so anyone can
-  # rebuild it byte for byte. Its code hash is what `contract/upgrade.sh` deploys and checks onchain,
-  # and what /fair shows. Download it with: gh run download <run id> -n luckout-wasm-<commit>
-  # It runs alongside the tests rather than after them (the slowest job, ~2 min); a commit whose
-  # tests fail has a red run, and only green commits reach main to be released.
-  contract-wasm:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: contract
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      # Pinned by its sha256, as the actions are by commit: this job's luckout.wasm is what contract/upgrade.sh
-      # deploys to mainnet. The installer in turn checks the sha256 of the cargo-near binary it downloads.
-      - run: |
-          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/cargo-near-installer.sh" https://github.com/near/cargo-near/releases/download/cargo-near-v0.23.0/cargo-near-installer.sh
-          echo "76ae71bc6a99864a09cc67c1c0bf82a2b7812d8ab4c93034b680235df6d22028  $RUNNER_TEMP/cargo-near-installer.sh" | sha256sum -c -
-          sh "$RUNNER_TEMP/cargo-near-installer.sh"
-      - run: cargo near build reproducible-wasm
-      - run: python3 code-hash.py target/near/luckout.wasm | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: luckout-wasm-${{ github.sha }}
-          path: contract/target/near/luckout.wasm
-          if-no-files-found: error
-
-  # The paths that move USDC, run as real wasm in a local NEAR sandbox (contract/sandbox): gas, the
-  # 1 yoctoNEAR on transfers, #[private], and real USDC callbacks, which the unit tests can't see. Its
-  # build script downloads the nearcore sandbox binary (about 80 MB) into the cached target folder.
-  contract-sandbox:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: contract
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.cargo/registry
-            contract/sandbox/target
-          key: sandbox-${{ hashFiles('contract/sandbox/Cargo.lock', 'contract/rust-toolchain.toml') }}
-      # The same installer, checked the same way as in contract-wasm.
-      - run: |
-          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/cargo-near-installer.sh" https://github.com/near/cargo-near/releases/download/cargo-near-v0.23.0/cargo-near-installer.sh
-          echo "76ae71bc6a99864a09cc67c1c0bf82a2b7812d8ab4c93034b680235df6d22028  $RUNNER_TEMP/cargo-near-installer.sh" | sha256sum -c -
-          sh "$RUNNER_TEMP/cargo-near-installer.sh"
-      - run: cargo near build non-reproducible-wasm --locked
-      - run: cargo near build non-reproducible-wasm --locked
-        working-directory: contract/test-usdc
-      - run: cargo test --locked
-        working-directory: contract/sandbox
 
   # The Solana program (ADR-0015, programs/): unit tests, and LiteSVM tests that run it with MagicBlock's real VRF
   # program, queue and oracle account copied from mainnet (programs/fixtures.sh, ADR-0017).
@@ -178,12 +108,12 @@ jobs:
           path: programs/target/deploy/luckout.so
           if-no-files-found: error
 
-  # Deploys the server after both jobs pass: the testnet branch to the testnet site, staging to the
-  # staging site, main to the mainnet site. Each runs only once its repository variable is "on", and the VM's forced command
+  # Deploys the server once the apps pass: staging to the staging site, main to the mainnet site. Each runs only
+  # once its repository variable is "on", and the VM's forced command
   # fixes the branch per site, so this key can't deploy anything else (deploy/remote-deploy.sh).
   deploy:
-    if: github.event_name == 'push' && ((github.ref == 'refs/heads/testnet' && vars.DEPLOY_TESTNET == 'on') || (github.ref == 'refs/heads/main' && vars.DEPLOY_MAINNET == 'on') || (github.ref == 'refs/heads/staging' && vars.DEPLOY_STAGING == 'on'))
-    needs: [apps, contract]
+    if: github.event_name == 'push' && ((github.ref == 'refs/heads/main' && vars.DEPLOY_MAINNET == 'on') || (github.ref == 'refs/heads/staging' && vars.DEPLOY_STAGING == 'on'))
+    needs: apps
     runs-on: ubuntu-latest
     concurrency: deploy-${{ github.ref_name }}
     steps:
@@ -195,8 +125,8 @@ jobs:
           tags: tag:ci
       - name: Deploy over SSH
         env:
-          KEY: ${{ github.ref == 'refs/heads/main' && secrets.MAINNET_DEPLOY_KEY || github.ref == 'refs/heads/staging' && secrets.STAGING_DEPLOY_KEY || secrets.TESTNET_DEPLOY_KEY }}
-          TARGET: ${{ github.ref == 'refs/heads/main' && vars.MAINNET_SSH_TARGET || github.ref == 'refs/heads/staging' && vars.STAGING_SSH_TARGET || vars.TESTNET_SSH_TARGET }}
+          KEY: ${{ github.ref == 'refs/heads/main' && secrets.MAINNET_DEPLOY_KEY || secrets.STAGING_DEPLOY_KEY }}
+          TARGET: ${{ github.ref == 'refs/heads/main' && vars.MAINNET_SSH_TARGET || vars.STAGING_SSH_TARGET }}
           KNOWN_HOSTS: ${{ vars.VM_KNOWN_HOSTS }}
           # The commit the jobs above tested: the VM refuses to deploy anything else.
           SHA: ${{ github.sha }}
@@ -223,7 +153,6 @@ jobs:
           case "$GITHUB_REF_NAME" in
             main) hook=$HOOK_MAIN ;;
             staging) hook=$HOOK_STAGING ;;
-            *) exit 0 ;; # testnet keeps Vercel's own deploys until it retires (ADR-0010)
           esac
           if [ -z "$hook" ]; then
             echo "::error::No Vercel Deploy Hook secret for $GITHUB_REF_NAME, so the web was not deployed (deploy/README.md)"
