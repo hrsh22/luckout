@@ -118,6 +118,20 @@ export const dollars = (micro: number) => {
   return s.slice(0, -6) + (frac ? `.${frac}` : "")
 }
 
+/** A card's amounts in its own currency, for a shop tile: "₹50 – ₹10,000", or "₹500" when there's one. */
+export const faceValueRange = (currency: string, { min, max }: { min: number; max: number }) => {
+  const one = (n: number) => {
+    const digits = Number.isInteger(n) ? 0 : 2
+    try {
+      return new Intl.NumberFormat("en-US", { style: "currency", currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(n)
+    } catch {
+      // Not a currency code Intl takes.
+      return `${n} ${currency}`
+    }
+  }
+  return min === max ? one(min) : `${one(min)} – ${one(max)}`
+}
+
 /** Bitrefill's product logo on its brand colour, from their image CDN. */
 export const productImage = (image: string, background: string | undefined, size = 160) =>
   `https://www.bitrefill.com/content/cn/b_rgb%3A${(background ?? "#FFFFFF").replace("#", "")}%2Cc_pad%2Ch_${size}%2Cw_${size}/v1/${image}.webp`

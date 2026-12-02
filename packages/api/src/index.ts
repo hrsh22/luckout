@@ -17,7 +17,9 @@ export class VoucherSummary extends Schema.Class<VoucherSummary>("VoucherSummary
   currency: Schema.String,
   /** Bitrefill image path and its brand colour, for the product logo. */
   image: Schema.optional(Schema.String),
-  background: Schema.optional(Schema.String)
+  background: Schema.optional(Schema.String),
+  /** The smallest and largest Face Value Bitrefill sells, in `currency`, from our catalog copy (refreshed twice a day). */
+  faceValues: Schema.optional(Schema.Struct({ min: Schema.Number, max: Schema.Number }))
 }) {}
 
 export class VoucherPackage extends Schema.Class<VoucherPackage>("VoucherPackage")({

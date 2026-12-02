@@ -3,6 +3,7 @@
 import { GiftCard } from "@/components/gift-card"
 import { errorMessage, failure } from "@/lib/api"
 import { COUNTRIES, countryName, flag } from "@/lib/countries"
+import { faceValueRange } from "@/lib/format"
 import { testnet } from "@/lib/site"
 import { dataOf, type ShopFilters, useBrowse, usePopular, useRememberSummary, useWarmVoucher, viewedCards } from "@/lib/queries"
 import { CATEGORIES, type Category, type VoucherSummary } from "@luckout/api"
@@ -123,10 +124,11 @@ export function Catalog() {
   const shelves = !filters.q && (showViewed || popularPending || popularItems.length > 0)
 
   return (
-    <section className="flex flex-col gap-8">
-      <div className="flex flex-col gap-3">
-        <h1 className="font-display text-5xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">Find a card</h1>
-        <p className="max-w-[56ch] text-lg text-ink-soft">Each card works in one country.</p>
+    // Tighter on phones, so the first cards show higher.
+    <section className="flex flex-col gap-6 sm:gap-8">
+      <div className="flex flex-col gap-1.5 sm:gap-3">
+        <h1 className="font-display text-4xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">Find a card</h1>
+        <p className="max-w-[56ch] text-ink-soft sm:text-lg">Each card works in one country.</p>
       </div>
 
       <div className="flex flex-col gap-3">
@@ -134,7 +136,7 @@ export function Catalog() {
           <form role="search" onSubmit={(e) => (e.preventDefault(), update({ q: text.trim() }))} className="relative flex-1">
             <Search size={22} className="pointer-events-none absolute top-1/2 left-5 -translate-y-1/2 text-muted" aria-hidden="true" />
             <input
-              className="field !h-16 !rounded-full !pr-14 !pl-14 !text-lg shadow-card"
+              className="field !h-12 !rounded-full !pr-14 !pl-14 shadow-card sm:!h-16 sm:!text-lg"
               value={text}
               onChange={(e) => setText(e.target.value)}
               // Short enough to show whole on a 360px phone.
@@ -155,7 +157,7 @@ export function Catalog() {
           <label className="relative sm:w-64">
             <span className="sr-only">Country the card is for</span>
             <select
-              className="field !h-16 w-full cursor-pointer appearance-none !rounded-full !pr-10 !pl-5 !text-base shadow-card"
+              className="field !h-12 w-full cursor-pointer appearance-none !rounded-full !pr-10 !pl-5 !text-base shadow-card sm:!h-16"
               value={filters.country}
               onChange={(e) => ((picked.current = true), update({ country: e.target.value }))}
             >
@@ -166,22 +168,22 @@ export function Catalog() {
             <span className="pointer-events-none absolute top-1/2 right-5 -translate-y-1/2 text-muted" aria-hidden="true">▾</span>
           </label>
         </div>
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Category">
+        <div className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0" role="group" aria-label="Category">
           {(["", ...CATEGORIES] as const).map((c) => (
             <button
               key={c || "all"}
               type="button"
               onClick={() => update({ category: c })}
               aria-pressed={filters.category === c}
-              className="h-9 rounded-full bg-white/80 px-4 text-sm font-semibold text-ink-soft transition-colors hover:text-ink aria-pressed:bg-ink aria-pressed:text-white"
+              className="h-9 shrink-0 rounded-full bg-white/80 px-4 text-sm font-semibold text-ink-soft transition-colors hover:text-ink aria-pressed:bg-ink aria-pressed:text-white"
             >
               {c ? CATEGORY_NAMES[c] : "All"}
             </button>
           ))}
-          {testnet && <span className="ml-1 text-sm text-muted">Test network: test cards only.</span>}
+          {testnet && <span className="ml-1 shrink-0 text-sm text-muted">Test network: test cards only.</span>}
         </div>
         {filters.country && (
-          <p className="text-sm text-ink-soft">
+          <p className="text-sm text-ink-soft max-sm:hidden">
             {flag(filters.country)} {countryName(filters.country)}, plus regional and worldwide cards.
           </p>
         )}
@@ -300,8 +302,9 @@ function Tile({ v, index, className }: { v: VoucherSummary; index: number; class
         <GiftCard v={v} className="shadow-card transition-transform duration-200 group-hover:-translate-y-1 group-hover:rotate-[-1.5deg] group-focus-visible:ring-4 group-focus-visible:ring-lilac/50" />
         <span className="px-1">
           <span className="block leading-snug font-semibold">{v.name}</span>
+          {v.faceValues && <span className="block text-sm font-semibold text-ink-soft">{faceValueRange(v.currency, v.faceValues)}</span>}
           <span className="text-sm text-ink-soft">
-            {flag(v.countryCode)} {countryName(v.countryCode, v.countryName)} · {v.currency}
+            {flag(v.countryCode)} {countryName(v.countryCode, v.countryName)}{v.faceValues ? "" : ` · ${v.currency}`}
           </span>
         </span>
       </Link>

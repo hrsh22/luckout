@@ -192,7 +192,12 @@ test("browsing is answered from our catalog copy: only cards we can deliver, fil
   const fake = fakeCatalog({
     0: Array.from({ length: 50 }, (_, i) =>
       product(i, i < 2 ? { recipient_type: "phone_number" } : i === 2 ? { in_stock: false } : i === 40 ? { country_code: "XI", country_name: "International" } : {})),
-    50: [product(100), product(101, { country_code: "US", country_name: "USA" }), product(102), product(103, { categories: ["food"] })]
+    50: [
+      product(100),
+      product(101, { country_code: "US", country_name: "USA" }),
+      product(102, { packages: [{ value: "10000", price: 186086 }, { value: "50", price: 931 }, { value: "Dinner for One" }] }),
+      product(103, { categories: ["food"] })
+    ]
   })
   try {
     const r = await Effect.runPromise(
@@ -226,6 +231,8 @@ test("browsing is answered from our catalog copy: only cards we can deliver, fil
     assert.equal(r.first.items.find((v) => v.id === "card-40")?.countryCode, "XI", "worldwide cards show with a country's own")
     assert.equal(r.first.next, 48)
     assert.deepEqual(r.second.items.map((v) => v.id), ["card-102"])
+    assert.deepEqual(r.second.items[0]?.faceValues, { min: 50, max: 10_000 }, "a tile's amounts, from the copy; a named one has no number")
+    assert.equal(r.first.items[0]?.faceValues, undefined, "no packages, no amounts")
     assert.equal(r.second.next, undefined)
     assert.deepEqual(r.food.items.map((v) => v.id), ["card-103"])
     assert.deepEqual(r.us.items.map((v) => v.id), ["card-40", "card-101"])
@@ -299,13 +306,14 @@ test("popular cards: the brands people know, one each, from the visitor's own co
     card("steam-india", "Steam", "IN"),
     card("roblox-usa", "Roblox USD", "XI"),
     card("flipkart-india", "Flipkart", "IN", ["online-marketplaces"]),
+    card("swiggy-money-india", "Swiggy Money", "IN", ["food"]),
     card("apple-united-kingdom", "Apple", "GB", ["entertainment"]),
     card("itunes-india", "App Store & iTunes", "IN", ["entertainment"])
   ])
   const ids = (country?: string, category?: "games") => pickPopular(brands, country, category).map((p) => p.id)
 
   // Look-alikes, subscriptions and Uber's vouchers in dirhams aren't the brands people mean.
-  assert.deepEqual(ids("IN"), ["steam-india", "itunes-india", "flipkart-india", "roblox-usa"], "India's own, most wanted first, then worldwide")
+  assert.deepEqual(ids("IN"), ["swiggy-money-india", "flipkart-india", "steam-india", "itunes-india", "roblox-usa"], "India's own favourites lead, then the brands known everywhere, then worldwide")
   assert.deepEqual(ids("US"), ["steam-usa", "roblox-usa"])
   assert.deepEqual(ids("FR"), ["netflix-eu", "roblox-usa"], "an EU member gets Europe-wide cards")
   assert.deepEqual(ids("DE"), ["netflix-germany", "roblox-usa"], "a country's own card beats the Europe-wide one")
@@ -313,6 +321,7 @@ test("popular cards: the brands people know, one each, from the visitor's own co
   assert.deepEqual(ids(), ["roblox-usa"], "no country: worldwide cards only")
   const many = popularBrands(Array.from({ length: 30 }, (_, i) => card(`steam-${i}`, "Steam", "XI")))
   assert.deepEqual(pickPopular(many, "US").map((p) => p.id), ["steam-0"], "one card per brand")
+  assert.deepEqual(pickPopular(many, "IN").map((p) => p.id), ["steam-0"], "a local favourite missing changes nothing")
 })
 
 test("Bitrefill's own test merchants are never listed or sold; a real brand named Test isn't one of them", () => {
@@ -417,7 +426,11 @@ test("a card's page gets Bitrefill's pitch, steps, terms and rating", async () =
       name: id,
       country_code: "IN",
       currency: "INR",
-      packages: [{ package_value: "50", payment_price: "0.56", payment_currency: "USD" }],
+      packages: [
+        { package_value: "500", payment_price: "5.60", payment_currency: "USD" },
+        { package_value: "50", payment_price: "0.56", payment_currency: "USD" },
+        { package_value: "10", payment_price: "0.11", payment_currency: "USD" }
+      ],
       subtitles: "Order meals.",
       instructions: "1. Open the app.<br>2. Add the voucher.",
       termsConditions: "Validity:<br>12 months.",
@@ -431,6 +444,8 @@ test("a card's page gets Bitrefill's pitch, steps, terms and rating", async () =
     assert.equal(swiggy.howToRedeem, "1. Open the app.\n2. Add the voucher.")
     assert.equal(swiggy.terms, "# Validity\n12 months.")
     assert.deepEqual(swiggy.rating, { value: 5, count: 132 })
+    assert.deepEqual(swiggy.packages.map((p) => p.value), ["50", "500"], "smallest first, whatever Bitrefill's order")
+    assert.deepEqual(swiggy.tooSmall?.map((p) => p.value), ["10"])
     assert.equal(other.name, "other-card")
   } finally {
     globalThis.fetch = realFetch

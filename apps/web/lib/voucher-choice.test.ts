@@ -7,8 +7,9 @@ const packages = [{ value: "10" }, { value: "25" }, { value: "50" }, { value: "1
 test("a card opens on the amount in its link while it loads, and on its middle amount when the link's isn't sold", () => {
   assert.equal(openingAmount("50", packages), "50", "a link to an amount the card sells keeps it")
   assert.equal(openingAmount("50", undefined), "50", "while the card loads, the link's amount is priced at once")
-  assert.equal(openingAmount("75", packages), "25", "an amount no longer sold falls back to the middle one, not a grey block")
-  assert.equal(openingAmount(null, packages), "25", "no amount in the link: the middle one, as before")
+  assert.equal(openingAmount("75", packages), "50", "an amount no longer sold falls back to the middle one, not a grey block")
+  assert.equal(openingAmount(null, packages), "50", "no amount in the link: the larger middle one, as when Bitrefill's largest-first order was shown")
+  assert.equal(openingAmount(null, packages.slice(0, 3)), "25")
   assert.equal(openingAmount(null, [{ value: "10" }]), "10")
   assert.equal(openingAmount("75", []), undefined, "a card that sells no amount right now has none to show")
   assert.equal(openingAmount(null, undefined), undefined)
