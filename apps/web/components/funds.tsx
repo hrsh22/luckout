@@ -144,7 +144,8 @@ function Ways({ ways, loading, value, onChange }: { ways: ReadonlyArray<Way>; lo
   const chip = "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-soft px-3.5 text-sm font-semibold transition-colors hover:bg-[#ebe9f3] aria-pressed:bg-ink aria-pressed:text-white"
   return (
     <>
-      <div role="group" aria-label="Filter by chain" className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {/* Swiped sideways on a phone; wrapped on wider screens, where a mouse can't easily scroll sideways. */}
+      <div role="group" aria-label="Filter by chain" className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] sm:flex-wrap sm:overflow-visible [&::-webkit-scrollbar]:hidden">
         <button type="button" aria-pressed={filter === POPULAR} onClick={() => pick(POPULAR)} className={chip}>Popular</button>
         {!loading && chainsOf(ways).map((c) => {
           const icon = chainIcon(c)
@@ -156,7 +157,7 @@ function Ways({ ways, loading, value, onChange }: { ways: ReadonlyArray<Way>; lo
           )
         })}
       </div>
-      <div role="radiogroup" aria-labelledby="pay-with" className="grid grid-cols-2 gap-2">
+      <div role="radiogroup" aria-labelledby="pay-with" className="grid min-h-[196px] grid-cols-2 content-start gap-2">
         {shown.map((w) => {
           const on = w.id === value
           return (
