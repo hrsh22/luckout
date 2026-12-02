@@ -1,6 +1,5 @@
 "use client"
 
-import { SignInButton } from "@/components/app-nav"
 import { Avatar, shortAccount } from "@/components/avatar"
 import { CheckoutEmailForm } from "@/components/checkout-email"
 import { AddFundsPanel } from "@/components/funds"
@@ -19,7 +18,6 @@ import { useSession } from "@/lib/session"
 import { DEFAULT_LIMITS, type Mode } from "@luckout/api"
 import { ArrowLeft, Check } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
-import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 
 const STEPS = ["Sign in", "Choose a mode", "Your email", "Add funds", "Ready"] as const
@@ -28,20 +26,17 @@ type Step = 0 | 1 | 2 | 3 | 4
 const EMAIL = 2
 
 /**
- * Welcome: sign in, choose how you like to pay, give an email for cards (where Bitrefill needs one), add funds,
- * done. Each step is one decision, and nothing here buys anything. It runs as its own page (/welcome) or over the page a new
- * customer signed in on; `onDone` closes it there.
+ * Welcome, once signed in: choose how you like to pay, give an email for cards (where Bitrefill needs one), add funds,
+ * done. Each step is one decision, and nothing here buys anything. It opens by itself over the page a new customer
+ * signed in on (WelcomeGate); `onDone` closes it. Signing in is the first step on its progress bar, already done.
  */
-export function Welcome({ onDone }: { onDone?: () => void }) {
-  const { accountId, account, signInError, token } = useSession()
+export function Welcome({ onDone }: { onDone: () => void }) {
+  const { accountId, account, token } = useSession()
   const askEmail = dataOf(useCheckoutEmail(token))?.needed === true
   // A top-up sent from another chain: it lands by itself, so the last step says it's coming rather than "no funds".
   const coming = arriving(dataOf(useTransfers(token)) ?? []).reduce((sum, t) => sum + t.usdc, 0)
   const actions = useWalletActions()
-  const router = useRouter()
-  // Already signed in: start at the first real decision, with no step-to-step animation on open.
-  const signedIn = !!accountId && account !== undefined
-  const [step, setStep] = useState<Step>(signedIn ? 1 : 0)
+  const [step, setStep] = useState<Step>(1)
   const [dir, setDir] = useState(1)
   const [mode, setMode] = useState<Mode>(
     (accountId && (account?.default_mode ?? pendingMode(accountId))) || MODES.find((m) => m.name === RECOMMENDED)!.mode
@@ -55,18 +50,10 @@ export function Welcome({ onDone }: { onDone?: () => void }) {
     if (top.current && top.current.getBoundingClientRect().top < 0) top.current.scrollIntoView({ behavior: "smooth", block: "start" })
   }
 
-  // Signed in (here or before): move on, keeping any mode already chosen.
-  useEffect(() => {
-    if (step !== 0 || !accountId || account === undefined) return
-    const saved = account?.default_mode ?? pendingMode(accountId)
-    if (saved) setMode(saved)
-    go(1)
-  }, [step, accountId, account]) // eslint-disable-line react-hooks/exhaustive-deps
-
   // Seen once is enough: leaving partway is skipping, and Welcome won't come back.
   useEffect(() => {
-    if (step >= 1 && accountId) markWelcomed(accountId)
-  }, [step, accountId])
+    if (accountId) markWelcomed(accountId)
+  }, [accountId])
 
   const confirmMode = async () => {
     if (!accountId) return
@@ -113,18 +100,6 @@ export function Welcome({ onDone }: { onDone?: () => void }) {
           transition={{ type: "spring", stiffness: 320, damping: 32 }}
           className="flex flex-col gap-5"
         >
-          {step === 0 && (
-            <>
-              {/* Only the landing page links here, and it has made the pitch already. */}
-              <Heading title="Create your account" body="Then choose a mode and add funds. Nothing is bought here." />
-              <div className="card flex flex-col items-start gap-3 p-6">
-                <SignInButton size="lg" label="Sign in" inline />
-                {signInError && <p role="alert" className={`text-sm font-medium ${signInError.cancelled ? "text-ink-soft" : "text-bad"}`}>{signInError.message}</p>}
-                <p className="text-sm text-muted">Email, Google, Telegram or a Solana wallet.</p>
-              </div>
-            </>
-          )}
-
           {step === 1 && (
             <>
               <Heading title="How do you like to pay?" body="Your default. Change it per purchase or in Settings." />
@@ -161,10 +136,6 @@ export function Welcome({ onDone }: { onDone?: () => void }) {
               <div className="card p-5 sm:p-6">
                 <AddFundsPanel onDone={(ok) => ok && go(4)} onContinue={() => go(4)} />
               </div>
-              {/* Over a page, "Skip for now" is in the header already. */}
-              {!onDone && (
-                <Button variant="ghost" className="self-start" onClick={() => go(4)}>Skip for now</Button>
-              )}
             </>
           )}
 
@@ -190,9 +161,7 @@ export function Welcome({ onDone }: { onDone?: () => void }) {
               </div>
               <TelegramLink />
               <div>
-                <Button size="lg" onClick={() => (onDone ? onDone() : router.push("/shop"))}>
-                  {onDone ? "Start shopping" : "Find a card"}
-                </Button>
+                <Button size="lg" onClick={onDone}>Start shopping</Button>
               </div>
             </>
           )}

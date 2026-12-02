@@ -38,7 +38,6 @@ export default function Home() {
           </p>
           <div className="mt-9 flex flex-wrap gap-3">
             <Link href="/shop" className={buttonVariants({ size: "lg" })}>Open the shop</Link>
-            <Link href="/welcome" className={buttonVariants({ size: "lg", variant: "light" })}>Create your account</Link>
           </div>
           <p className="mt-6 flex items-center gap-2 text-sm text-muted">
             <span className={`size-2 rounded-full ${cluster === "mainnet" ? "bg-good" : "bg-warn"}`} />
@@ -142,11 +141,8 @@ export default function Home() {
           <div className="blob -top-24 -right-10 size-80 bg-white opacity-50" aria-hidden="true" />
           <div className="relative text-gold-ink">
             <h2 className="max-w-[14em] font-display text-5xl leading-none font-extrabold tracking-[-0.03em] sm:text-[60px]">Your next card could be 100% off.</h2>
-            <p className="mt-4 text-lg opacity-80">Email, Google, Telegram or a wallet. It takes a minute.</p>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <Link href="/welcome" className={buttonVariants({ size: "lg" })}>Create your account</Link>
-              <Link href="/shop" className={buttonVariants({ size: "lg", variant: "onColor" })}>Browse cards first</Link>
-            </div>
+            <p className="mt-4 text-lg opacity-80">No wallet needed: sign in with email, Google or Telegram when you buy.</p>
+            <Link href="/shop" className={`${buttonVariants({ size: "lg" })} mt-8`}>Open the shop</Link>
           </div>
         </div>
       </section>
