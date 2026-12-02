@@ -8,7 +8,6 @@ import { Dialog } from "@base-ui/react/dialog"
 import { PrivyProvider } from "@privy-io/react-auth"
 import { toSolanaWalletConnectors } from "@privy-io/react-auth/solana"
 import { MotionConfig } from "motion/react"
-import { usePathname } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 import { Toaster } from "sonner"
 
@@ -58,16 +57,15 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
  */
 function WelcomeGate() {
   const { accountId, account } = useSession()
-  const path = usePathname()
   const [open, setOpen] = useState(false)
   // Focus lands on the content, so opening doesn't highlight "Skip for now". Without preventScroll the browser scrolls
   // that content into view under the sticky header, cutting off the step's title on a phone.
   const content = useRef<HTMLDivElement>(null)
   const focusContent = () => (content.current?.focus({ preventScroll: true }), false)
   useEffect(() => {
-    if (accountId && account === null && path !== "/welcome" && !welcomed(accountId)) setOpen(true)
+    if (accountId && account === null && !welcomed(accountId)) setOpen(true)
     if (!accountId) setOpen(false)
-  }, [accountId, account, path])
+  }, [accountId, account])
   const close = () => {
     if (accountId) markWelcomed(accountId)
     setOpen(false)
