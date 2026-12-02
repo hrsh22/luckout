@@ -99,7 +99,7 @@ export function CartSplit() {
   )
 }
 
-/** Where money moves: your wallet, your balance in the contract, your cards. */
+/** Where money moves: any wallet or exchange, your balance in the program, your cards. */
 export function MoneyMap() {
   const box = "rounded-[1.5rem] px-3 py-4 text-center text-sm leading-snug [&>b]:whitespace-nowrap"
   const Arrows = ({ there, back }: { there: string; back: string }) => (
@@ -111,11 +111,11 @@ export function MoneyMap() {
   return (
     <figure className="@container mt-6">
       <figcaption className="sr-only">
-        You add funds from your wallet to your balance and withdraw back to it. Buying a card takes its price from your balance, and cashback and
-        refunds go back into it.
+        You add funds from any wallet or exchange to your balance, and withdraw to any Solana address. Buying a card takes its price from your
+        balance, and cashback and refunds go back into it.
       </figcaption>
       <div aria-hidden="true" className="grid items-center gap-3 @xl:grid-cols-[1fr_auto_1.25fr_auto_1fr]">
-        <span className={box} style={{ background: TINT.sky }}><b className="block text-base text-ink">Your wallet</b>The one you sign in with</span>
+        <span className={box} style={{ background: TINT.sky }}><b className="block text-base text-ink">Any wallet</b>Or an exchange</span>
         <Arrows there="Add funds" back="Withdraw" />
         <span className={`${box} card`}><b className="font-display block text-xl text-ink">Your balance</b>USDC in the Luckout program</span>
         <Arrows there="Buy" back="Cashback, refunds" />
@@ -126,7 +126,7 @@ export function MoneyMap() {
 }
 
 /**
- * Which rolls give which cashback in one mode: the rows in the table's own order, as the contract walks them
+ * Which rolls give which cashback in one mode: the rows in the table's own order, as the program walks them
  * (final_bps_for_roll), each owning as many of the 10,000 rolls as its chance in basis points.
  */
 export function RollTable({ name }: { name: string }) {

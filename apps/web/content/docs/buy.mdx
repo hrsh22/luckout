@@ -1,5 +1,6 @@
-import { Note, Step, Steps } from "@/components/docs"
+import { money, Note, Step, Steps } from "@/components/docs"
 import { CardPageMock } from "@/components/docs-art"
+import { DEFAULT_LIMITS } from "@luckout/api/limits"
 
 Each card is a gift card for one brand. You pay from your balance, and the code usually arrives within a minute, on the page and by email.
 
@@ -37,7 +38,7 @@ Luckout sources its gift cards from Bitrefill, which isn't affiliated with Lucko
 |---|---|
 | **Sign in to buy** | [Sign in](/docs/sign-in). |
 | **Add $5.00 to buy** | Tap it to [add funds](/docs/add-funds). |
-| **Above your $200 per-purchase limit.** | Tap **Raise to…**, or pick a smaller card. See [Limits](/docs/limits). |
+| **Above your {money(DEFAULT_LIMITS.perPurchase)} per-purchase limit.** | Tap **Raise to…**, or pick a smaller card. See [Limits](/docs/limits). |
 | An email form | Give the [email for your cards](/docs/sign-in#your-email-for-cards), once. |
 | **Purchases are paused. Try again soon.** | Wait a few minutes. Your balance is safe, and withdrawals still work. |
 | **Daily order limit reached. Back at 14:30** | Our supplier's daily order limit is reached. Buying reopens then. |
