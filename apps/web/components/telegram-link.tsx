@@ -67,7 +67,7 @@ export function TelegramLink() {
       <div className="min-w-0 flex-1">
         <p className="font-display text-xl font-extrabold">{s?.linked ? `Connected to ${s.telegramName}` : "Buy from Telegram"}</p>
         <p className="text-[15px] text-ink-soft">
-          {s?.linked ? "Buys only when you tap Confirm, within your limits." : "Ask the bot for a card. Nothing's bought until you tap Confirm."}
+          {s?.linked ? "Buys only when you tap Buy, within your limits." : "Ask the bot for a card. Nothing's bought until you tap Buy."}
         </p>
       </div>
       {!s

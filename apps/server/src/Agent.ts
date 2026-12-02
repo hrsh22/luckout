@@ -10,7 +10,7 @@ import { chainName, type TopUp } from "./TopUp.ts"
 
 // The Agent (ADR-0001, ADR-0006): a plain tool-calling loop on NEAR AI Cloud's
 // OpenAI-compatible API, over Effect's HttpClient. Safety is structural, not prompt-based:
-// - the model can only *prepare* a purchase; a human taps Confirm before anything is bought,
+// - the model can only *prepare* a purchase; a human taps Buy before anything is bought,
 //   and the program's Spending Limits still bound every purchase;
 // - a purchase over the customer's limits is never offered as a button; one their Balance can't cover yet waits for
 //   their money after the tap, until its quote expires, and is bought only if the money covers it (ADR-0015);
