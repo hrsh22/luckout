@@ -27,7 +27,7 @@ export async function DocView({ doc }: { doc: Doc }) {
   const children = childrenOf(doc)
 
   return (
-    <main id="main" className="relative mx-auto grid w-full max-w-[1240px] gap-6 px-6 pt-8 sm:px-10 lg:grid-cols-[230px_minmax(0,1fr)] lg:gap-10 lg:pt-14 xl:grid-cols-[230px_minmax(0,1fr)_180px]">
+    <main id="main" className="relative mx-auto grid w-full max-w-[1240px] gap-6 px-6 pt-8 sm:px-10 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-10 lg:pt-14 xl:grid-cols-[240px_minmax(0,1fr)_180px]">
       <div className="blob top-0 -right-40 size-[380px] bg-[#CDBEFF] opacity-50" aria-hidden="true" />
 
       <nav aria-label="Docs" className="relative lg:hidden">
@@ -36,10 +36,12 @@ export async function DocView({ doc }: { doc: Doc }) {
             All docs pages
             <ChevronDown size={18} className="shrink-0 text-muted transition-transform group-open:rotate-180" aria-hidden="true" />
           </summary>
-          <div className="px-2 pb-4"><Pages current={doc} /></div>
+          {/* In this white box the page you're on is marked grey, not white. */}
+          <div className="px-2 pb-4 [&_[aria-current=page]]:bg-soft! [&_[aria-current=page]]:shadow-none!"><Pages current={doc} /></div>
         </details>
       </nav>
-      <nav aria-label="Docs" className="card scroll-soft sticky top-28 hidden max-h-[calc(100dvh-8rem)] self-start overflow-y-auto px-2 py-5 lg:block">
+      {/* No box of its own: a plain list on the page, like "On this page", so it reads light beside the sheet. */}
+      <nav aria-label="Docs" className="scroll-soft sticky top-28 hidden max-h-[calc(100dvh-7.5rem)] self-start overflow-y-auto pr-2 lg:block">
         <Pages current={doc} />
       </nav>
 
@@ -88,17 +90,17 @@ export async function DocView({ doc }: { doc: Doc }) {
 
 function Pages({ current }: { current: Doc }) {
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       {SECTIONS.map((s) => (
         <div key={s}>
           <p className="px-3 text-xs font-semibold tracking-wider text-muted uppercase">{s}</p>
-          <ul className="mt-1.5 flex flex-col">
+          <ul className="mt-1.5 flex flex-col gap-0.5 text-[15px]">
             {DOCS.filter((d) => d.section === s && !parentOf(d)).map((d) => (
               <li key={d.slug}>
                 <PageLink doc={d} current={current} />
                 {/* A part's subpages always show under it, so the menu never moves when you open one. */}
                 {childrenOf(d).length > 0 && (
-                  <ul className="mt-0.5 mb-1 ml-4 flex flex-col border-l border-line pl-2 text-[15px]">
+                  <ul className="mt-0.5 mb-1 ml-4 flex flex-col gap-0.5 border-l border-line pl-2 text-sm">
                     {childrenOf(d).map((c) => <li key={c.slug}><PageLink doc={c} current={current} /></li>)}
                   </ul>
                 )}
@@ -115,7 +117,7 @@ const PageLink = ({ doc, current }: { doc: Doc; current: Doc }) => (
   <Link
     href={docHref(doc)}
     aria-current={doc === current ? "page" : undefined}
-    className="block rounded-full px-3 py-1 font-medium text-ink-soft transition-colors hover:text-ink aria-[current=page]:bg-ink aria-[current=page]:text-white"
+    className="block rounded-full px-3 py-1 leading-snug font-medium text-ink-soft transition-colors hover:text-ink aria-[current=page]:bg-white aria-[current=page]:font-semibold aria-[current=page]:text-ink aria-[current=page]:shadow-card"
   >
     {doc.title}
   </Link>
