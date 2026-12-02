@@ -1,6 +1,6 @@
 "use client"
 
-import { useActivityNews } from "@/components/activity"
+import { ActivityToasts, useActivityNews } from "@/components/activity"
 import { Avatar, shortAccount } from "@/components/avatar"
 import { Money } from "@/components/money"
 import { NavShell } from "@/components/nav-shell"
@@ -17,25 +17,27 @@ import { ACTIVE_PHASES, arriving, dataOf, useIsAdmin, useTransfers } from "@/lib
 import { usd } from "@/lib/format"
 import type { Transfer, TransferPhase } from "@luckout/api"
 import { useExportWallet } from "@privy-io/react-auth/solana"
-import { ChevronDown, Copy, KeyRound, LoaderCircle, LogOut, MonitorSmartphone, ReceiptText, RotateCw, Settings, ShieldCheck, ShoppingCart, Wallet } from "lucide-react"
+import { ChevronDown, Copy, KeyRound, LoaderCircle, LogOut, MonitorSmartphone, RotateCw, Settings, ShieldCheck, ShoppingCart, Wallet } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
-const LINKS = [
-  { href: "/shop", label: "Shop" },
-  { href: "/purchases", label: "Purchases" },
-  { href: "/wallet", label: "Wallet" }
-]
-
 export function AppNav() {
   const { accountId, account, accountError, ready, refresh } = useSession()
+  // Each tab its own dot: a card that couldn't be delivered in Purchases, money that came in in the Wallet.
+  const purchases = useActivityNews("purchases") > 0
+  const wallet = useActivityNews("wallet") > 0
   return (
     <NavShell
-      links={LINKS}
+      links={[
+        { href: "/shop", label: "Shop" },
+        { href: "/purchases", label: "Purchases", dot: purchases },
+        { href: "/wallet", label: "Wallet", dot: wallet }
+      ]}
       right={
         <>
+          <ActivityToasts />
           <CartButton />
           {accountId
         ? (
@@ -61,7 +63,6 @@ export function AppNav() {
                   <Wallet size={16} aria-hidden="true" />
                   {account === undefined ? <span className="skeleton h-4 w-12 rounded-full" /> : <Money micro={account?.balance ?? 0} down />}
                   <Arriving />
-                  <NewsDot />
                 </Link>
               )}
             <AccountMenu id={accountId} />
@@ -130,6 +131,7 @@ export function SignInButton({ size = "md", label = "Sign in", onDone, inline = 
   )
 }
 
+/** What's about the account itself. Shop, Purchases and Wallet are the nav's, on every screen size. */
 function AccountMenu({ id }: { id: string }) {
   const { signOut, token } = useSession()
   const { exportWallet } = useExportWallet()
@@ -162,14 +164,8 @@ function AccountMenu({ id }: { id: string }) {
               <Menu.Item className={item} onClick={() => navigator.clipboard.writeText(id).then(() => toast.success("Address copied"))}>
                 <Copy size={18} className="text-muted" />Copy address
               </Menu.Item>
-              <Menu.Item className={item} onClick={() => router.push("/wallet")}>
-                <Wallet size={18} className="text-muted" />Wallet
-              </Menu.Item>
               <Menu.Item className={item} onClick={() => router.push("/settings")}>
                 <Settings size={18} className="text-muted" />Settings
-              </Menu.Item>
-              <Menu.Item className={item} onClick={() => router.push("/purchases")}>
-                <ReceiptText size={18} className="text-muted" />Your purchases
               </Menu.Item>
               {/* The wallet is theirs (ADR-0015): Privy shows the key in its own window, which this page can't read. */}
               <Menu.Item className={item} onClick={() => void exportWallet({ address: id }).catch((e: unknown) => toast.error(errorMessage(e)))}>
@@ -237,16 +233,6 @@ const landed = (t: Transfer, toWallet: () => void) => {
   // Delivered to their Deposit Address, from where the server moves it into the Balance within a couple of minutes.
   if (t.phase === "done") toast.success(`Your ${amount} top-up arrived`, { id: t.depositAddress, description: "In your balance in a minute or two." })
   else if (t.phase === "refunded") toast.error(`Your ${amount} top-up didn't go through`, { ...look, description: "Refunded to your refund address." })
-}
-
-/** Something happened since the customer last opened the Wallet (a refund, cashback, a deposit): see it there. */
-function NewsDot() {
-  if (useActivityNews() === 0) return null
-  return (
-    <span className="absolute -top-0.5 -right-0.5 size-3 rounded-full bg-lilac ring-2 ring-white">
-      <span className="sr-only">New in your Wallet</span>
-    </span>
-  )
 }
 
 /** "+$2.50" while a top-up is on its way into the balance, so it never looks like it vanished. */

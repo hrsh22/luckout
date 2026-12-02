@@ -2,36 +2,73 @@
 
 import { GiftCard } from "@/components/gift-card"
 import { HelpLink } from "@/components/help-link"
-import { buttonVariants } from "@/components/ui/button"
-import { cardName, dayLabel, debit, news, refundLeft } from "@/lib/activity"
-import { mutate } from "@/lib/api"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { cardName, changes, dayLabel, debit, news, refundLeft, seenFor } from "@/lib/activity"
+import { errorMessage, invalidate, mutate } from "@/lib/api"
 import { explorer } from "@/lib/chain"
 import { usd } from "@/lib/format"
 import { modeName } from "@/lib/modes"
 import { useActivity } from "@/lib/queries"
 import { useSession } from "@/lib/session"
-import { type Activity, drawProofPath } from "@luckout/api"
-import { ArrowDownLeft, ArrowUpRight, ExternalLink, Sparkles, X } from "lucide-react"
+import { type Activity, drawProofPath, type SeenPart } from "@luckout/api"
+import { ArrowDownLeft, ArrowUpRight, ExternalLink, History, Sparkles, X } from "lucide-react"
 import Link from "next/link"
+import { usePathname, useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
+import { toast } from "sonner"
 
 const keyOf = (a: Activity) => `${a.kind}:${"purchase" in a ? a.purchase.id : a.id}`
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
 const when = (iso: string) => new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
 const short = (address: string) => `${address.slice(0, 4)}…${address.slice(-4)}`
 
-/** Whether anything happened since the customer last saw their Activity: the balance chip's dot. */
-export function useActivityNews() {
+/** How much happened since the customer last looked in the Wallet, or in Purchases: that tab's dot. */
+export function useActivityNews(part: SeenPart) {
   const { token } = useSession()
   const first = useActivity(token).first
-  return first ? news(first.items, first.seenAt).length : 0
+  return first ? news(first.items, seenFor(first, part), part).length : 0
 }
 
 /**
- * "While you were away": what happened since the customer last looked, said once. Opening the Wallet marks it all
- * seen at once (the balance chip's dot goes), but what was new stays here for this visit until they close it.
+ * A toast the moment a card arrives or can't be delivered, or cashback lands, wherever the customer is. Not in
+ * Purchases or on that card's page, which show it already.
  */
-export function AwayBanner() {
+export function ActivityToasts() {
+  const { token } = useSession()
+  const first = useActivity(token).first
+  const router = useRouter()
+  const path = usePathname()
+  const before = useRef<{ token: string; items: ReadonlyArray<Activity> }>(undefined)
+  useEffect(() => {
+    if (!first || !token) return
+    const prev = before.current?.token === token ? before.current.items : undefined
+    before.current = { token, items: first.items }
+    if (!prev || path.startsWith("/purchases")) return
+    const wallet = { label: "Wallet", onClick: () => router.push("/wallet") }
+    for (const c of changes(prev, first.items)) {
+      const p = c.purchase
+      if (path === `/shop/${encodeURIComponent(p.voucherId)}`) continue
+      const name = cardName(p)
+      if (c.kind === "delivered") {
+        toast.success(`Your ${name} is ready`, {
+          id: `delivered ${p.id}`,
+          ...(p.checkoutId ? { action: { label: "See the code", onClick: () => router.push(`/purchases?order=${p.checkoutId}`) } } : {})
+        })
+      } else if (c.kind === "failed") {
+        toast.error(`Your ${name} couldn't be delivered`, { id: `failed ${p.id}`, description: c.text, action: wallet })
+      } else {
+        toast.success(`${usd(c.amount)} cashback`, { id: `cashback ${p.id}`, description: `From your ${name}'s Draw, in your balance.`, action: wallet })
+      }
+    }
+  }, [first, token, path, router])
+  return null
+}
+
+/**
+ * "While you were away": what happened since the customer last looked here (the Wallet, or Purchases), said once.
+ * Opening the page marks it seen (its tab's dot goes), but what was new stays here for this visit until they close it.
+ */
+export function AwayBanner({ part }: { part: SeenPart }) {
   const { token } = useSession()
   const { first, waiting } = useActivity(token)
   const [shown, setShown] = useState<ReturnType<typeof news>>()
@@ -40,9 +77,9 @@ export function AwayBanner() {
     // From a fresh read, not the one kept from an earlier visit.
     if (!first || waiting || !token || marked.current) return
     marked.current = true
-    setShown(news(first.items, first.seenAt))
-    void mutate({ activity: [] }, (c) => c.purchases.activitySeen({ payload: { at: first.asOf } }), token).catch(() => {})
-  }, [first, waiting, token])
+    setShown(news(first.items, seenFor(first, part), part))
+    void mutate({ activity: [] }, (c) => c.purchases.activitySeen({ payload: { at: first.asOf, part } }), token).catch(() => {})
+  }, [first, waiting, token, part])
   if (!shown?.length) return null
   return (
     <section aria-label="While you were away" className="card flex items-start gap-3 border-l-4 border-lilac p-5">
@@ -66,7 +103,30 @@ export function ActivityList() {
   const a = useActivity(token)
   const [count, setCount] = useState(5)
   const [open, setOpen] = useState<string>()
-  if (!a.items?.length) return null
+  const heading = <h2 className="font-display text-3xl font-extrabold">Activity</h2>
+  if (!a.items?.length) {
+    return (
+      <section className="flex flex-col gap-3">
+        {heading}
+        {a.items
+          ? (
+            <div className="card flex flex-col items-center gap-2 px-6 py-10 text-center">
+              <span className="mb-1 grid size-12 place-items-center rounded-2xl bg-soft text-muted"><History size={22} aria-hidden="true" /></span>
+              <p className="font-semibold">Nothing here yet</p>
+              <p className="max-w-[40ch] text-sm text-muted">Money you add, cards you buy, cashback and withdrawals show up here.</p>
+            </div>
+          )
+          : a.error !== undefined
+          ? (
+            <div className="card flex flex-col items-start gap-3 p-5">
+              <p role="alert" className="text-sm font-medium text-bad">Couldn't read your activity. {errorMessage(a.error)}</p>
+              <Button variant="light" size="sm" loading={a.waiting} onClick={() => void invalidate({ activity: [] })}>Try again</Button>
+            </div>
+          )
+          : <span className="skeleton h-48 rounded-[1.75rem]" />}
+      </section>
+    )
+  }
   const days: Array<[string, Array<Activity>]> = []
   for (const x of a.items.slice(0, count)) {
     const day = dayLabel(x.at)
@@ -76,7 +136,7 @@ export function ActivityList() {
   const more = a.items.length > count || a.hasNextPage
   return (
     <section className="flex flex-col gap-3">
-      <h2 className="font-display text-3xl font-extrabold">Activity</h2>
+      {heading}
       {days.map(([day, items]) => (
         <div key={day} className="flex flex-col gap-2">
           <h3 className="px-1 text-xs font-bold tracking-wide text-muted uppercase">{day}</h3>

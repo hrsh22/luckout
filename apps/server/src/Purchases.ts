@@ -13,7 +13,7 @@ import {
   Quote,
   redemptionFields
 } from "@luckout/api"
-import { type Activity, ActivityPage } from "@luckout/api"
+import { type Activity, ActivityPage, type SeenPart } from "@luckout/api"
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token"
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js"
 import { Cause, Config, Context, Deferred, Effect, Fiber, FiberSet, Layer, Option, Schedule, Semaphore } from "effect"
@@ -422,7 +422,7 @@ export class Purchases extends Context.Service<Purchases, {
   /** Every change to the Balance, newest first (ActivityPage). `before`: a page's `next`; `limit`: 50 unless given. */
   activity(accountId: string, page?: { readonly before?: string | undefined; readonly limit?: number | undefined }): Effect.Effect<ActivityPage>
   /** The customer has seen their Activity up to `at`: never later than now, and never moved back. */
-  activitySeen(accountId: string, at: string): Effect.Effect<void>
+  activitySeen(accountId: string, at: string, part?: SeenPart): Effect.Effect<void>
   /** The customer cancels a checkout still waiting for money, by any of its cards: nothing was charged. */
   cancel(accountId: string, id: string): Effect.Effect<Purchase, NotFound | PurchaseInvalid>
   /** The customer marks their own delivered card used, or unused again; nothing else changes. */
@@ -1727,8 +1727,9 @@ export class Purchases extends Context.Service<Purchases, {
         Effect.gen(function*() {
           const limit = page.limit ?? 50
           // Read first, so whatever lands while the page is read comes after it, unseen.
-          const [seen] = yield* sql<{ seen: Date | string | null; now: Date | string }>`
-            SELECT (SELECT activity_seen_at FROM known_accounts WHERE account_id = ${accountId}) AS seen, now() AS now`
+          const [seen] = yield* sql<{ seen: Date | string | null; purchases: Date | string | null; now: Date | string }>`
+            SELECT (SELECT activity_seen_at FROM known_accounts WHERE account_id = ${accountId}) AS seen,
+                   (SELECT purchases_seen_at FROM known_accounts WHERE account_id = ${accountId}) AS purchases, now() AS now`
           const [kind, id] = (page.before ?? "").split(/:(.*)/s)
           const rows = yield* sql<{ kind: Activity["kind"]; id: string; at: Date | string }>`
             WITH items AS (
@@ -1769,15 +1770,19 @@ export class Purchases extends Context.Service<Purchases, {
             items,
             ...(rows.length > limit && last ? { next: `${last.kind}:${last.id}` } : {}),
             ...(seen?.seen ? { seenAt: new Date(seen.seen).toISOString() } : {}),
+            ...(seen?.purchases ? { purchasesSeenAt: new Date(seen.purchases).toISOString() } : {}),
             asOf: new Date(seen!.now).toISOString()
           })
         }).pipe(Effect.orDie)
 
-      const activitySeen = (accountId: string, at: string) =>
-        sql`UPDATE known_accounts SET activity_seen_at = GREATEST(activity_seen_at, LEAST(${at}::timestamptz, now())) WHERE account_id = ${accountId}`.pipe(
-          Effect.asVoid,
-          Effect.orDie
-        )
+      // The Wallet's (money) and Purchases' (cards) each have their own: opening one clears only its dot.
+      const activitySeen = (accountId: string, at: string, part: SeenPart = "wallet") =>
+        (part === "purchases"
+          ? sql`UPDATE known_accounts SET purchases_seen_at = GREATEST(purchases_seen_at, LEAST(${at}::timestamptz, now())) WHERE account_id = ${accountId}`
+          : sql`UPDATE known_accounts SET activity_seen_at = GREATEST(activity_seen_at, LEAST(${at}::timestamptz, now())) WHERE account_id = ${accountId}`).pipe(
+            Effect.asVoid,
+            Effect.orDie
+          )
 
       const cancel = (accountId: string, id: string) =>
         Effect.gen(function*() {

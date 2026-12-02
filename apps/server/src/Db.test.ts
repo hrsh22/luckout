@@ -60,5 +60,5 @@ test("another deployment's database, or NEAR's, is refused before any migration 
   // Staging's database, one migration behind: refused as it stands.
   assert.deepEqual(await startOn("0041", { cluster: "mainnet", program: STAGING }), { started: false, last: 1, relays: null })
   // This deployment's own, one migration behind: migrated.
-  assert.deepEqual(await startOn("0041", { cluster: "mainnet", program: PRODUCTION }), { started: true, last: 41, relays: null })
+  assert.deepEqual(await startOn("0041", { cluster: "mainnet", program: PRODUCTION }), { started: true, last: 42, relays: null })
 })

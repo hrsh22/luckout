@@ -249,6 +249,13 @@ export const migrationSteps = {
                DROP COLUMN IF EXISTS origin_amount, DROP COLUMN IF EXISTS wallet, DROP COLUMN IF EXISTS paid_symbol,
                DROP COLUMN IF EXISTS paid_mint, DROP COLUMN IF EXISTS paid_amount, DROP COLUMN IF EXISTS paid_raw`
     yield* sql`ALTER TABLE known_accounts DROP COLUMN IF EXISTS onchain, DROP COLUMN IF EXISTS checked_at`
+  }),
+  // Purchases has its own "new" dot (a card that couldn't be delivered), seen apart from the Wallet's money. It starts
+  // where the Wallet's is, so nobody gets a dot for what they've already seen there.
+  "0042_purchases_seen": Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE known_accounts ADD COLUMN purchases_seen_at TIMESTAMPTZ`
+    yield* sql`UPDATE known_accounts SET purchases_seen_at = activity_seen_at`
   })
 }
 const migrations = Migrator.fromRecord(migrationSteps)
