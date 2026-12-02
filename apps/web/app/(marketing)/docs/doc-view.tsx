@@ -96,9 +96,9 @@ function Pages({ current }: { current: Doc }) {
             {DOCS.filter((d) => d.section === s && !parentOf(d)).map((d) => (
               <li key={d.slug}>
                 <PageLink doc={d} current={current} />
-                {/* A part's subpages show while you're in that part; its page lists them all the time. */}
-                {(d === current || parentOf(current) === d) && childrenOf(d).length > 0 && (
-                  <ul className="ml-3 flex flex-col border-l border-line pl-2 text-[15px]">
+                {/* A part's subpages always show under it, so the menu never moves when you open one. */}
+                {childrenOf(d).length > 0 && (
+                  <ul className="mt-0.5 mb-1 ml-4 flex flex-col border-l border-line pl-2 text-[15px]">
                     {childrenOf(d).map((c) => <li key={c.slug}><PageLink doc={c} current={current} /></li>)}
                   </ul>
                 )}
