@@ -2,7 +2,7 @@ import { NodeHttpServer, NodeRuntime } from "@effect/platform-node"
 import { type AdminInvalid, Api, BitrefillUnavailable, CatalogPage, ChainUnavailable, CurrentAccount, DepositAddress, DrawProof, HeldToken, NotFound, PopularCards, PreparedTransaction, ProgramInfo, PurchaseInvalid, Submitted, Voucher } from "@luckout/api"
 import { Admin } from "./Admin.ts"
 import { OneClick } from "./OneClick.ts"
-import { Config, Effect, Exit, Layer } from "effect"
+import { Config, Effect, Layer } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { SqlClient } from "effect/sql"
@@ -35,7 +35,7 @@ const chainUnavailable = (e: { readonly message: string }) =>
 /** The program's public state, from its Config (ADR-0015): what the landing page, the shop and Fairness show. */
 export const readProgram = Effect.gen(function*() {
   const solana = yield* Solana
-  const c = yield* solana.config
+  const c = yield* solana.recentConfig
   return new ProgramInfo({
     cluster: solana.cluster,
     programId: solana.program.id.toBase58(),
@@ -150,12 +150,9 @@ export const SystemHandlers = HttpApiBuilder.group(Api, "system", (handlers) =>
     const sql = yield* SqlClient.SqlClient
     const sales = yield* Sales
     const telegram = yield* Telegram
-    // Anyone may ask, so every visitor shares one read every 30 seconds; a failed read isn't kept.
+    // Anyone may ask, so every visitor shares the Config read in the background (Solana.recentConfig).
     const solana = yield* Solana
-    const program = yield* readProgram.pipe(
-      Effect.provideService(Solana, solana),
-      Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? "30 seconds" : 0))
-    )
+    const program = readProgram.pipe(Effect.provideService(Solana, solana))
     const proofs = new Map<string, DrawProof>()
     const proof = (signature: string) =>
       Effect.gen(function*() {
@@ -254,7 +251,7 @@ const DepositsHandlers = HttpApiBuilder.group(Api, "deposits", (handlers) =>
     return handlers.handleAll({
       account: () => CurrentAccount.use((a) => deposits.account(a.accountId)).pipe(Effect.catchTag("SolanaUnavailable", (e) => Effect.flatMap(chainUnavailable(e), Effect.fail))),
       address: () =>
-        CurrentAccount.use((a) => Effect.all([deposits.status(a.accountId), swap.held(a.accountId)])).pipe(
+        CurrentAccount.use((a) => Effect.all([deposits.status(a.accountId), swap.held(a.accountId)], { concurrency: 2 })).pipe(
           Effect.map(([d, held]) =>
             new DepositAddress({
               ...d,

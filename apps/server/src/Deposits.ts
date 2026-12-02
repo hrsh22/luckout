@@ -97,14 +97,15 @@ export class Deposits extends Context.Service<Deposits, {
       const swap = yield* Swap
       const program = solana.program
 
-      const usdcOf = (wallet: PublicKey) => Effect.map(solana.config, (c) => ({ mint: c.usdc_mint, usdc: getAssociatedTokenAddressSync(c.usdc_mint, wallet) }))
+      // The mint never changes after the program starts, so a moment-old Config gives it without a read.
+      const usdcOf = (wallet: PublicKey) => Effect.map(solana.recentConfig, (c) => ({ mint: c.usdc_mint, usdc: getAssociatedTokenAddressSync(c.usdc_mint, wallet) }))
 
       const approval = (walletText: string, mode: Mode) =>
         Effect.gen(function*() {
           const wallet = new PublicKey(walletText)
           if (!solana.feePayer) return yield* new SolanaUnavailable({ message: "the fee payer isn't set" })
           const { mint, usdc } = yield* usdcOf(wallet)
-          const [account, customer] = yield* Effect.all([solana.account(usdc), solana.customer(wallet)])
+          const [account, customer] = yield* Effect.all([solana.account(usdc), solana.customer(wallet)], { concurrency: 2 })
           // Their USDC account opens with their Customer account, once. One they've closed since isn't opened again at
           // our cost: USDC sent to it opens it, at the sender's.
           if (customer && !account) {
@@ -126,7 +127,7 @@ export class Deposits extends Context.Service<Deposits, {
         Effect.gen(function*() {
           const wallet = new PublicKey(walletText)
           const { usdc } = yield* usdcOf(wallet)
-          const [account, customer] = yield* Effect.all([solana.account(usdc), solana.customer(wallet)])
+          const [account, customer] = yield* Effect.all([solana.account(usdc), solana.customer(wallet)], { concurrency: 2 })
           const t = account && account.data.length >= 165 ? tokenAccount(account) : undefined
           return {
             address: walletText,

@@ -1,8 +1,8 @@
 import type { ProgramInfo } from "@luckout/api"
 import { api } from "./api.ts"
 
-// The program's public state comes from our server (GET /program), which reads it from Solana and keeps it about 30
-// seconds, so every visitor shares one read and no RPC key reaches the browser (ADR-0015).
+// The program's public state comes from our server (GET /program), which reads it from Solana every 15 seconds in the
+// background, so every visitor shares one read and no RPC key reaches the browser (ADR-0015).
 
 /** The Solana cluster this build talks to: the server's SOLANA_CLUSTER. Only mainnet sells real cards. */
 export const cluster: ProgramInfo["cluster"] = process.env.NEXT_PUBLIC_SOLANA_CLUSTER === "mainnet"

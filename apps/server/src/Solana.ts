@@ -21,7 +21,7 @@ import {
   TransactionMessage,
   VersionedTransaction
 } from "@solana/web3.js"
-import { Config, Context, Data, Effect, Layer, Option, Redacted, Schedule } from "effect"
+import { Clock, Config, Context, Data, Effect, Layer, Option, Redacted, Schedule } from "effect"
 import { createHmac, createPublicKey, randomBytes, timingSafeEqual, verify } from "node:crypto"
 import {
   base58,
@@ -105,7 +105,7 @@ export class Chain extends Context.Service<Chain, {
   submit(bytes: Uint8Array): Effect.Effect<void, SolanaUnavailable | Refused>
   /** What a landed transaction did; undefined while the chain hasn't got it. */
   landed(signature: string): Effect.Effect<Ran | undefined, SolanaUnavailable>
-  /** Runs bytes without landing them (signatures unchecked); `watch`: accounts to read back as it leaves them. */
+  /** Runs bytes without landing them (signatures unchecked, on the newest blockhash); `watch`: accounts to read back as it leaves them. */
   simulate(bytes: Uint8Array, watch?: ReadonlyArray<PublicKey>): Effect.Effect<Simulated, SolanaUnavailable>
   balance(key: PublicKey): Effect.Effect<bigint, SolanaUnavailable>
   /** `key`'s newest transactions first, at most `limit`, and only those after `until` when it's given. */
@@ -169,6 +169,8 @@ export class Chain extends Context.Service<Chain, {
           rpc("simulate", () =>
             conn.simulateTransaction(VersionedTransaction.deserialize(bytes), {
               sigVerify: false,
+              // Its own newest blockhash: what a quote simulates was built without one (Solana.simulate).
+              replaceRecentBlockhash: true,
               commitment: "confirmed",
               ...(watch.length > 0 ? { accounts: { encoding: "base64" as const, addresses: watch.map((k) => k.toBase58()) } } : {})
             })).pipe(
@@ -193,6 +195,11 @@ export class Chain extends Context.Service<Chain, {
     })
   )
 }
+
+/** The oldest Config `recentConfig` gives; past it (the RPC hasn't answered the background reads), it reads live. */
+const RECENT_CONFIG_MS = 60_000
+/** A blockhash for a transaction only simulated: the RPC puts its own newest in (`replaceRecentBlockhash`). */
+const ANY_BLOCKHASH = PublicKey.default.toBase58()
 
 /** Each try of an RPC read gets this long. */
 const RPC_TRY = "8 seconds"
@@ -318,6 +325,12 @@ export class Solana extends Context.Service<Solana, {
   account(key: PublicKey): Effect.Effect<RawAccount | undefined, SolanaUnavailable>
   accounts(keys: ReadonlyArray<PublicKey>): Effect.Effect<Array<RawAccount | undefined>, SolanaUnavailable>
   readonly config: Effect.Effect<ProgramConfig, SolanaUnavailable>
+  /**
+   * Config as read in the background every 15 seconds (a live read when that's over a minute old): for what may show a
+   * moment-old value, the program's public state, the shop's pause and the USDC mint. Admissions, settles and quotes
+   * read `config`.
+   */
+  readonly recentConfig: Effect.Effect<ProgramConfig, SolanaUnavailable>
   /** The verifier's key while the owner has named one (ADR-0018): it co-signs every `settle` that confirms a card and every `advance`. */
   readonly verifier: Effect.Effect<PublicKey | undefined, SolanaUnavailable>
   customer(wallet: PublicKey): Effect.Effect<Customer | undefined, SolanaUnavailable>
@@ -400,13 +413,20 @@ export class Solana extends Context.Service<Solana, {
         Effect.flatMap((c) => (c ? Effect.succeed(c) : Effect.fail(new SolanaUnavailable({ message: `the program at ${program.id.toBase58()} isn't initialized` }))))
       )
 
+      let kept: { readonly config: ProgramConfig; readonly at: number } | undefined
+      const keep = Effect.tap(config, (c) => Effect.map(Clock.currentTimeMillis, (at) => void (kept = { config: c, at })))
+      const recentConfig = Effect.flatMap(Clock.currentTimeMillis, (now) => (kept && now - kept.at < RECENT_CONFIG_MS ? Effect.succeed(kept.config) : keep))
+      // ponytail: one RPC read every 15 s whatever the traffic (about 5,800 a day). It also keeps a connection to the RPC
+      // open (web3.js drops one idle for 19 s), so a quiet server's next read doesn't wait on a new TCP and TLS handshake.
+      yield* keep.pipe(Effect.ignore, Effect.repeat(Schedule.spaced("15 seconds")), Effect.forkScoped)
+
       const need = <A>(key: A | undefined, name: string) =>
         key ? Effect.succeed(key) : Effect.fail(new SolanaUnavailable({ message: `${name} isn't set` }))
 
-      const build = (ixs: ReadonlyArray<TransactionInstruction>, signers: ReadonlyArray<Keypair>) =>
+      const build = (ixs: ReadonlyArray<TransactionInstruction>, signers: ReadonlyArray<Keypair>, recent = chain.blockhash) =>
         Effect.gen(function*() {
           const payer = yield* need(feePayer, "SOLANA_FEE_PAYER_SECRET_KEY")
-          const { blockhash, lastValidBlockHeight } = yield* chain.blockhash
+          const { blockhash, lastValidBlockHeight } = yield* recent
           const tx = new Transaction({ feePayer: payer.publicKey, blockhash, lastValidBlockHeight }).add(
             ComputeBudgetProgram.setComputeUnitLimit({ units: UNITS }),
             ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priority }),
@@ -562,6 +582,7 @@ export class Solana extends Context.Service<Solana, {
         account,
         accounts: chain.accounts,
         config,
+        recentConfig,
         verifier: Effect.flatMap(config, (c) =>
           c.verifier_set
             ? decoded<{ readonly key: PublicKey }>("Verifier", program.verifier).pipe(Effect.map((v) => v?.key))
@@ -580,7 +601,8 @@ export class Solana extends Context.Service<Solana, {
           }),
         simulate: (ixs) =>
           Effect.gen(function*() {
-            const { tx } = yield* build(ixs, [])
+            // The RPC simulates on its own newest blockhash (Chain.simulate), so a quote waits on no blockhash read first.
+            const { tx } = yield* build(ixs, [], Effect.succeed({ blockhash: ANY_BLOCKHASH, lastValidBlockHeight: 0 }))
             const ran = yield* chain.simulate(tx.serialize())
             return yield* outcome("simulation", ran)
           }),

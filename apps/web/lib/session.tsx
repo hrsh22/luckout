@@ -98,6 +98,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   // shown to the next.
   const current = useRef<string | undefined>(undefined)
   current.current = accountId
+  // When the account was last read: signing in reads it just before the session shows (show), so the effect below,
+  // which runs as it shows, needn't ask again.
+  const accountReadAt = useRef(0)
   // Everything read lives in this registry; a new one per account (see reset).
   const [generation, setGeneration] = useState(0)
 
@@ -122,6 +125,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setAccount(undefined)
       setAccountError(read.message)
     } else {
+      accountReadAt.current = Date.now()
       setAccount(read)
       setAccountError(undefined)
     }
@@ -254,7 +258,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   // Balances can change elsewhere (Telegram, a deposit landing, another tab): read again when the tab comes back.
   useEffect(() => {
-    refresh().catch(() => {})
+    if (Date.now() - accountReadAt.current > 5_000) refresh().catch(() => {})
     const onFocus = () => document.visibilityState === "visible" && refresh().catch(() => {})
     document.addEventListener("visibilitychange", onFocus)
     return () => document.removeEventListener("visibilitychange", onFocus)
