@@ -358,7 +358,8 @@ test("the users list shows the 300 most recent customers, and sign-ups that neve
     const admin = yield* Admin
     const sql = yield* SqlClient.SqlClient
     // alice deposited a month ago and never bought; 320 accounts have signed in since and done nothing else.
-    yield* sql`INSERT INTO known_accounts (account_id, first_seen, onchain) VALUES (${alice}, now() - interval '30 days', true)`
+    yield* sql`INSERT INTO known_accounts (account_id, first_seen) VALUES (${alice}, now() - interval '30 days')`
+    yield* sql`INSERT INTO balance_moves (signature, account_id, kind, amount, at) VALUES ('sig-alice', ${alice}, 'deposit', 1000000, now() - interval '30 days')`
     const signups = Array.from({ length: 320 }, () => Keypair.generate().publicKey.toBase58())
     yield* sql`INSERT INTO known_accounts (account_id) SELECT unnest(${signups}::text[])`
     const users = yield* admin.users
