@@ -82,7 +82,7 @@ export default function WalletPage() {
         </div>
       </section>
 
-      <AwayBanner />
+      <AwayBanner part="wallet" />
       <InTransit />
       <DepositNotices />
       {/* A readable width on wide screens, rather than rows a whole screen wide. */}

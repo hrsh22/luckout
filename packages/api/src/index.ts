@@ -204,12 +204,20 @@ export const Activity = Schema.Union([
 ])
 export type Activity = typeof Activity.Type
 
-/** One page of the Activity, newest first. `seenAt`: until when the customer has seen it; `asOf`: when this was read. */
+/** Where the Activity is seen: the Wallet (money in) or Purchases (cards). Each has its own "new" dot. */
+export const SeenPart = Schema.Literals(["wallet", "purchases"])
+export type SeenPart = typeof SeenPart.Type
+
+/**
+ * One page of the Activity, newest first. `seenAt`: until when the customer has seen it in the Wallet; `purchasesSeenAt`:
+ * in Purchases; `asOf`: when this was read.
+ */
 export class ActivityPage extends Schema.Class<ActivityPage>("ActivityPage")({
   items: Schema.Array(Activity),
   /** The `before` of the following page; absent on the last. */
   next: Schema.optional(Schema.String),
   seenAt: Schema.optional(Schema.String),
+  purchasesSeenAt: Schema.optional(Schema.String),
   asOf: Schema.String
 }) {}
 
@@ -492,9 +500,12 @@ export class PurchasesApi extends HttpApiGroup.make("purchases").add(
     query: { before: Schema.optional(Schema.String.check(Schema.isPattern(/^(card|cashback|deposit|withdrawal):[0-9A-Za-z-]{1,100}$/))) },
     success: ActivityPage
   }),
-  /** The customer has seen their Activity up to `at`: the `asOf` of the page they were shown. */
+  /** The customer has seen their Activity up to `at`, the `asOf` of the page they were shown: in the Wallet, or in Purchases. */
   HttpApiEndpoint.post("activitySeen", "/activity/seen", {
-    payload: Schema.Struct({ at: Schema.String.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/)) }),
+    payload: Schema.Struct({
+      at: Schema.String.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/)),
+      part: Schema.optional(SeenPart)
+    }),
     success: HttpApiSchema.NoContent
   }),
   /** Cancels a purchase still waiting for credit; nothing was charged. */

@@ -8,6 +8,8 @@ import { usePathname } from "next/navigation"
 export interface NavLink {
   href: string
   label: string
+  /** Something new there since the customer last looked. */
+  dot?: boolean
 }
 
 /**
@@ -35,6 +37,11 @@ export function NavShell({ links, right, home = "/" }: { links: ReadonlyArray<Na
           />
         )}
         <span className="relative">{l.label}</span>
+        {l.dot && (
+          <span className={`absolute right-1.5 size-2 rounded-full bg-lilac ring-2 ring-white ${mobile ? "top-0.5" : "top-1.5"}`}>
+            <span className="sr-only">, something new</span>
+          </span>
+        )}
       </Link>
     ))
 

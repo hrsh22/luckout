@@ -2028,7 +2028,7 @@ test("the Activity lists charged cards, cashback, deposits and withdrawals newes
   assert.deepEqual(withdrawal && { fee: withdrawal.fee, to: withdrawal.to }, { fee: 230000, to: "friend" })
 })
 
-test("the Activity is seen up to a time that never moves back, nor past now", async () => {
+test("the Activity is seen up to a time that never moves back, nor past now, in the Wallet and in Purchases apart", async () => {
   const w = world()
   const r = await w.run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
@@ -2041,12 +2041,18 @@ test("the Activity is seen up to a time that never moves back, nor past now", as
     const back = (yield* p.activity("alice.test")).seenAt
     yield* p.activitySeen("alice.test", "2999-01-01T00:00:00.000Z")
     const ahead = yield* p.activity("alice.test")
-    return { first, marked, back, ahead }
+    // Purchases has its own: marking it leaves the Wallet's where it was.
+    yield* p.activitySeen("alice.test", first.asOf, "purchases")
+    const both = yield* p.activity("alice.test")
+    return { first, marked, back, ahead, both }
   }))
   assert.equal(r.first.seenAt, undefined, "never seen yet")
   assert.equal(r.marked, r.first.asOf)
   assert.equal(r.back, r.first.asOf, "an older time doesn't move it back")
   assert.ok(Date.parse(r.ahead.seenAt!) <= Date.parse(r.ahead.asOf), "a later one stops at now")
+  assert.equal(r.ahead.purchasesSeenAt, undefined, "the Wallet's doesn't mark Purchases")
+  assert.equal(r.both.purchasesSeenAt, r.first.asOf)
+  assert.equal(r.both.seenAt, r.ahead.seenAt, "nor Purchases' the Wallet")
 })
 
 test("a customer marks their own delivered card used, again changes nothing, and unused clears it; the list carries it", async () => {

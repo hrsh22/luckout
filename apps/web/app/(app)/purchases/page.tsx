@@ -1,5 +1,6 @@
 "use client"
 
+import { AwayBanner } from "@/components/activity"
 import { charged, PurchaseRow } from "@/components/purchase-view"
 import { SignInCard } from "@/components/sign-in-card"
 import { buttonVariants } from "@/components/ui/button"
@@ -64,6 +65,7 @@ function Purchases() {
         )}
       </div>
 
+      <AwayBanner part="purchases" />
       {ready && !accountId && <SignInCard title="Sign in to see your purchases" body="Your cards, codes and Draws." />}
       {list.result._tag === "Failure" && <p role="alert" className="font-medium text-bad">{errorMessage(failure(list.result))}</p>}
       {token && AsyncResult.isInitial(list.result) && (

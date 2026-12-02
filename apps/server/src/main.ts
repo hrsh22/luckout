@@ -297,7 +297,7 @@ const PurchaseHandlers = HttpApiBuilder.group(Api, "purchases", (handlers) =>
       createCart: ({ payload }) => CurrentAccount.use((a) => purchases.createCart(a.accountId, payload.items)),
       list: ({ query }) => CurrentAccount.use((a) => purchases.list(a.accountId, { before: query.before })),
       activity: ({ query }) => CurrentAccount.use((a) => purchases.activity(a.accountId, { before: query.before })),
-      activitySeen: ({ payload }) => CurrentAccount.use((a) => purchases.activitySeen(a.accountId, payload.at)),
+      activitySeen: ({ payload }) => CurrentAccount.use((a) => purchases.activitySeen(a.accountId, payload.at, payload.part)),
       get: ({ params }) =>
         UUID.test(params.id)
           ? CurrentAccount.use((a) => purchases.get(a.accountId, params.id))
