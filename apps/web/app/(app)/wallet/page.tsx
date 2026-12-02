@@ -8,7 +8,7 @@ import { Money } from "@/components/money"
 import { SignInCard } from "@/components/sign-in-card"
 import { Button } from "@/components/ui/button"
 import { usd } from "@/lib/format"
-import { dataOf, useDepositAddress } from "@/lib/queries"
+import { dataOf, useActivity, useDepositAddress } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { DEFAULT_LIMITS, noLimit } from "@luckout/api"
 import { Plus } from "lucide-react"
@@ -18,6 +18,7 @@ import { useState } from "react"
 export default function WalletPage() {
   const { accountId, account, ready, token } = useSession()
   const approved = dataOf(useDepositAddress(token))?.approved
+  const hasActivity = !!useActivity(token).items?.length
   const [adding, setAdding] = useState(false)
   const [addTab, setAddTab] = useState<"solana" | "chain">("solana")
   const add = (tab: "solana" | "chain") => (setAddTab(tab), setAdding(true))
@@ -84,18 +85,22 @@ export default function WalletPage() {
 
       <AwayBanner />
       <InTransit />
-      <ActivityList />
 
-      <section id="deposit" className="flex scroll-mt-28 flex-col gap-4">
-        <div>
-          <h2 className="font-display text-3xl font-extrabold">{approved === false && !account ? "Set up deposits" : "Deposit Address"}</h2>
-          <p className="mt-1 max-w-[60ch] text-ink-soft">Your own Solana address. Send from any exchange or wallet.</p>
-        </div>
-        <div className="card p-6"><DepositPanel /></div>
-        {approved && (
-          <Button variant="light" className="self-start" onClick={() => add("chain")}>Top up from another chain</Button>
-        )}
-      </section>
+      {/* Wide screens: Activity beside the Deposit Address, rather than rows a whole screen wide. */}
+      <div className={`grid gap-10 lg:items-start ${hasActivity ? "lg:grid-cols-[minmax(0,1fr)_420px]" : ""}`}>
+        <ActivityList />
+
+        <section id="deposit" className="flex scroll-mt-28 flex-col gap-4">
+          <div>
+            <h2 className="font-display text-3xl font-extrabold">{approved === false && !account ? "Set up deposits" : "Deposit Address"}</h2>
+            <p className="mt-1 max-w-[60ch] text-ink-soft">Your own Solana address. Send from any exchange or wallet.</p>
+          </div>
+          <div className="card p-6"><DepositPanel /></div>
+          {approved && (
+            <Button variant="light" className="self-start" onClick={() => add("chain")}>Top up from another chain</Button>
+          )}
+        </section>
+      </div>
 
       <AddFundsSheet open={adding} onOpenChange={setAdding} tab={addTab} />
       <WithdrawSheet open={withdrawing} onOpenChange={setWithdrawing} />
