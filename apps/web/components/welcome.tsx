@@ -17,7 +17,7 @@ import { modePalette } from "@/lib/palette"
 import { arriving, dataOf, useCheckoutEmail, useTransfers } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { DEFAULT_LIMITS, type Mode } from "@luckout/api"
-import { ArrowLeft, Check, ShieldCheck, Sparkles, Zap } from "lucide-react"
+import { ArrowLeft, Check } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
@@ -115,12 +115,8 @@ export function Welcome({ onDone }: { onDone?: () => void }) {
         >
           {step === 0 && (
             <>
-              <Heading title="Checkout, but lucky." body="Gift cards in USDC. Pay the price, or a little more for a shot at cashback." />
-              <div className="grid gap-3 sm:grid-cols-3">
-                <Point icon={Zap} tint="sky" title="Codes in a minute" body="Delivered by Bitrefill, our supplier." />
-                <Point icon={Sparkles} tint="gold" title="Cashback by chance" body="Sometimes all of it." />
-                <Point icon={ShieldCheck} tint="lilac" title="Checkable" body="Every Draw is on Solana." />
-              </div>
+              {/* Only the landing page links here, and it has made the pitch already. */}
+              <Heading title="Create your account" body="Then choose a mode and add funds. Nothing is bought here." />
               <div className="card flex flex-col items-start gap-3 p-6">
                 <SignInButton size="lg" label="Sign in" inline />
                 {signInError && <p role="alert" className={`text-sm font-medium ${signInError.cancelled ? "text-ink-soft" : "text-bad"}`}>{signInError.message}</p>}
@@ -212,22 +208,6 @@ function Heading({ title, body }: { title: string; body: string }) {
       <h1 className="font-display text-4xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-5xl">{title}</h1>
       {/* On short screens the title says enough, so the step fits without scrolling. */}
       <p className="mt-3 max-w-[56ch] text-ink-soft sm:text-lg [@media(max-height:780px)]:hidden">{body}</p>
-    </div>
-  )
-}
-
-const TINTS = {
-  sky: { bg: "var(--color-sky-soft)", fg: "#2B7CC4" },
-  gold: { bg: "var(--color-gold-soft)", fg: "#A86B00" },
-  lilac: { bg: "var(--color-lilac-soft)", fg: "#6F4BEA" }
-}
-
-function Point({ icon: Icon, tint, title, body }: { icon: typeof Zap; tint: keyof typeof TINTS; title: string; body: string }) {
-  return (
-    <div className="card p-6">
-      <span className="mb-4 grid size-12 place-items-center rounded-2xl" style={{ background: TINTS[tint].bg, color: TINTS[tint].fg }}><Icon size={22} /></span>
-      <b className="font-display block text-xl font-extrabold">{title}</b>
-      <p className="mt-1 text-sm text-muted">{body}</p>
     </div>
   )
 }

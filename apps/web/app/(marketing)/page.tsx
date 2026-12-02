@@ -1,16 +1,11 @@
 import { HeroArt } from "@/components/hero-art"
-import { OddsGrid } from "@/components/odds-grid"
+import { ModeOdds } from "@/components/odds-grid"
 import { buttonVariants } from "@/components/ui/button"
 import { cluster } from "@/lib/chain"
 import { BITREFILL_NOTE } from "@/lib/docs"
-import { usdUp } from "@/lib/format"
-import { AMPLE_RESERVE, cashbackChanceBps, MODES, pricedOutcomes, RECOMMENDED, simpleQuote } from "@/lib/modes"
-import { modePalette } from "@/lib/palette"
 import { EXAMPLE_DRAW_HREF } from "@/lib/site"
 import { Lock, Repeat2, ShieldCheck, SlidersHorizontal } from "lucide-react"
 import Link from "next/link"
-
-const EXAMPLE = 20_000_000
 
 const STEPS = [
   { title: "Add USDC", body: "From any wallet or exchange. Withdraw anytime.", bg: "#E2F4FF" },
@@ -18,15 +13,14 @@ const STEPS = [
   { title: "Get the code, then the Draw", body: "Code in about a minute. Cashback lands in your balance.", bg: "#FFF3CF" }
 ]
 
-// Each answer ends in a link to the docs page with the rest (`more`).
+// Each answer ends in a link to the docs page with the rest (`more`). Only what the page above doesn't already say.
 const FAQ = [
-  { q: "Do I always get the card?", a: "Yes. The Draw only sets your cashback. If a card can't be delivered, you get it all back.", more: "/docs/refunds" },
-  { q: "Is Luckout part of Bitrefill?", a: `No. ${BITREFILL_NOTE}`, more: "/docs#where-the-cards-come-from" },
-  { q: "How does Luckout make money?", a: "Lucky modes average 105.6% of the price. That 5.6% is our only revenue.", more: "/docs/fairness" },
-  { q: "Where is my money?", a: "In the Luckout program on Solana, under your account. Withdraw anytime.", more: "/docs/balance" },
-  { q: "How random is the Draw?", a: "MagicBlock's verifiable randomness, checked on Solana after delivery. Nobody can pick or retry it, us included.", more: "/docs/draw" },
-  { q: "Can the Telegram bot spend my money?", a: "Only when you tap Buy, and never above your limits.", more: "/docs/telegram/safety" },
-  { q: "Do I need a wallet?", a: "No. Sign in with email, Google, Telegram or Phantom and you get one. We pay the network fees.", more: "/docs/sign-in" }
+  { q: "Do I need a wallet?", a: "No. Sign in with email, Google, Telegram or Phantom and you get one.", more: "/docs/sign-in" },
+  { q: "Which cards can I buy?", a: "Thousands of brands, from $0.50. Most work only in their country, so pick yours in the shop.", more: "/docs/buy" },
+  { q: "Where is my money?", a: "In the Luckout program on Solana, credited to your account. Only you can withdraw it.", more: "/docs/balance" },
+  { q: "Are there fees?", a: "No Luckout fees, and we pay the Solana network fees. Sending from another chain costs your sending fee and a small swap spread.", more: "/docs/add-funds" },
+  { q: "What if a purchase is stuck?", a: "Not delivered or refunded in 24 hours? Reclaim it, in full.", more: "/docs/refunds#reclaim" },
+  { q: "Is Luckout part of Bitrefill?", a: `No. ${BITREFILL_NOTE}`, more: "/docs#where-the-cards-come-from" }
 ]
 
 export default function Home() {
@@ -69,39 +63,9 @@ export default function Home() {
 
       <section id="modes" className="relative mx-auto max-w-[1240px] scroll-mt-28 px-6 pt-24 sm:px-10">
         <h2 className="font-display text-5xl font-extrabold tracking-[-0.03em] sm:text-[56px]">Four ways to pay</h2>
-        <p className="mt-3 max-w-[60ch] text-lg text-ink-soft">A $20 card in each mode. Most lucky buys get no cashback.</p>
-        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {MODES.map((m) => {
-            const p = modePalette(m.mode)
-            // The model at its best, whatever today's reserve: the whole card in the Draw. The shop prices from the live reserve.
-            const q = simpleQuote(m, EXAMPLE, AMPLE_RESERVE)
-            const slabs = pricedOutcomes(m, q).filter((o) => o.cashback > 0)
-            const freeSlab = slabs.find((o) => o.price === 0)
-            return (
-              <article key={m.name} className="flex min-h-[300px] flex-col rounded-[2.1rem] p-7" style={{ background: p.tile, color: p.ink }}>
-                <div className="flex items-center gap-2">
-                  <h3 className="font-display text-[30px] font-extrabold">{m.name}</h3>
-                  {m.name === RECOMMENDED && <span className="pill">Recommended</span>}
-                </div>
-                <p className="font-display mt-4 text-5xl font-extrabold">{usdUp(q.maxPrice)}</p>
-                <p className="opacity-75">{m.premiumBps ? `up front, +${m.premiumBps / 100}%` : "exactly the price"}</p>
-                <div className="mt-auto pt-6 text-[15px]">
-                  {m.premiumBps === 0
-                    ? <p className="opacity-80">No Draw. Just the price.</p>
-                    : (
-                      <>
-                        <p><b>{cashbackChanceBps(m) / 100}%</b> get cashback</p>
-                        <p className="opacity-80">{slabs.filter((o) => o !== freeSlab).map((o) => `${o.pct}%`).join(", ")} back, or 100% off</p>
-                        {freeSlab && <span className="pill mt-3 !bg-white/70">100% off {freeSlab.chanceBps / 100}% of the time</span>}
-                      </>
-                    )}
-                </div>
-              </article>
-            )
-          })}
-        </div>
-        <div className="mt-4">
-          <OddsGrid />
+        <p className="mt-3 max-w-[60ch] text-lg text-ink-soft">A $20 card in each mode. Tap one to see what 100 buyers paid.</p>
+        <div className="mt-8">
+          <ModeOdds />
         </div>
       </section>
 
@@ -114,7 +78,7 @@ export default function Home() {
               <h2 className="font-display text-5xl leading-none font-extrabold tracking-[-0.03em] sm:text-[56px]">Built to be checked, not trusted.</h2>
               <p className="mt-4 max-w-[44ch] text-lg text-white/70">What lucky buyers pay, on average.</p>
               <p className="font-display mt-8 text-7xl font-extrabold text-gold">105.6%</p>
-              <p className="text-white/70">of the price, in every lucky mode</p>
+              <p className="text-white/70">of the price, in every lucky mode. That 5.6% is our only revenue.</p>
               <Link href="/fair" className={`${buttonVariants({ variant: "light" })} mt-6`}>See the live numbers</Link>
             </div>
             <ul className="grid gap-4 sm:grid-cols-2">

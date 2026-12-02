@@ -1,15 +1,14 @@
-import { ModeTable } from "@/components/docs"
-import { OddsGrid } from "@/components/odds-grid"
+import { ModeOdds } from "@/components/odds-grid"
 
 Normal is the card at its price. Lite, Classic and Jackpot cost more up front, and a Draw after delivery sets your cashback. You always get the card.
 
 ## The modes at a glance
 
-For a $20 card:
+A $20 card in each mode. Pick one to see what 100 buyers paid.
 
-<ModeTable />
+<div className="mt-6"><ModeOdds /></div>
 
-All three lucky modes average 105.6% of the price. They differ in the extra up front and how often cashback comes.
+All three lucky modes average 105.6% of the price, and their tables [can't change](/docs/fairness#the-tables-cant-change). They differ in the extra up front and how often cashback comes.
 
 ## How cashback works
 
@@ -18,24 +17,14 @@ All three lucky modes average 105.6% of the price. They differ in the extra up f
 - **No cashback is the most likely result.**
 - **It lands in your balance** right after [the Draw](/docs/draw).
 
-## See the odds
-
-100 people buy a $20 card. Pick a mode to see what each paid.
-
-<div className="mt-6"><OddsGrid /></div>
-
 ## Your default mode
 
 Picked in Welcome, used everywhere, Normal until you choose. Change it in [Settings](/settings#mode), or per card on its page or in the bot.
 
 ## Big cards
 
-One purchase gets at most the Cashback Cap: the lower of a fixed amount and a share of the free Cashback Reserve. [Is it fair?](/fair) shows it. The card's page says when these apply:
+One purchase gets at most the Cashback Cap: the lower of a fixed amount and a share of the free Cashback Reserve, never over half. [Is it fair?](/fair) shows it. The card's page says when these apply:
 
 - **Over the cap:** only part of the price plays, and only that part costs extra.
 - **Under the smallest Lucky Checkout:** it's sold at Normal.
 - **More than the reserve can cover:** it's sold at Normal.
-
-## Why the odds can't change
-
-Each mode is a Game Version in Luckout's program on Solana. It can't be edited, and the program refuses any table that doesn't average exactly 105.6%. See [How Luckout stays fair](/docs/fairness).

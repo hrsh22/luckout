@@ -1,6 +1,4 @@
-import { usd, usdUp } from "@/lib/format"
-import { AMPLE_RESERVE, cashbackChanceBps, MODES, pricedOutcomes, simpleQuote } from "@/lib/modes"
-import { modePalette } from "@/lib/palette"
+import { usd } from "@/lib/format"
 import { EXAMPLE_DRAW_HREF } from "@/lib/site"
 import { ArrowDown, ArrowRight } from "lucide-react"
 import Link from "next/link"
@@ -155,36 +153,3 @@ export const Chat = ({ label, lines }: { label: string; lines: ReadonlyArray<Cha
     </div>
   </figure>
 )
-
-const PRICE = 20_000_000
-
-/** The four modes for a $20 card, from the same tables the shop prices with. */
-export function ModeTable() {
-  return (
-    <Table>
-      <caption className="sr-only">The four modes for a $20 card</caption>
-      <thead>
-        <tr><Th>Mode</Th><Th>You pay up front</Th><Th>Chance of cashback</Th><Th>Cashback, as a share of what you paid</Th></tr>
-      </thead>
-      <tbody>
-        {MODES.map((m) => {
-          const q = simpleQuote(m, PRICE, AMPLE_RESERVE)
-          const back = pricedOutcomes(m, q).filter((o) => o.cashback > 0).map((o) => `${o.pct}%`)
-          return (
-            <tr key={m.name}>
-              <Td>
-                <span className="flex items-center gap-2 font-semibold text-ink">
-                  <span className="size-2.5 rounded-full" style={{ background: modePalette(m.mode).solid }} aria-hidden="true" />
-                  {m.name}
-                </span>
-              </Td>
-              <Td>{usdUp(q.maxPrice)}{m.premiumBps > 0 && ` (+${m.premiumBps / 100}%)`}</Td>
-              <Td>{m.premiumBps > 0 ? `${cashbackChanceBps(m) / 100}%` : "No Draw"}</Td>
-              <Td>{back.length > 0 ? `${back.slice(0, -1).join(", ")} or ${back.at(-1)}` : "None: the card at its price"}</Td>
-            </tr>
-          )
-        })}
-      </tbody>
-    </Table>
-  )
-}
