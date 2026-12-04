@@ -1,5 +1,7 @@
 import { ConfigProvider, Effect, Exit, Layer } from "effect"
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { DbMemory, DeploymentLock } from "./Db.ts"
 
@@ -61,4 +63,17 @@ test("another deployment's database, or NEAR's, is refused before any migration 
   assert.deepEqual(await startOn("0041", { cluster: "mainnet", program: STAGING }), { started: false, last: 1, relays: null })
   // This deployment's own, one migration behind: migrated.
   assert.deepEqual(await startOn("0041", { cluster: "mainnet", program: PRODUCTION }), { started: true, last: 42, relays: null })
+})
+
+// A database that ran a migration never runs it again, so editing one changes only fresh databases: a change goes in a
+// new migration. Each one, once merged, is pinned here by its source. Squashing them is the one time these change.
+const WRITTEN = { "0001_schema": "a404f9dbf594f1ab", "0041_drop_near_leftovers": "736dc392ea836bdd", "0042_purchases_seen": "ce999214ca4db1c5" }
+
+test("a merged migration never changes: what it should have done goes in a new one", () => {
+  const src = readFileSync(new URL("./Db.ts", import.meta.url), "utf8")
+  const steps = Object.fromEntries(
+    [...src.matchAll(/^  "(\d{4}_\w+)": ([\s\S]*?)(?=^  "\d{4}_|^\}\nconst migrations)/gm)]
+      .map(([, name, body]) => [name, createHash("sha256").update(body!.trimEnd().replace(/,$/, "")).digest("hex").slice(0, 16)])
+  )
+  for (const [name, hash] of Object.entries(WRITTEN)) assert.equal(steps[name], hash, `${name} changed; put the change in a new migration`)
 })

@@ -306,7 +306,9 @@ export const makeAgent = (deps: {
     })
 
   /** A tool's failure goes back to the model as its result. */
-  const run = <A>(e: Effect.Effect<A, { message: string }>) => Effect.match(e, { onFailure: (err) => ({ error: err.message }), onSuccess: (a) => a })
+  // A refusal always gives the model a reason to relay, even an error with none of its own (NotFound's message is "").
+  const run = <A>(e: Effect.Effect<A, { message: string }>) =>
+    Effect.match(e, { onFailure: (err) => ({ error: err.message || ("_tag" in err && err._tag === "NotFound" ? "Not found, or not theirs." : "That didn't work.") }), onSuccess: (a) => a })
 
   const account = deps.account
   // The quote must use the mode the program will apply, so an omitted mode means the Default Mode.

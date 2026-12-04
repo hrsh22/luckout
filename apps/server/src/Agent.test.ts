@@ -1,4 +1,4 @@
-import { CheckoutEmail, Purchase, PurchasePage, Quote, TopUpAsset, TopUpQuote, TopUpUnavailable, Voucher } from "@luckout/api"
+import { CheckoutEmail, NotFound, Purchase, PurchasePage, Quote, TopUpAsset, TopUpQuote, TopUpUnavailable, Voucher } from "@luckout/api"
 import { Effect } from "effect"
 import { FetchHttpClient } from "effect/http"
 import assert from "node:assert/strict"
@@ -94,6 +94,16 @@ test("the model has these tools and no other: none spends, so whatever a new one
   assert.deepEqual(TOOLS.map((t) => (t.type === "function" ? t.function.name : t.custom.name)).sort(), [
     "deposit_address", "get_balance", "get_voucher", "prepare_purchase", "quote", "recent_purchases", "search_vouchers", "set_checkout_email"
   ])
+})
+
+test("a refusal with no message of its own still gives the model a reason to relay", async () => {
+  const model = await fakeModel([call("get_voucher", { voucher_id: "gone" }), { role: "assistant", content: "ok" }])
+  const missing = { voucher: () => Effect.fail(new NotFound({})) }
+  const agent = makeAgent({ ...(deps as object), bitrefill: missing, testnet: true, apiKey: "test", baseURL: model.url, model: "fake" } as never)
+  await agent("alice.testnet", [], "show me the gone card")
+  model.close()
+  const result = model.seen[1]!.messages.find((m) => m.role === "tool")!.content
+  assert.equal(JSON.parse(String(result)).error, "Not found, or not theirs.")
 })
 
 test("prepare_purchase returns a confirmation and buys nothing", async () => {
