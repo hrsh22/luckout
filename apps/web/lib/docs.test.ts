@@ -8,8 +8,19 @@ const dir = new URL("../content/docs/", import.meta.url)
 const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".mdx"))
 const read = (f: string) => readFileSync(new URL(f, dir), "utf8")
 
-// The words CONTEXT.md avoids for a purchase, a Draw or our margin.
-const AVOIDED = /\b(bets?|betting|wagers?|gambl\w*|lotter(y|ies)|winnings|prizes?|spins?|house edge|RTP|stakes?)\b/i
+// Words no customer may read for a purchase, a Draw, our margin, our keys or a card marked Used (CONTEXT.md).
+const AVOIDED = /\b(bets?|betting|wagers?|gambl\w*|lotter(y|ies)|winnings?|prizes?|spins?|house edge|RTP|stakes?|hot wallet|treasury|redeemed)\b/i
+
+// The app's code and the bot's (its prompt, replies and MCP tool texts), by name.
+const web = new URL("../", import.meta.url)
+const code = [
+  ...["app", "components", "lib"].flatMap((d) =>
+    readdirSync(new URL(`${d}/`, web), { recursive: true, encoding: "utf8" })
+      .filter((f) => /\.tsx?$/.test(f) && !f.includes(".test."))
+      .map((f) => `${d}/${f}`)
+  ),
+  ...["Agent", "Telegram", "Mcp"].map((n) => `../server/src/${n}.ts`)
+].map((f) => ({ f, text: readFileSync(new URL(f, web), "utf8") }))
 
 test("every page in the list has its file, and every file is in the list (else it's missing from the sitemap)", () => {
   assert.deepEqual(DOCS.map((d) => `${docFile(d)}.mdx`).sort(), [...files].sort())
@@ -37,19 +48,9 @@ const anchors = (d: (typeof DOCS)[number]) => {
 }
 
 test("every /docs link, in the app, the bot and the pages, reaches a page and a section that exist", () => {
-  const web = new URL("../", import.meta.url)
-  const code = [
-    ...["app", "components", "lib"].flatMap((d) =>
-      readdirSync(new URL(`${d}/`, web), { recursive: true, encoding: "utf8" })
-        .filter((f) => /\.tsx?$/.test(f))
-        .map((f) => readFileSync(new URL(`${d}/${f}`, web), "utf8"))
-    ),
-    // The Agent's prompt gives pages as `${web}/docs/modes`.
-    readFileSync(new URL("../server/src/Agent.ts", web), "utf8")
-  ]
   const links = [
-    // A whole path after a quote or a `${...}`; `/docs/${d.slug}` is skipped.
-    ...code.flatMap((t) => [...t.matchAll(/["'`}](\/docs[\w/-]*(?:#[\w-]+)?)(?![\w/#$-])/g)].map((m) => m[1]!)),
+    // A whole path after a quote or a `${...}`; `/docs/${d.slug}` is skipped. The Agent's prompt gives pages as `${web}/docs/modes`.
+    ...code.flatMap(({ text: t }) => [...t.matchAll(/["'`}](\/docs[\w/-]*(?:#[\w-]+)?)(?![\w/#$-])/g)].map((m) => m[1]!)),
     ...files.flatMap((f) => [...read(f).matchAll(/\]\((\/docs[^)\s]*)\)/g)].map((m) => m[1]!))
   ]
   assert.ok(links.length > 50, `found only ${links.length} links`)
@@ -59,6 +60,11 @@ test("every /docs link, in the app, the bot and the pages, reaches a page and a 
     assert.ok(doc, `${link}: no such page`)
     if (hash) assert.ok(anchors(doc).has(hash), `${link}: no such section`)
   }
+})
+
+test("the app and the bot avoid those words too", () => {
+  // Loading spinners are Tailwind's `animate-spin`, not copy.
+  for (const { f, text } of code) assert.doesNotMatch(text.replace(/animate-spin|spinner/g, ""), AVOIDED, f)
 })
 
 test("pages use the glossary's words, name Bitrefill only with the note, and leave the h1 to the layout", () => {

@@ -1,4 +1,4 @@
-// Phase 1's last check (docs/solana-migration.md): a 15-card Lucky Checkout on devnet, settled and drawn from
+// A 15-card Lucky Checkout on devnet, settled and drawn from
 // MagicBlock's VRF on devnet (ADR-0017). Uses the program deployed at the IDL's address and a test USDC mint of our own.
 // Keys and state live in ~/.luckout (solana-devnet-*.json), never in the repo. Run after `anchor build`:
 //   node apps/server/scripts/solana-devnet.ts

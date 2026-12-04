@@ -194,7 +194,7 @@ Going back after this release works while no Checkout has an advance or a pendin
 Draws take their randomness from MagicBlock's VRF instead of ORAO's. Config, Customer and Checkout layouts don't change, so every live account loads as it is. Each round's value sits in a new, short-lived Randomness account. This build can't finish a round asked of ORAO, and the new server can't settle on the old program, so they go out together, with no Checkout open:
 
 1. **Pause** (Admin → Pause the program), and wait until no Checkout is open. Those already admitted settle and draw from ORAO as before, usually within minutes. On the VM, `psql "$DATABASE_URL" -c "SELECT step, count(*) FROM checkouts WHERE step NOT IN ('done', 'rejected') GROUP BY step"` must come back empty.
-2. **Stop the server** (`pm2 stop luckout-staging-api`), so nothing settles on the old rules mid-upgrade.
+2. **Stop the server** (`pm2 stop luckout-api`), so nothing settles on the old rules mid-upgrade.
 3. **Extend** the program: this build is about 11 KB bigger (482,520 bytes against 471,440 with `cargo build-sbf --features staging`; take the exact figure from CI's build), about 0.056 SOL of rent.
 4. **Upgrade** as above. The smallest Lucky Checkout is already 0.5 USDC on staging.
 5. **Deploy the server** from the same commit (`bash deploy/remote-deploy.sh staging <commit>`, or merge into `staging` with `DEPLOY_STAGING` on), then **Resume**.

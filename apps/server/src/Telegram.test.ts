@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
 import { Bot, GrammyError } from "grammy"
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { Pending } from "./Agent.ts"
 import { DbMemory } from "./Db.ts"
@@ -32,6 +33,10 @@ import {
 // The bot's pieces on an in-memory database; no bot needed.
 
 const run = <A, E>(e: Effect.Effect<A, E, SqlClient.SqlClient>) => Effect.runPromise(e.pipe(Effect.provide(DbMemory)))
+
+test("the bot opens no Mini App: Telegram's terms (§7) allow only TON crypto in one and its bot (ADR-0015)", () => {
+  assert.doesNotMatch(readFileSync(new URL("./Telegram.ts", import.meta.url), "utf8"), /web_app|WebApp/)
+})
 
 test("a failed send is logged without the message it carried", () => {
   const e = new GrammyError(

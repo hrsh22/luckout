@@ -6,7 +6,7 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { test } from "node:test"
 import { NO_LIMIT } from "@luckout/api"
-import { blocker, makeAgent as makeTurn, type Offer, overLimits, trimHistory, typedAddress, typedByCustomer, usdUp } from "./Agent.ts"
+import { blocker, makeAgent as makeTurn, type Offer, overLimits, TOOLS, trimHistory, typedAddress, typedByCustomer, usdUp } from "./Agent.ts"
 import { refundProblem } from "./TopUp.ts"
 
 /** The Agent as the bot runs it, here as a Promise: each turn an Effect calling the model through fetch. */
@@ -89,6 +89,12 @@ const deps = {
 
 // An account that can afford the $15 test purchase, within its limits.
 const rich = { balance: "100000000", per_purchase_limit: "50000000", daily_limit: "100000000", day: 0, spent_today: "0", default_mode: "normal" }
+
+test("the model has these tools and no other: none spends, so whatever a new one starts, the customer's tap finishes (ADR-0007)", () => {
+  assert.deepEqual(TOOLS.map((t) => (t.type === "function" ? t.function.name : t.custom.name)).sort(), [
+    "deposit_address", "get_balance", "get_voucher", "prepare_purchase", "quote", "recent_purchases", "search_vouchers", "set_checkout_email"
+  ])
+})
 
 test("prepare_purchase returns a confirmation and buys nothing", async () => {
   const model = await fakeModel([call("prepare_purchase", { cards: [{ voucher_id: "test-gift-card-code", value: "10", mode: "jackpot" }] }), { role: "assistant", content: "Tap Buy to confirm." }])

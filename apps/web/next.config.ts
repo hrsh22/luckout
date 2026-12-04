@@ -30,6 +30,8 @@ const csp = ["frame-ancestors 'none'", "base-uri 'self'", "object-src 'none'", "
 const withMDX = createMDX({ options: { remarkPlugins: ["remark-gfm"], rehypePlugins: ["rehype-slug"] } })
 
 export default withMDX({
+  // No AGENTS.md written into the app by `next dev`.
+  agentRules: false,
   transpilePackages: ["@luckout/api"],
   // No "X-Powered-By: Next.js": it tells a stranger which framework advisories to try.
   poweredByHeader: false,

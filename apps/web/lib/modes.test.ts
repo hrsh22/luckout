@@ -1,7 +1,12 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { ModeInfo } from "./modes.ts"
-import { cashbackChanceBps, finalPrice, luckyCheckout, MODES, playable, pricedOutcomes, simpleQuote } from "./modes.ts"
+import { cashbackChanceBps, cashbackPct, finalPrice, luckyCheckout, MODES, playable, pricedOutcomes, simpleQuote } from "./modes.ts"
+
+/** The program's own Game Versions (default_game_versions) and margin: these tables mirror them. */
+const gameRs = readFileSync(new URL("../../../programs/luckout/src/game.rs", import.meta.url), "utf8")
+const TARGET_FINAL_BPS = Number(gameRs.match(/const TARGET_FINAL_BPS: u64 = ([\d_]+);/)![1]!.replaceAll("_", ""))
 
 const USDC = 1_000_000
 const [normal, lite, classic, jackpot] = MODES as [ModeInfo, ModeInfo, ModeInfo, ModeInfo]
@@ -11,12 +16,28 @@ const at = (free: number) => ({ free, max_cashback: Math.min(50 * USDC, free / 5
 test("every mirrored table sums to 100% and averages exactly 105.6%, like the contract's", () => {
   for (const m of MODES.filter((x) => x.premiumBps > 0)) {
     assert.equal(m.outcomes.reduce((s, o) => s + o.chanceBps, 0), 10_000, m.name)
-    assert.equal(m.outcomes.reduce((s, o) => s + o.chanceBps * o.finalBps, 0), 10_560 * 10_000, m.name)
+    assert.equal(m.outcomes.reduce((s, o) => s + o.chanceBps * o.finalBps, 0), TARGET_FINAL_BPS * 10_000, m.name)
     // Any Cashback leaves the price below normal.
     assert.ok(m.outcomes.every((o) => o.finalBps < 10_000 || o.finalBps === 10_000 + m.premiumBps), m.name)
   }
   assert.deepEqual(MODES.slice(1).map((m) => m.name), ["Lite", "Classic", "Jackpot"])
   assert.deepEqual(MODES.slice(1).map(cashbackChanceBps), [2_300, 4_000, 5_600])
+})
+
+test("each mode is the program's Game Version: same name, premium, and cashback chances", () => {
+  const num = (s: string) => Number(s.replaceAll("_", ""))
+  const versions = [...gameRs.matchAll(/v\("(\w+)", ([\d_]+), &\[(.*?)\]\)/g)].map(([, name, premium, rows]) => ({
+    name,
+    premiumBps: num(premium!),
+    cashback: [...rows!.matchAll(/\(([\d_]+), ([\d_]+)\)/g)].map(([, pct, chance]) => [num(pct!), num(chance!)])
+  }))
+  assert.deepEqual(versions.map((v) => v.name), ["Lite", "Classic", "Jackpot"])
+  for (const v of versions) {
+    const m = MODES.find((x) => x.name === v.name)!
+    assert.equal(m.premiumBps, v.premiumBps, v.name)
+    // Every row but the last (no Cashback), as [Cashback %, chance].
+    assert.deepEqual(m.outcomes.slice(0, -1).map((o) => [cashbackPct(m.premiumBps, o.finalBps), o.chanceBps]), v.cashback, v.name)
+  }
 })
 
 test("prices match the contract's rounding: up, never above the maximum", () => {
