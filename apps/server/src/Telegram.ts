@@ -62,7 +62,7 @@ export const messageLimits = (
   /** Today's messages by `account:<id>` and by `telegram:<id>`. */
   const days = new Map<string, { count: number; day: number }>()
   const usedToday = (accountId: string, userId: number, day: number) =>
-    Math.max(...[`account:${accountId}`, `telegram:${userId}`].map((k) => (days.get(k)?.day === day ? days.get(k)!.count : 0)))
+    Math.max(...[`account:${accountId}`, `telegram:${userId}`].map((k) => days.get(k)?.day === day ? days.get(k)!.count : 0))
   let unfunded = { count: 0, day: 0 }
   return {
     /** Every message, before anything else: "minute" when this user is over theirs. */
@@ -190,7 +190,7 @@ export const typedText = (m: { readonly text?: string; readonly caption?: string
 /** The size of a photo to send the model: the largest up to 1280 px, plenty for a screenshot and fewer tokens than full size. */
 export const photoSize = <P extends { readonly width: number; readonly height: number }>(sizes: ReadonlyArray<P>): P | undefined => {
   const fit = sizes.filter((s) => Math.max(s.width, s.height) <= 1280)
-  return fit.length ? fit.reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a)) : sizes[0]
+  return fit.length ? fit.reduce((a, b) => b.width * b.height > a.width * a.height ? b : a) : sizes[0]
 }
 
 interface Held {
@@ -560,7 +560,7 @@ export class Telegram extends Context.Service<Telegram, {
           account: (accountId) => Effect.map(customer(accountId), accountOf),
           deposits,
           topUp: yield* TopUp,
-          shopClosed: Effect.map((yield* Sales).status, (st) => (st.open ? undefined : closedMessage(st))),
+          shopClosed: Effect.map((yield* Sales).status, (st) => st.open ? undefined : closedMessage(st)),
           minLuckyCheckout: Effect.map(solana.config, (c) => Number(c.min_lucky_checkout)),
           testnet,
           web: webOrigin,

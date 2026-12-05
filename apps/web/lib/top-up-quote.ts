@@ -66,7 +66,7 @@ export const tapsFor = (held: ReadonlyArray<HeldToken>, assets: ReadonlyArray<Pi
   })
 
 /** What a card still needs (at least the 1 USDC Top-Up minimum), rounded up to the cent; or nothing. */
-const needed = (need: number | undefined) => (need ? Math.ceil(Math.max(need, 1_000_000) / 10_000) * 10_000 : undefined)
+const needed = (need: number | undefined) => need ? Math.ceil(Math.max(need, 1_000_000) / 10_000) * 10_000 : undefined
 
 /** A Top-Up's starting amount, in micro-USDC: what a card needs, or $20. */
 export const topUpMicro = (need?: number) => needed(need) ?? 20_000_000

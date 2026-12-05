@@ -20,7 +20,7 @@ import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
 /** "50 INR": the Face Value with its currency, when the purchase kept it (older ones didn't). */
-const faceValue = (p: Purchase) => (p.currency ? `${p.value} ${p.currency}` : p.value)
+const faceValue = (p: Purchase) => p.currency ? `${p.value} ${p.currency}` : p.value
 
 /**
  * The program admitted it, so its price has left the Balance. A card waiting for our gift card supply may have been

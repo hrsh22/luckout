@@ -17,7 +17,7 @@ const makeAgent = (deps: Parameters<typeof makeTurn>[0]) => {
 }
 
 /** The cards behind a turn's Buy button, if it has one. */
-const cards = (turn: { offer?: Offer | undefined }) => (turn.offer && "cards" in turn.offer ? turn.offer.cards : undefined)
+const cards = (turn: { offer?: Offer | undefined }) => turn.offer && "cards" in turn.offer ? turn.offer.cards : undefined
 
 // A fake OpenAI-compatible endpoint that plays back scripted model turns and records what it was sent.
 const fakeModel = async (turns: Array<object>) => {
@@ -26,7 +26,7 @@ const fakeModel = async (turns: Array<object>) => {
   const wire: Array<{ id: string; request: string; response: string }> = []
   const server = createServer((req, res) => {
     let body = ""
-    req.on("data", (c) => (body += c))
+    req.on("data", (c) => body += c)
     req.on("end", () => {
       seen.push(JSON.parse(body))
       const message = turns[seen.length - 1] ?? { role: "assistant", content: "done" }
@@ -92,7 +92,7 @@ const deps = {
 const rich = { balance: "100000000", per_purchase_limit: "50000000", daily_limit: "100000000", day: 0, spent_today: "0", default_mode: "normal" }
 
 test("the model has these tools and no other: none spends, so whatever a new one starts, the customer's tap finishes (ADR-0007)", () => {
-  assert.deepEqual(TOOLS.map((t) => (t.type === "function" ? t.function.name : t.custom.name)).sort(), [
+  assert.deepEqual(TOOLS.map((t) => t.type === "function" ? t.function.name : t.custom.name).sort(), [
     "deposit_address", "get_balance", "get_voucher", "prepare_purchase", "quote", "recent_purchases", "search_vouchers", "set_checkout_email"
   ])
 })
@@ -142,7 +142,7 @@ test("arguments a tool's schema refuses go back to the model as its result, and 
   const agent = makeAgent({ ...(deps as object), testnet: true, apiKey: "test", baseURL: model.url, model: "fake" } as never)
   const turn = await agent("alice.testnet", [], "buy it")
   model.close()
-  const results = turn.history.flatMap((m) => (m.role === "tool" ? [JSON.parse(String(m.content)) as { error?: string }] : []))
+  const results = turn.history.flatMap((m) => m.role === "tool" ? [JSON.parse(String(m.content)) as { error?: string }] : [])
   assert.equal(results.length, 2)
   assert.ok(results.every((r) => r.error?.startsWith("Invalid arguments")), JSON.stringify(results))
   assert.equal(turn.offer, undefined)

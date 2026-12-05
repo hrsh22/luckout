@@ -100,7 +100,7 @@ export const playable = <Q extends Priced>(q: Q): Q => {
 export const luckyCheckout = <Q extends Priced>(quotes: ReadonlyArray<Q>, min: number | undefined): Array<Q & { belowMin?: true }> => {
   const plays = quotes.reduce((s, q) => s + (q.mode === "normal" ? 0 : q.luckyAmount), 0)
   if (min === undefined || plays === 0 || plays >= min) return [...quotes]
-  return quotes.map((q) => (q.mode === "normal" ? q : { ...atNormal(q), belowMin: true as const }))
+  return quotes.map((q) => q.mode === "normal" ? q : { ...atNormal(q), belowMin: true as const })
 }
 
 const minFinalBps = (m: ModeInfo) => BigInt(Math.min(...m.outcomes.map((o) => o.finalBps)))
@@ -117,7 +117,7 @@ export const simpleQuote = (m: ModeInfo, referencePrice: number, reserve: Reserv
     BigInt(referencePrice),
     (BigInt(reserve?.max_cashback ?? 0) * 10_000n) / (10_000n + BigInt(m.premiumBps) - minFinal),
     (BigInt(reserve?.free ?? 0) * 10_000n) / (10_000n - minFinal)
-  ].reduce((a, b) => (b < a ? b : a))
+  ].reduce((a, b) => b < a ? b : a)
   const premium = (lucky * BigInt(m.premiumBps) + 9_999n) / 10_000n
   return { referencePrice, luckyAmount: Number(lucky), maxPrice: referencePrice + Number(premium) }
 }

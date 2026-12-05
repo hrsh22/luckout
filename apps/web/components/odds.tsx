@@ -34,7 +34,7 @@ export const Spacers = ({ used }: { used: number }) =>
 /** Every price this purchase can end at, with its exact chance, best last: in cents that add up to what you pay now. */
 export function OddsList({ outcomes, whole }: { outcomes: ReadonlyArray<PricedOutcome>; whole: boolean }) {
   const rows = shown(outcomes)
-  const likely = rows.reduce((a, b) => (b.chanceBps > a.chanceBps ? b : a))
+  const likely = rows.reduce((a, b) => b.chanceBps > a.chanceBps ? b : a)
   return (
     <ul className="flex flex-col gap-1.5 text-[15px]">
       {rows.map((o) => (

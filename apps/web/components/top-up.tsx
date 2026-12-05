@@ -129,7 +129,7 @@ function Preview({ q, stale, error }: { q: TopUpQuote | undefined; stale: boolea
 }
 
 /** The step a Top-Up is on, from 1Click's status: 0 the transfer, 1 converting, 3 all done. */
-const stepOf = (status: string) => (status === "PROCESSING" ? 1 : status === "SUCCESS" ? 3 : 0)
+const stepOf = (status: string) => status === "PROCESSING" ? 1 : status === "SUCCESS" ? 3 : 0
 
 function Steps({ at, minutes }: { at: number; minutes: number }) {
   const steps = ["Transfer arrives", `Converted to USDC (~${minutes} min)`, "In your balance"]
@@ -161,7 +161,7 @@ export function TopUp({ asset, micro, onBack, onContinue }: {
 }) {
   const { accountId, token } = useSession()
   // The refund address they last gave on this chain, until they type another.
-  const [refundTo, setRefundTo] = useState(() => (accountId ? refundAddress(accountId, asset.chain) : ""))
+  const [refundTo, setRefundTo] = useState(() => accountId ? refundAddress(accountId, asset.chain) : "")
   const preview = usePreview(token, asset.assetId, micro, refundTo)
   const [quote, setQuote] = useState<TopUpQuote>()
   const [busy, setBusy] = useState(false)

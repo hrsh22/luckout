@@ -27,13 +27,13 @@ const TX_EXPLORERS: Record<string, string> = {
   near: "https://nearblocks.io/txns/"
 }
 
-const minutes = (seconds: number | undefined) => (seconds ? `about ${Math.max(1, Math.round(seconds / 60))} min` : "a few minutes")
+const minutes = (seconds: number | undefined) => seconds ? `about ${Math.max(1, Math.round(seconds / 60))} min` : "a few minutes"
 const when = (iso: string) => new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
 /** "8 USDT on Tron" */
 const paid = (t: Transfer) => `${t.amountIn ? `${tokenAmount(t.amountIn, t.symbol, "up")} ` : ""}${t.symbol} on ${chainLabel(t.chain)}`
 const titleOf = (t: Transfer) => `${usd(t.usdc)} top-up from ${paid(t)}`
 /** Where 1Click sends it back if it doesn't go through. */
-const refundPlace = (t: Transfer) => (t.refundTo ? `${t.refundTo.length > 16 ? `${t.refundTo.slice(0, 6)}…${t.refundTo.slice(-4)}` : t.refundTo} on ${chainLabel(t.chain)}` : "your refund address")
+const refundPlace = (t: Transfer) => t.refundTo ? `${t.refundTo.length > 16 ? `${t.refundTo.slice(0, 6)}…${t.refundTo.slice(-4)}` : t.refundTo} on ${chainLabel(t.chain)}` : "your refund address"
 /** Still before the deadline, so it can be paid, or the rest of a short payment sent. */
 const open = (t: Transfer) => t.deadline !== undefined && Date.parse(t.deadline) > Date.now()
 

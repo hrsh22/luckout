@@ -36,4 +36,4 @@ export const programInfo = (timeout: "10 seconds" | "30 seconds" = "30 seconds")
 export type Stats = ProgramInfo["stats"]
 
 /** Live Average: what lucky buyers paid per 100 of price, across every settled Lucky Buy. */
-export const liveAverage = (s: Stats) => (s.luckyAmountTotal > 0 ? (s.luckyPaidTotal / s.luckyAmountTotal) * 100 : undefined)
+export const liveAverage = (s: Stats) => s.luckyAmountTotal > 0 ? (s.luckyPaidTotal / s.luckyAmountTotal) * 100 : undefined

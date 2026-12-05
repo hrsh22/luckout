@@ -161,7 +161,7 @@ test("whatever the price and reserve, no shown price is below the real one and n
     for (const r of rows) if (!r.free) assert.equal(now - r.cashback, r.price, `adds up: ${at}`)
     for (const o of outcomes) {
       const back = q.maxPrice - o.price
-      const r = rows.find((x) => (o.price === 0 ? x.free : !x.free && x.price === now - Math.floor(back / 10_000)))
+      const r = rows.find((x) => o.price === 0 ? x.free : !x.free && x.price === now - Math.floor(back / 10_000))
       assert.ok(r, `every outcome has its row: ${at}`)
       assert.ok(r.price * 10_000 >= o.price, `shown price ${r.price}c not below ${o.price}: ${at}`)
       assert.ok(r.cashback * 10_000 <= back, `shown Cashback ${r.cashback}c not above ${back}: ${at}`)

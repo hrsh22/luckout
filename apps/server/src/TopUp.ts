@@ -43,7 +43,7 @@ const CHAIN_NAMES: Record<string, string> = {
   eth: "Ethereum", arb: "Arbitrum", base: "Base", pol: "Polygon", bsc: "BNB Chain", sol: "Solana", btc: "Bitcoin", near: "NEAR", tron: "Tron"
 }
 /** A chain as people name it: "Base" for base. */
-export const chainName = (c: string | null) => (c ? CHAIN_NAMES[c] ?? c : "another chain")
+export const chainName = (c: string | null) => c ? CHAIN_NAMES[c] ?? c : "another chain"
 const usd = (micro: number) => `$${(micro / 1e6).toFixed(2)}`
 const isSolanaAddress = (address: string) => {
   try {
@@ -97,7 +97,7 @@ export interface SwapRow {
   readonly created_at: Date | string
 }
 
-const ms = (d: Date | string | null) => (d === null ? undefined : new Date(d).getTime())
+const ms = (d: Date | string | null) => d === null ? undefined : new Date(d).getTime()
 
 /** Where the money is, in the customer's words (see TransferPhase). */
 export const phaseOf = (r: Pick<SwapRow, "status">): TransferPhase => {

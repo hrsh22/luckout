@@ -36,7 +36,7 @@ export type CustomerAction =
   /** `mint`: the token at the Deposit Address that's swapped into the Balance. */
   | { readonly _tag: "swap"; readonly mint: string }
 
-const mode = (m: Mode) => (m === "normal" ? [0] : [1, ...u32(m.lucky)])
+const mode = (m: Mode) => m === "normal" ? [0] : [1, ...u32(m.lucky)]
 
 /** One Luckout instruction it must have: its data, and the accounts it must name, at their place, with why if not. */
 interface Wanted {

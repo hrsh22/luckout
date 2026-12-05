@@ -208,7 +208,7 @@ const kindLabel = (l: AdminLogin) => {
   return k.charAt(0).toUpperCase() + k.slice(1)
 }
 /** A login's value, with an outside wallet shortened. */
-const loginValue = (l: AdminLogin) => (l.kind === "wallet" ? shortAccount(l.value) : l.value)
+const loginValue = (l: AdminLogin) => l.kind === "wallet" ? shortAccount(l.value) : l.value
 
 function UserRow({ u }: { u: AdminUser }) {
   // Who they are at a glance: what they signed up with, else their most recent login, else just the wallet.

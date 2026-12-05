@@ -63,7 +63,7 @@ const keyOf = (text: string) =>
 /** What Bitrefill said about a checkout's invoice, as kept (Purchases, Monitor: without emails). */
 type Kept = Omit<InvoiceFacts, "recipients">
 const bitrefillTimes = (b: Kept) =>
-  Object.fromEntries((["created", "detected", "confirmed", "delivered"] as const).flatMap((k) => (b[k] ? [[k, b[k]]] : [])))
+  Object.fromEntries((["created", "detected", "confirmed", "delivered"] as const).flatMap((k) => b[k] ? [[k, b[k]]] : []))
 
 interface Row {
   id: string
@@ -396,7 +396,7 @@ export class Admin extends Context.Service<Admin, {
           LIMIT ${USERS_SHOWN}`.pipe(Effect.orDie)
         const accounts = yield* Effect.forEach(rows, (r) =>
           Effect.suspend(() => solana.customer(new PublicKey(r.account_id))).pipe(
-            Effect.map((c) => (c ? { balance: c.balance, per_purchase_limit: String(c.per_purchase_limit), daily_limit: String(c.daily_limit) } : null)),
+            Effect.map((c) => c ? { balance: c.balance, per_purchase_limit: String(c.per_purchase_limit), daily_limit: String(c.daily_limit) } : null),
             Effect.orElseSucceed(() => undefined)
           ), { concurrency: 8 })
         return rows.map((r, i) => {
@@ -583,7 +583,7 @@ export class Admin extends Context.Service<Admin, {
         retry,
         ownerTransaction,
         sendOwner,
-        buffer: (by, address) => (admins.has(by) ? upgradable(address) : Effect.fail(new NotFound()))
+        buffer: (by, address) => admins.has(by) ? upgradable(address) : Effect.fail(new NotFound())
       })
     })
   )

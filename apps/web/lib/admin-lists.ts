@@ -32,5 +32,5 @@ export const timeline = (p: {
   const t = p.bitrefillTimes ?? {}
   const from = Date.parse(p.createdAt)
   const steps: Array<[string, string | undefined]> = [["Bitrefill invoice", t.created], ["we paid", p.paidAt], ["Bitrefill saw it", t.detected], ["confirmed", t.confirmed], ["delivered", t.delivered]]
-  return steps.flatMap(([label, at]) => (at ? [`${label} ${((Date.parse(at) - from) / 1000).toFixed(1)} s`] : [])).join(" · ")
+  return steps.flatMap(([label, at]) => at ? [`${label} ${((Date.parse(at) - from) / 1000).toFixed(1)} s`] : []).join(" · ")
 }

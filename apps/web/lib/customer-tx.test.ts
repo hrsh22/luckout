@@ -160,7 +160,7 @@ test("a transaction that isn't exactly what the customer tapped is refused befor
   await refuse(mode, { _tag: "set_default_mode", mode: "normal" }, /isn't the one you asked for/)
   await refuse(mode, limitsTap, /isn't the one you asked for/)
   // The program it's for, who pays its fee, and whose wallet it is.
-  await refuse(retouch(limits, (ixs) => ixs.map((ix) => (ix.programAddress === PROGRAM_ID ? { ...ix, programAddress: address(other) } : ix))), limitsTap, new RegExp(`also calls ${other}`))
+  await refuse(retouch(limits, (ixs) => ixs.map((ix) => ix.programAddress === PROGRAM_ID ? { ...ix, programAddress: address(other) } : ix)), limitsTap, new RegExp(`also calls ${other}`))
   await refuse(retouch(limits, (ixs) => ixs, me), limitsTap, /your wallet pay its fee/)
   await refuse(await build((d) => d.limits(friend, 100_000_000n, MAX)), limitsTap, /for another wallet/)
 
@@ -189,7 +189,7 @@ test("a transaction that isn't exactly what the customer tapped is refused befor
   const approval = await build((d) => d.approval(other, "normal"))
   const approveTap = { _tag: "approve", mode: "normal" } as const
   const toOther = (ixs: ReadonlyArray<Instruction>) =>
-    ixs.map((ix) => (ix.programAddress === TOKEN ? { ...ix, accounts: ix.accounts!.map((a, i) => (i === 1 ? { ...a, address: address(me) } : a)) } : ix))
+    ixs.map((ix) => ix.programAddress === TOKEN ? { ...ix, accounts: ix.accounts!.map((a, i) => i === 1 ? { ...a, address: address(me) } : a) } : ix)
   await refuse(retouch(approval, toOther), approveTap, /someone else your Deposit Address's delegate/, other)
   await refuse(retouch(approval, (ixs) => [...ixs, transfer]), approveTap, /also calls Tokenkeg/, other)
   await refuse(approval, { _tag: "approve", mode: { lucky: 1 } }, /isn't the one you asked for/, other)
@@ -211,7 +211,7 @@ test("a transaction that isn't exactly what the customer tapped is refused befor
   await refuse(await swapTx(me, usdc, await ata(me, mint), pool), swapTap, /another account/)
   await refuse(await swapTx(me, otherUsdc, source, pool), swapTap, /another account/)
   const elsewhere = (ixs: ReadonlyArray<Instruction>) =>
-    ixs.map((ix) => (ix.programAddress === PROGRAM_ID ? { ...ix, accounts: ix.accounts!.map((a, i) => (i === 2 ? { ...a, address: otherUsdc } : a)) } : ix))
+    ixs.map((ix) => ix.programAddress === PROGRAM_ID ? { ...ix, accounts: ix.accounts!.map((a, i) => i === 2 ? { ...a, address: otherUsdc } : a) } : ix)
   await refuse(retouch(swap, elsewhere), swapTap, /deposits from another account/)
   await refuse(retouch(swap, (ixs) => ixs.filter((ix) => ix.programAddress !== JUPITER_PROGRAM)), swapTap, /0 swaps, not 1/)
   await refuse(limits, swapTap, /0 swaps/)

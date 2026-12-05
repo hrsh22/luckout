@@ -12,7 +12,7 @@ const CODES =
 const regions = new Intl.DisplayNames(["en"], { type: "region" })
 
 /** "India", or "Worldwide". */
-export const countryName = (code: string, name?: string) => (code === WORLDWIDE ? "Worldwide" : name ?? regions.of(code) ?? code)
+export const countryName = (code: string, name?: string) => code === WORLDWIDE ? "Worldwide" : name ?? regions.of(code) ?? code
 
 /** 🇮🇳 from "IN"; 🌍 for worldwide. */
 export const flag = (code: string) =>

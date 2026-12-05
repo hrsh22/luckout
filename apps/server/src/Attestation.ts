@@ -190,7 +190,7 @@ export const makeAttestation = (ai: NearAi, alert: (message: string) => void, ch
         alert(`Couldn't check NEAR AI's attestation (${e instanceof Error ? e.message : String(e)}); the Agent stops if this lasts 2 hours`)
         return latest
       })
-      .finally(() => (running = undefined))
+      .finally(() => running = undefined)
 
   const passing = (a = latest) => !!a?.ok && a.checkedAt > Date.now() - FRESH_MS
 

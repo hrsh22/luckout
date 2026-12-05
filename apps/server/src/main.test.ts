@@ -246,7 +246,7 @@ test("/draws/:signature gives a finished Draw's proof, with our request and Magi
         return fakes.has(s) ? Effect.succeed(fakes.get(s)) : world.chain.landed(s)
       }),
     signatures: (key, limit) =>
-      Effect.map(world.chain.signatures(key, limit), (all) => (key.equals(request) ? [all[0]!, other, failed, ...all.slice(1)] : all))
+      Effect.map(world.chain.signatures(key, limit), (all) => key.equals(request) ? [all[0]!, other, failed, ...all.slice(1)] : all)
   })
   const { handler, dispose } = HttpRouter.toWebHandler(
     HttpApiBuilder.layer(HttpApi.make("luckout").add(SystemApi)).pipe(

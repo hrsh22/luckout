@@ -221,7 +221,7 @@ export class Connect extends Context.Service<Connect, {
             yield* HttpClientRequest.post(new URL("/oauth/mcp/revoke", restUrl).href).pipe(
               HttpClientRequest.bodyUrlParams({ token: t.refresh, token_type_hint: "refresh_token", client_id: t.client.id, client_secret: t.client.secret }),
               http.execute,
-              Effect.flatMap((r) => (r.status === 200 ? Effect.void : Effect.fail(`HTTP ${r.status}`))),
+              Effect.flatMap((r) => r.status === 200 ? Effect.void : Effect.fail(`HTTP ${r.status}`)),
               Effect.catch((e) => Effect.logWarning(`revoking ${accountId}'s Bitrefill login failed: ${e}`))
             )
           }

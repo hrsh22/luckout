@@ -230,7 +230,7 @@ export const flag = (v: unknown): boolean | undefined =>
     ? /^(true|yes|1|refunded|full|partial)$/i.test(v.trim()) ? true : /^(false|no|0|none|)$/i.test(v.trim()) ? false : undefined
     : undefined
 
-const when = (t: string | null | undefined) => (t && !Number.isNaN(Date.parse(t)) ? new Date(t).toISOString() : undefined)
+const when = (t: string | null | undefined) => t && !Number.isNaN(Date.parse(t)) ? new Date(t).toISOString() : undefined
 
 export const factsOf = (i: typeof GuestInvoice.Type): InvoiceFacts => {
   const p = i.detected_payment_info
@@ -250,7 +250,7 @@ export const factsOf = (i: typeof GuestInvoice.Type): InvoiceFacts => {
       }
       : undefined,
     orders: i.orders.map((o) => ({ status: o.status, delivered: when(o.delivered_time), refunded: flag(o.refunded) })),
-    recipients: i.orders.flatMap((o) => (o.gift_info?.recipient_email ? [o.gift_info.recipient_email] : []))
+    recipients: i.orders.flatMap((o) => o.gift_info?.recipient_email ? [o.gift_info.recipient_email] : [])
   }
 }
 
@@ -262,8 +262,8 @@ export const paymentSeen = (f: Pick<InvoiceFacts, "payment">, signature: string)
  * "yes" when it says each is refunded, "no" when it says one isn't, else "unknown".
  */
 export const refundWord = (f: Pick<InvoiceFacts, "status" | "orders">): "yes" | "no" | "unknown" => {
-  const failed = f.orders.filter((o) => (GUEST_FAILED.test(f.status) ? o.status !== "delivered" : GUEST_FAILED.test(o.status)))
-  const said = failed.map((o) => (/^refunded$/i.test(o.status) ? true : o.refunded))
+  const failed = f.orders.filter((o) => GUEST_FAILED.test(f.status) ? o.status !== "delivered" : GUEST_FAILED.test(o.status))
+  const said = failed.map((o) => /^refunded$/i.test(o.status) ? true : o.refunded)
   return failed.length === 0 ? "unknown" : said.every((r) => r === true) ? "yes" : said.some((r) => r === false) ? "no" : "unknown"
 }
 /** USDC on Solana: the only coin a guest invoice is paid in (ADR-0015), from the Pay Wallet. */
@@ -372,7 +372,7 @@ class Rejected extends Data.TaggedError("Rejected")<{ readonly reason: string }>
 const REFUSED_BEFORE_PAYMENT = new Set(["INVALID_INPUT", "PRODUCT_NOT_FOUND", "NOT_FOUND", "OUT_OF_STOCK"])
 // HTTP statuses that mean the MCP endpoint turned the request away without running the tool.
 const REFUSED_STATUS = new Set([400, 401, 403, 404, 429])
-const httpStatus = (e: unknown) => (HttpClientError.isHttpClientError(e) ? e.response?.status ?? 0 : 0)
+const httpStatus = (e: unknown) => HttpClientError.isHttpClientError(e) ? e.response?.status ?? 0 : 0
 /** A refusal with its status and the start of Bitrefill's reply, which says why (e.g. purchase_limit_reached). */
 const refusal = (e: unknown) =>
   (HttpClientError.isHttpClientError(e) && e.response ? e.response.text : Effect.succeed("")).pipe(
@@ -645,14 +645,14 @@ export class Bitrefill extends Context.Service<Bitrefill, {
           HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
           token === undefined ? mcpClient.execute : (r) => guestClient.execute(HttpClientRequest.bearerToken(r, token)),
           Effect.flatMap((r) => r.text),
-          Effect.catch((e): Effect.Effect<never, Rejected | BitrefillUnavailable> => (REFUSED_STATUS.has(httpStatus(e)) ? refusal(e) : Effect.fail(unavailable(e)))),
+          Effect.catch((e): Effect.Effect<never, Rejected | BitrefillUnavailable> => REFUSED_STATUS.has(httpStatus(e)) ? refusal(e) : Effect.fail(unavailable(e))),
           Effect.flatMap((body) =>
             Effect.try({
               try: () => {
                 const line = body.split("\n").find((l) => l.startsWith("data: ")) ?? body
                 const { result, error } = JSON.parse(line.replace(/^data: /, ""))
                 const text: string = result?.content?.[0]?.text ?? ""
-                const parse = () => (text.trimStart().startsWith("{") ? JSON.parse(text) : decodeToon(text))
+                const parse = () => text.trimStart().startsWith("{") ? JSON.parse(text) : decodeToon(text)
                 if (error) throw new Error(`${name}: ${error.message}`)
                 if (result?.isError) {
                   // Tool errors read like `error: Balance too low / code: INVALID_INPUT`.
@@ -662,7 +662,7 @@ export class Bitrefill extends Context.Service<Bitrefill, {
                 }
                 return parse()
               },
-              catch: (e) => (e instanceof Rejected ? e : unavailable(e))
+              catch: (e) => e instanceof Rejected ? e : unavailable(e)
             })
           ),
           Effect.flatMap((u) => Schema.decodeUnknownEffect(schema)(u).pipe(Effect.mapError(unavailable)))
@@ -672,7 +672,7 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       // is safe to make again).
       const asGuest = <A, I>(name: string, args: object, schema: Schema.Codec<A, I>) => {
         const once = (renew: boolean) => Effect.flatMap(guestLogin.token(renew), (token) => mcp(name, args, schema, token))
-        return once(false).pipe(Effect.catchTag("Rejected", (e) => (e.reason.startsWith("HTTP 401") ? once(true) : Effect.fail(e))))
+        return once(false).pipe(Effect.catchTag("Rejected", (e) => e.reason.startsWith("HTTP 401") ? once(true) : Effect.fail(e)))
       }
 
       const images = (p: { image?: string | undefined; logo_background?: string | undefined }) => ({
@@ -814,7 +814,7 @@ export class Bitrefill extends Context.Service<Bitrefill, {
             if (NO_SUCH_PRODUCT.test(why) && !why.startsWith("HTTP ")) return new BitrefillUnavailable({ message: NO_SUCH_VOUCHER })
             return e._tag === "Rejected" ? unavailable(e.reason) : e
           }),
-          Effect.tapError((e) => (e.message === NO_SUCH_VOUCHER ? Effect.map(Clock.currentTimeMillis, (at) => remember(missing, id, at)) : Effect.void)),
+          Effect.tapError((e) => e.message === NO_SUCH_VOUCHER ? Effect.map(Clock.currentTimeMillis, (at) => remember(missing, id, at)) : Effect.void),
           Effect.tap((product) =>
             Effect.map(Clock.currentTimeMillis, (at) => {
               listed.add(id)
@@ -847,7 +847,7 @@ export class Bitrefill extends Context.Service<Bitrefill, {
             if (unlisted && gone !== undefined && now - gone < NOT_FOUND_MS) return Effect.fail(new BitrefillUnavailable({ message: NO_SUCH_VOUCHER }))
             return lookup(id, recent(id, now) ? BROWSE_LOOKUPS_PER_MINUTE - FIRST_VIEW_LOOKUPS : BROWSE_LOOKUPS_PER_MINUTE, unlisted)
           }),
-        { capacity: 1_000, timeToLive: (exit) => (Exit.isSuccess(exit) ? "1 minute" : "5 seconds") }
+        { capacity: 1_000, timeToLive: (exit) => Exit.isSuccess(exit) ? "1 minute" : "5 seconds" }
       )
       // A page or quote takes a price at most `maxAge` old; past that, a new one if a lookup is free, else (or when
       // Bitrefill doesn't answer) the last one we had while it's under an hour old.
@@ -859,7 +859,7 @@ export class Bitrefill extends Context.Service<Bitrefill, {
           const last = recent(id, now)
           if (last && now - last.at < maxAge) return Effect.succeed(last.product)
           return Cache.get(browseLookups, id).pipe(
-            Effect.catch((e) => (last && e.message !== NO_SUCH_VOUCHER ? Effect.succeed(last.product) : Effect.fail(e)))
+            Effect.catch((e) => last && e.message !== NO_SUCH_VOUCHER ? Effect.succeed(last.product) : Effect.fail(e))
           )
         })
       // A purchase takes a price at most a minute old, and otherwise looks it up on the whole budget: a browsing
@@ -918,7 +918,7 @@ export class Bitrefill extends Context.Service<Bitrefill, {
             Effect.flatMap(HttpClientResponse.schemaBodyJson(data(Invoice))),
             Effect.map((r) => r.data.id),
             // A 4xx (e.g. 403 not_available, 400 purchase_limit_reached) means no invoice was created.
-            Effect.catch((e): Effect.Effect<never, Rejected | BitrefillUnavailable> => (httpStatus(e) >= 400 && httpStatus(e) < 500 ? refusal(e) : Effect.fail(unavailable(e))))
+            Effect.catch((e): Effect.Effect<never, Rejected | BitrefillUnavailable> => httpStatus(e) >= 400 && httpStatus(e) < 500 ? refusal(e) : Effect.fail(unavailable(e)))
           )
           : mcp("buy-products", {
             cart_items: cards.map((c) => ({ product_id: c.id, package_value: c.value })),
@@ -931,7 +931,7 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       const InvoiceTime = Schema.Struct({ created_time: Schema.String })
       const invoiceTimes = yield* Cache.makeWith(
         (_: "recent") => get("/invoices", Schema.Array(InvoiceTime), { limit: "50" }).pipe(Effect.map((l) => l.map((i) => Date.parse(i.created_time)))),
-        { capacity: 1, timeToLive: (exit) => (Exit.isSuccess(exit) ? "5 minutes" : "30 seconds") }
+        { capacity: 1, timeToLive: (exit) => Exit.isSuccess(exit) ? "5 minutes" : "30 seconds" }
       )
       const invoiced = Cache.invalidate(invoiceTimes, "recent")
       // ponytail: in memory, one process. If Bitrefill refuses for its limit while our count says there's
@@ -1027,7 +1027,7 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       let refundedShown = false
       const readGuest = (invoiceId: string, accessToken: string) =>
         Effect.andThen(pollSlot, asGuest("get-invoice-by-id", { invoice_id: invoiceId, invoice_access_token: accessToken }, GuestInvoice)).pipe(
-          Effect.mapError((e) => (e instanceof BitrefillUnavailable ? e : unavailable(e.reason))),
+          Effect.mapError((e) => e instanceof BitrefillUnavailable ? e : unavailable(e.reason)),
           retry,
           Effect.tap((i) => {
             const o = i.orders.find((o) => o.refunded !== undefined && o.refunded !== false)
@@ -1073,7 +1073,7 @@ export class Bitrefill extends Context.Service<Bitrefill, {
           cards: cardsIn(
             cards,
             invoice.orders,
-            () => (invoice.status === "all_error" ? `invoice ${invoiceId} is all_error` : undefined),
+            () => invoice.status === "all_error" ? `invoice ${invoiceId} is all_error` : undefined,
             (o) => o.id
           )
         }

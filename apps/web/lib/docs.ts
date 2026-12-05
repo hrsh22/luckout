@@ -126,7 +126,7 @@ export const DOCS: ReadonlyArray<Doc> = [
   }
 ]
 
-export const docHref = (d: Doc) => (d.slug ? `/docs/${d.slug}` : "/docs")
+export const docHref = (d: Doc) => d.slug ? `/docs/${d.slug}` : "/docs"
 export const docFile = (d: Doc) => d.slug || "index"
 /** The page a subpage sits under, or undefined for a top-level page. */
 export const parentOf = (d: Doc) => DOCS.find((p) => p.slug !== "" && d.slug.startsWith(`${p.slug}/`))

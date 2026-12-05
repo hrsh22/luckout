@@ -51,7 +51,7 @@ export const TONE = {
 } as const
 
 /** A purchase's step as the server names it, except a guest order paying Bitrefill from the Pay Wallet (ADR-0015). */
-export const stepLabel = (step: string) => (step === "pay" ? "Paying Bitrefill" : step)
+export const stepLabel = (step: string) => step === "pay" ? "Paying Bitrefill" : step
 
 /** lamports → "0.0512" SOL */
 export const sol = (lamports: string | number) => (Number(lamports) / 1e9).toLocaleString("en-US", { maximumFractionDigits: 4 })

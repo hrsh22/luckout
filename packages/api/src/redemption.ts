@@ -4,7 +4,7 @@
 
 export type RedemptionField = { readonly label: string; readonly value: string }
 
-const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined)
+const text = (v: unknown) => typeof v === "string" && v.trim() ? v.trim() : undefined
 
 export const redemptionFields = (r: Readonly<Record<string, unknown>> | undefined) => {
   const extra = r?.extraFields

@@ -83,12 +83,12 @@ const MIN_DEPOSIT = Number(MIN_DEPOSIT_UNITS)
 
 const regions = new Intl.DisplayNames(["en"], { type: "region" })
 /** Where a card can be used, in words: "India only", or "anywhere" for a worldwide ("XI") card. */
-export const worksIn = (code: string, name?: string) => (code === "XI" ? "anywhere" : `${name ?? regions.of(code) ?? code} only`)
+export const worksIn = (code: string, name?: string) => code === "XI" ? "anywhere" : `${name ?? regions.of(code) ?? code} only`
 /** An ISO date as "30 March 2027" (UTC, so the same everywhere). */
 export const dateText = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
 
 export const MODES: Record<string, Mode> = { normal: "normal", lite: { lucky: 0 }, classic: { lucky: 1 }, jackpot: { lucky: 2 } }
-export const modeName = (m: Mode) => (m === "normal" ? "Normal" : ["Lite", "Classic", "Jackpot"][m.lucky] ?? "Lucky")
+export const modeName = (m: Mode) => m === "normal" ? "Normal" : ["Lite", "Classic", "Jackpot"][m.lucky] ?? "Lucky"
 
 /** Money as people read it. */
 export const usd = (micro: number) => `$${(micro / 1e6).toFixed(2)}`
@@ -213,7 +213,7 @@ export const trimHistory = (h: Array<ChatCompletionMessageParam>, max = 60, keep
 }
 
 /** A Spending Limit for the model: dollars, or "No limit" when they turned it off (u64::MAX). */
-const limit = (micro: string) => (noLimit(micro) ? "No limit" : usd(Number(micro)))
+const limit = (micro: string) => noLimit(micro) ? "No limit" : usd(Number(micro))
 
 /**
  * Why the customer can't buy this right now, in words the model can pass on; undefined if they can. `maxPrice` is what
@@ -313,7 +313,7 @@ export const makeAgent = (deps: {
   const account = deps.account
   // The quote must use the mode the program will apply, so an omitted mode means the Default Mode.
   const resolveMode = (a: Account | null, name: string | undefined) => (name && MODES[name]) || a?.default_mode || ("normal" as Mode)
-  const game = (m: Mode) => (m === "normal" ? undefined : m.lucky)
+  const game = (m: Mode) => m === "normal" ? undefined : m.lucky
 
   const tools = (accountId: string, text: string, turn: Turn) => ({
     search_vouchers: handle(AGENT_TOOLS.search_vouchers, ({ query }) =>
@@ -441,7 +441,7 @@ export const makeAgent = (deps: {
             ...(useBy ? { useBy } : {})
           }
         }) }
-        const normal = cards.flatMap((c, i) => (modes[i] !== "normal" && quotes[i]!.mode === "normal" ? [`${vouchers[i]!.name} ${c.value}`] : []))
+        const normal = cards.flatMap((c, i) => modes[i] !== "normal" && quotes[i]!.mode === "normal" ? [`${vouchers[i]!.name} ${c.value}`] : [])
         return {
           shown: `Under your reply the customer sees ${cards.length === 1 ? "the exact card" : "every card"}, mode, price and use-by date, and one Buy button. So reply with one short line and no prices, like: Here ${cards.length === 1 ? "it is" : "they are"}, tap Buy when you're ready.`,
           // The Buy line says it too; the model's words keep the reply from promising a Draw.

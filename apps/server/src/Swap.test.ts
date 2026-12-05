@@ -143,7 +143,7 @@ const raw = (w: World, key: PublicKey): RawAccount | undefined => {
   const a = w.svm.getAccount(address(key.toBase58()))
   return a.exists ? { owner: new PublicKey(a.programAddress), lamports: BigInt(a.lamports), data: Buffer.from(a.data) } : undefined
 }
-const amountAt = (a: RawAccount | undefined, offset: number) => (a ? a.data.readBigUInt64LE(offset) : 0n)
+const amountAt = (a: RawAccount | undefined, offset: number) => a ? a.data.readBigUInt64LE(offset) : 0n
 const withAmount = (a: RawAccount, offset: number, amount: bigint): RawAccount => {
   const data = Buffer.from(a.data)
   data.writeBigUInt64LE(amount, offset)
@@ -231,14 +231,14 @@ const fake = (o: {
         const after = s.after?.(c, w) ?? {}
         return {
           error: undefined, logs: [], inner: [], returnData: undefined, units: 1,
-          accounts: watch.map((k) => (k.toBase58() in after ? after[k.toBase58()] ?? undefined : outcome(k)))
+          accounts: watch.map((k) => k.toBase58() in after ? after[k.toBase58()] ?? undefined : outcome(k))
         }
       })
   })
   const reply = (res: ServerResponse, status: number, body: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body))
   const node = createServer((req, res) => {
     let body = ""
-    req.on("data", (x) => (body += x)).on("end", () => {
+    req.on("data", (x) => body += x).on("end", () => {
       const url = new URL(req.url ?? "/", "http://fake")
       if (url.pathname === "/price/v3") return calls.push({ to: "price" }), reply(res, 200, { [ORE.mint]: { usdPrice: 70 } })
       if (url.pathname === "/swap/v1/quote") {

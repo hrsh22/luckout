@@ -238,7 +238,7 @@ const card = (over: Partial<Pending> = {}): Pending => ({
 })
 
 const expired = "This offer expired. Ask again."
-const refusal = (tap: { held: unknown } | { refused: string; consumed: boolean }) => ("refused" in tap ? tap.refused : undefined)
+const refusal = (tap: { held: unknown } | { refused: string; consumed: boolean }) => "refused" in tap ? tap.refused : undefined
 
 test("a button works once, only for the Telegram user it was made for, for 10 minutes, while they're still linked to that account", () => {
   const offers = makeOffers()

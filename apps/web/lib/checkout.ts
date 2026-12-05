@@ -42,7 +42,7 @@ export const useCartQuote = (units: ReadonlyArray<Unit>, active = true) => {
   const items = units.map(({ line }): CartItem => ({ voucherId: line.voucherId, value: line.value, mode: line.mode }))
   const result = useAtomValue(orIdle(items.length > 0 && (active ? liveCartQuote(items) : cartQuote(items))))
   const q = dataOf(result)
-  const quotes = useMemo(() => (q && q.length === units.length ? luckyCheckout(q.map(playable), min) : undefined), [q, units.length, min])
+  const quotes = useMemo(() => q && q.length === units.length ? luckyCheckout(q.map(playable), min) : undefined, [q, units.length, min])
   return { result, quotes }
 }
 

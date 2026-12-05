@@ -135,7 +135,7 @@ export class Chain extends Context.Service<Chain, {
             (chunk) => rpc("accounts", () => conn.getMultipleAccountsInfo([...chunk])),
             { concurrency: 4 }
           ).pipe(Effect.map((pages) =>
-            pages.flat().map((a) => (a ? { owner: a.owner, lamports: BigInt(a.lamports), data: Buffer.from(a.data) } : undefined))
+            pages.flat().map((a) => a ? { owner: a.owner, lamports: BigInt(a.lamports), data: Buffer.from(a.data) } : undefined)
           )),
         // The *AndContext calls: the plain ones wrap a failure in a new Error and drop its cause.
         blockhash: rpc("blockhash", () => conn.getLatestBlockhashAndContext("confirmed").then((r) => r.value)),
@@ -407,15 +407,15 @@ export class Solana extends Context.Service<Solana, {
 
       const account = (key: PublicKey) => chain.accounts([key]).pipe(Effect.map((a) => a[0]))
       const decoded = <T>(name: "Config" | "Customer" | "Checkout" | "Randomness" | "Verifier", key: PublicKey) =>
-        account(key).pipe(Effect.map((a) => (a && a.owner.equals(program.id) && a.data.length > 0 ? decodeAccount<T>(name, a.data) : undefined)))
+        account(key).pipe(Effect.map((a) => a && a.owner.equals(program.id) && a.data.length > 0 ? decodeAccount<T>(name, a.data) : undefined))
 
       const config = decoded<ProgramConfig>("Config", program.config).pipe(
-        Effect.flatMap((c) => (c ? Effect.succeed(c) : Effect.fail(new SolanaUnavailable({ message: `the program at ${program.id.toBase58()} isn't initialized` }))))
+        Effect.flatMap((c) => c ? Effect.succeed(c) : Effect.fail(new SolanaUnavailable({ message: `the program at ${program.id.toBase58()} isn't initialized` })))
       )
 
       let kept: { readonly config: ProgramConfig; readonly at: number } | undefined
       const keep = Effect.tap(config, (c) => Effect.map(Clock.currentTimeMillis, (at) => void (kept = { config: c, at })))
-      const recentConfig = Effect.flatMap(Clock.currentTimeMillis, (now) => (kept && now - kept.at < RECENT_CONFIG_MS ? Effect.succeed(kept.config) : keep))
+      const recentConfig = Effect.flatMap(Clock.currentTimeMillis, (now) => kept && now - kept.at < RECENT_CONFIG_MS ? Effect.succeed(kept.config) : keep)
       // ponytail: one RPC read every 15 s whatever the traffic (about 5,800 a day). It also keeps a connection to the RPC
       // open (web3.js drops one idle for 19 s), so a quiet server's next read doesn't wait on a new TCP and TLS handshake.
       yield* keep.pipe(Effect.ignore, Effect.repeat(Schedule.spaced("15 seconds")), Effect.forkScoped)
@@ -525,7 +525,7 @@ export class Solana extends Context.Service<Solana, {
         cosigned.set(account, n + 1)
         return true
       }
-      const cosignsToday = Effect.sync(() => (today === Math.floor(Date.now() / 86_400_000) ? [...cosigned] : []))
+      const cosignsToday = Effect.sync(() => today === Math.floor(Date.now() / 86_400_000) ? [...cosigned] : [])
 
       // Legacy and v0 alike: the message's bytes are what the token binds and what every signature signs.
       const cosign: Solana["Service"]["cosign"] = (transaction, token, account) =>
@@ -541,7 +541,7 @@ export class Solana extends Context.Service<Solana, {
           if (given.length !== expected.length || !timingSafeEqual(given, expected)) return yield* new NotOurs({ message: "That transaction isn't the one we prepared" })
           // Every signature but ours must be there and valid: we pay only for what its customer signed.
           const signers = tx.message.staticAccountKeys.slice(0, tx.message.header.numRequiredSignatures)
-          const others = signers.flatMap((key, i) => (key.equals(payer.publicKey) ? [] : [{ key, signature: tx.signatures[i]! }]))
+          const others = signers.flatMap((key, i) => key.equals(payer.publicKey) ? [] : [{ key, signature: tx.signatures[i]! }])
           if (others.length === 0 || others.some((s) => !signedBy(s.key, message, s.signature))) {
             return yield* new NotOurs({ message: "That transaction isn't signed by its customer" })
           }

@@ -89,7 +89,7 @@ export const mutate = <A, E>(keys: Reactivity.KeysInput, f: (c: Client) => Effec
 export const invalidate = (keys: Reactivity.KeysInput) => runtime.runPromise(Reactivity.invalidate(keys))
 
 /** What failed in an atom's result, its endpoint's error or a defect, for `errorMessage`; undefined unless it failed. */
-export const failure = <A, E>(r: AsyncResult.AsyncResult<A, E>): unknown => (r._tag === "Failure" ? Cause.squash(r.cause) : undefined)
+export const failure = <A, E>(r: AsyncResult.AsyncResult<A, E>): unknown => r._tag === "Failure" ? Cause.squash(r.cause) : undefined
 
 // Wallets say "User closed the window…", "User rejected…" and so on when the customer backs out.
 const BACKED_OUT = /user (closed|rejected|denied|cancel)|rejected by (the )?user|cancell?ed by (the )?user|closed the window/i

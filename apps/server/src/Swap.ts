@@ -162,7 +162,7 @@ export const swapInstructions = (program: Program, j: Pick<JupiterInstructions, 
 ]
 
 type Account = RawAccount | undefined
-const tokenAccount = (a: Account) => (a && a.data.length >= AccountLayout.span ? AccountLayout.decode(Uint8Array.from(a.data).subarray(0, AccountLayout.span)) : undefined)
+const tokenAccount = (a: Account) => a && a.data.length >= AccountLayout.span ? AccountLayout.decode(Uint8Array.from(a.data).subarray(0, AccountLayout.span)) : undefined
 /** A token account's balance (base units), or 0 when it doesn't exist. */
 const tokenBalance = (a: Account) => tokenAccount(a)?.amount ?? 0n
 /** Who besides the owner may move a token account's balance or close it: a delegate, a close authority. */
@@ -306,7 +306,7 @@ export class Swap extends Context.Service<Swap, {
             )
           ),
         // Short: the price is also what a swap is checked against. A failure isn't kept: the next ask tries again.
-        { capacity: 1, timeToLive: (exit) => (Exit.isSuccess(exit) ? "15 seconds" : "1 second") }
+        { capacity: 1, timeToLive: (exit) => Exit.isSuccess(exit) ? "15 seconds" : "1 second" }
       )
       const priceOf = (t: SwapToken) =>
         Cache.get(prices, "all").pipe(patiently, Effect.flatMap((p) => {
@@ -402,7 +402,7 @@ export class Swap extends Context.Service<Swap, {
           .filter((k) => !watched.some((w) => w.toBase58() === k))
           .map((k) => new PublicKey(k))
         const found = handed.length === 0 ? [] : yield* onChain("swap accounts", solana.accounts(handed))
-        const others = handed.flatMap((key, i) => (heldBy(found[i], o.wallet) ? [{ key, before: found[i] }] : []))
+        const others = handed.flatMap((key, i) => heldBy(found[i], o.wallet) ? [{ key, before: found[i] }] : [])
 
         const tableKeys = built.addressLookupTableAddresses.map((a) => new PublicKey(a))
         const tables = tableKeys.length === 0 ? [] : yield* onChain("lookup tables", solana.accounts(tableKeys))
@@ -410,7 +410,7 @@ export class Swap extends Context.Service<Swap, {
         const lookupTables = tables.map((t, i) => new AddressLookupTableAccount({ key: tableKeys[i]!, state: AddressLookupTableAccount.deserialize(t!.data) }))
         const tooBig = fail("Jupiter's route is too big for one transaction. Nothing was sent: try a smaller amount.")
         const prepared = yield* solana.prepare(swapInstructions(program, jupiter, o.wallet, usdc), o.wallet, { units: unitsFor(jupiter.budget), lookupTables }).pipe(
-          Effect.catch((e) => (/too big/.test(e.message) ? Effect.fail(tooBig) : onChain("prepare", Effect.fail(e))))
+          Effect.catch((e) => /too big/.test(e.message) ? Effect.fail(tooBig) : onChain("prepare", Effect.fail(e)))
         )
         // Signatures included: compiling only checks the message.
         if (Buffer.from(prepared.transaction, "base64").length > PACKET_DATA_SIZE) return yield* tooBig
@@ -485,7 +485,7 @@ export class Swap extends Context.Service<Swap, {
         Option.isNone(key) || !isWallet(walletText)
           ? Effect.succeed([])
           : solana.accounts(SWAP_TOKENS.map((t) => getAssociatedTokenAddressSync(new PublicKey(t.mint), new PublicKey(walletText)))).pipe(
-            Effect.map((accounts) => SWAP_TOKENS.flatMap((token, i) => (tokenBalance(accounts[i]) > 0n ? [{ token, amount: tokenBalance(accounts[i]) }] : []))),
+            Effect.map((accounts) => SWAP_TOKENS.flatMap((token, i) => tokenBalance(accounts[i]) > 0n ? [{ token, amount: tokenBalance(accounts[i]) }] : [])),
             Effect.orElseSucceed(() => [])
           )
 

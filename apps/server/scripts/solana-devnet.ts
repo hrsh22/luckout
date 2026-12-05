@@ -47,9 +47,9 @@ const u8 = (n: number) => Buffer.from([n])
 const u32 = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b }
 const u64 = (n: bigint) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(n); return b }
 const vec = (items: Buffer[]) => Buffer.concat([u32(items.length), ...items])
-const option = (b?: Buffer) => (b ? Buffer.concat([u8(1), b]) : u8(0))
+const option = (b?: Buffer) => b ? Buffer.concat([u8(1), b]) : u8(0)
 type Mode = "normal" | { lucky: number }
-const mode = (m: Mode) => (m === "normal" ? u8(0) : Buffer.concat([u8(1), u32(m.lucky)]))
+const mode = (m: Mode) => m === "normal" ? u8(0) : Buffer.concat([u8(1), u32(m.lucky)])
 
 /** Builds an instruction from the IDL: accounts by name, a missing optional one as the program id. */
 function ix(name: string, accounts: Record<string, PublicKey | undefined>, args: Buffer = Buffer.alloc(0)): TransactionInstruction {

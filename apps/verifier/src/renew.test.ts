@@ -18,7 +18,7 @@ const memoryKv = () => {
     },
     put: async (key, value, o) => void m.set(key, { value, until: o?.expirationTtl ? Date.now() + skew + o.expirationTtl * 1000 : Infinity }),
     later: (ms) => void (skew += ms),
-    client: () => (m.has("bitrefill-client") ? JSON.parse(m.get("bitrefill-client")!.value) : undefined)
+    client: () => m.has("bitrefill-client") ? JSON.parse(m.get("bitrefill-client")!.value) : undefined
   }
   return kv
 }

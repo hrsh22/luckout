@@ -267,7 +267,7 @@ const world = (opts: {
           : Effect.succeed(new Voucher({ id: voucherId, name: "Card", countryCode: "US", currency: "USD", packages: [{ value: "10", priceMicroUsdc: price }] }))
       }),
     order: (cart, buyer) =>
-      Effect.suspend(() => (bitrefillDown === "order" ? Effect.fail(new BitrefillUnavailable({ message: "Bitrefill is rate limiting us" })) : Effect.void)).pipe(
+      Effect.suspend(() => bitrefillDown === "order" ? Effect.fail(new BitrefillUnavailable({ message: "Bitrefill is rate limiting us" })) : Effect.void).pipe(
         Effect.andThen(Effect.sync((): Order => {
           calls.push(!opts.guest ? "order" : buyer && "token" in buyer ? `order:token:${buyer.token}` : `order:${buyer?.email}`)
           ordered.push(cart.length)
@@ -337,7 +337,7 @@ const world = (opts: {
     })))
   )
   /** What the customer confirms: the price, or a Lucky Buy on all of it. */
-  const maxPrice = (m: Mode) => (m === "normal" ? price : price + Math.ceil(price * PREMIUM_BPS[m.lucky]! / 10_000))
+  const maxPrice = (m: Mode) => m === "normal" ? price : price + Math.ceil(price * PREMIUM_BPS[m.lucky]! / 10_000)
   const buy = (key: string = crypto.randomUUID(), who = alice.id) =>
     Purchases.use((s) => s.create(who, new NewPurchase({ voucherId, value: "10", mode, maxPrice: maxPrice(mode), idempotencyKey: key })))
   /** A Cart of `keys.length` of the card, all in one request. */

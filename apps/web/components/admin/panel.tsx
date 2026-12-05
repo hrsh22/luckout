@@ -268,7 +268,7 @@ function Dashboard({ o }: { o: AdminOverview }) {
         title="Change the operator"
         description="Then set SOLANA_OPERATOR_SECRET_KEY on the server right away: nothing is admitted or settled until you do."
         label="New operator's address"
-        problem={(v) => (v === o.program.owner || v === o.program.pendingOwner ? "The owner can't be the operator" : v === o.program.operator ? "That's the operator now" : undefined)}
+        problem={(v) => v === o.program.owner || v === o.program.pendingOwner ? "The owner can't be the operator" : v === o.program.operator ? "That's the operator now" : undefined}
         save={(v) => `Make ${shortAccount(v)} the operator`}
         onSave={(v) => owner.sign({ _tag: "set_operator", operator: v }, "Changing the operator", `${shortAccount(v)} is the operator now`)}
       />
@@ -289,7 +289,7 @@ function Dashboard({ o }: { o: AdminOverview }) {
         title={o.program.guardian ? "Change the guardian" : "Name a guardian"}
         description="Can only pause; only the owner resumes. Keep its key off the server."
         label="Guardian's address"
-        problem={(v) => (v === o.program.guardian ? "That's the guardian now" : undefined)}
+        problem={(v) => v === o.program.guardian ? "That's the guardian now" : undefined}
         save={(v) => `Make ${shortAccount(v)} the guardian`}
         onSave={(v) => owner.sign({ _tag: "set_guardian", guardian: v }, "Naming the guardian", `${shortAccount(v)} can pause the program now`)}
       />
@@ -300,7 +300,7 @@ function Dashboard({ o }: { o: AdminOverview }) {
         title={o.program.verifier ? "Change the verifier" : "Name a verifier"}
         description="It must also sign every settle that repays the Pay Wallet, and every advance. Set it up on Cloudflare first (deploy/README.md)."
         label="Verifier's address"
-        problem={(v) => (v === o.program.verifier ? "That's the verifier now" : undefined)}
+        problem={(v) => v === o.program.verifier ? "That's the verifier now" : undefined}
         save={(v) => `Make ${shortAccount(v)} the verifier`}
         onSave={(v) => owner.sign({ _tag: "set_verifier", verifier: v }, "Naming the verifier", `${shortAccount(v)} co-signs repayments now`)}
       />
@@ -312,7 +312,7 @@ function Dashboard({ o }: { o: AdminOverview }) {
         title="Transfer ownership"
         description="Nothing changes until the new owner accepts here from its own wallet."
         label="New owner's address"
-        problem={(v) => (v === o.program.owner ? "That's the owner now" : v === o.program.operator ? "The operator can't own the program" : undefined)}
+        problem={(v) => v === o.program.owner ? "That's the owner now" : v === o.program.operator ? "The operator can't own the program" : undefined}
         save={(v) => `Propose ${shortAccount(v)}`}
         onSave={(v) => owner.sign({ _tag: "propose_owner", newOwner: v }, `Proposing ${shortAccount(v)}`, `${shortAccount(v)} can now accept ownership`)}
       />
@@ -352,7 +352,7 @@ function KeyTile({ k }: { k: AdminOverview["keys"][number] }) {
   const low = balance < line
   // The bar is full at four times the alert line, so the line sits at a quarter.
   const fill = line > 0n ? Number((balance * 1000n) / (line * 4n)) / 1000 : 1
-  const show = (v: string) => (k.role === "feePayer" ? `${sol(v)} SOL` : usd(v))
+  const show = (v: string) => k.role === "feePayer" ? `${sol(v)} SOL` : usd(v)
   return (
     <div className="card flex flex-col p-6">
       <div className="flex items-center justify-between gap-3">

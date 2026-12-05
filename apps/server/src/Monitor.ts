@@ -95,7 +95,7 @@ export const receiptOf = (
   if (usdc.some((t) => t.account.equals(accounts.vault) && t.change < 0n)) return undefined
   const amount = usdc.find((t) => t.account.equals(accounts.payWallet))?.change ?? 0n
   if (amount <= 0n) return undefined
-  const from = usdc.filter((t) => t.change < 0n).sort((a, b) => (a.change < b.change ? -1 : 1))[0]
+  const from = usdc.filter((t) => t.change < 0n).sort((a, b) => a.change < b.change ? -1 : 1)[0]
   return { amount, sender: from?.owner?.toBase58(), time: ran.time }
 }
 
@@ -300,7 +300,7 @@ export const Monitor = Layer.effectDiscard(
     const cosigns = Effect.gen(function*() {
       const today = yield* solana.cosignsToday
       const total = today.reduce((sum, [, n]) => sum + n, 0)
-      const [busiest, most] = today.reduce<readonly [string, number]>((a, b) => (b[1] > a[1] ? b : a), ["", 0])
+      const [busiest, most] = today.reduce<readonly [string, number]>((a, b) => b[1] > a[1] ? b : a, ["", 0])
       yield* low(
         "cosigns",
         total >= COSIGN_ALERT,

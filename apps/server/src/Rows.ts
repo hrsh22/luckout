@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 
 /** Objects (signed transactions, quotes) are stored as JSON; dates and scalars as they are. */
-export const json = (v: unknown) => (v === null || typeof v !== "object" || v instanceof Date ? v : JSON.stringify(v))
+export const json = (v: unknown) => v === null || typeof v !== "object" || v instanceof Date ? v : JSON.stringify(v)
 
 /**
  * Row plumbing for the step machines: checkouts and their cards (purchases). A row moves on from the step it was

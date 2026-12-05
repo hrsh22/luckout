@@ -52,7 +52,7 @@ export const accountOf = (c: Customer | undefined): Account | null =>
     }
     : null
 
-const programMode = (m: Mode) => (m === "normal" ? { kind: "Normal" } : { kind: "Lucky", fields: [m.lucky] })
+const programMode = (m: Mode) => m === "normal" ? { kind: "Normal" } : { kind: "Lucky", fields: [m.lucky] }
 
 export interface DepositStatus {
   /** The customer's Deposit Address: their Privy wallet. */

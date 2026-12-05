@@ -8,7 +8,7 @@ export const debit = (p: Purchase) => p.maxPrice ?? p.referencePrice
 export const cardName = (p: Purchase) => `${p.voucherName} ${p.currency ? `${p.value} ${p.currency}` : p.value}`
 
 /** Of a failed card's refund, what's still on its way from the Pay Wallet (ADR-0016); 0 once it's all back. */
-export const refundLeft = (p: Purchase) => (p.status === "failed" && p.refund && !p.refund.paidAt ? p.refund.amount : 0)
+export const refundLeft = (p: Purchase) => p.status === "failed" && p.refund && !p.refund.paidAt ? p.refund.amount : 0
 
 /** Where a failed card's money is now, in a sentence. */
 const refundText = (p: Purchase) => {
@@ -17,7 +17,7 @@ const refundText = (p: Purchase) => {
 }
 
 /** Where a page of the Activity was last seen, for the Wallet or Purchases. Purchases starts from the Wallet's. */
-export const seenFor = (page: ActivityPage, part: SeenPart) => (part === "purchases" ? page.purchasesSeenAt ?? page.seenAt : page.seenAt)
+export const seenFor = (page: ActivityPage, part: SeenPart) => part === "purchases" ? page.purchasesSeenAt ?? page.seenAt : page.seenAt
 
 /**
  * What changed after `seenAt`, a line each, newest first: only what happened without the customer, never what they

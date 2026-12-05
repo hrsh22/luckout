@@ -254,7 +254,7 @@ export interface Checkout {
 export const refundLeft = (co: Checkout, delivered: ReadonlyArray<number>, failed: ReadonlyArray<number>) => {
   const owed = delivered.reduce((s, i) => s + co.cards[i]!.reference_price, 0n)
   const left = co.advanced > owed ? co.advanced - owed : 0n
-  const backed = co.cards.reduce((s, c, i) => (c.status.kind === "Pending" && !delivered.includes(i) && !failed.includes(i) ? s + c.reference_price : s), 0n)
+  const backed = co.cards.reduce((s, c, i) => c.status.kind === "Pending" && !delivered.includes(i) && !failed.includes(i) ? s + c.reference_price : s, 0n)
   return left > backed ? left - backed : 0n
 }
 

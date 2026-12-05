@@ -152,7 +152,7 @@ export class OneClick extends Context.Service<OneClick, {
           return yield* HttpClientResponse.schemaBodyJson(schema)(res)
         })
       const wrap = <A, E, R>(e: Effect.Effect<A, E, R>) =>
-        e.pipe(Effect.mapError((err) => (err instanceof OneClickUnavailable ? err : fail(`1Click unavailable: ${err}`))))
+        e.pipe(Effect.mapError((err) => err instanceof OneClickUnavailable ? err : fail(`1Click unavailable: ${err}`)))
 
       const tokenCache = yield* Cache.make({
         lookup: (_: "all") => wrap(http.get("/tokens").pipe(Effect.flatMap(read(Schema.Array(Token))))),

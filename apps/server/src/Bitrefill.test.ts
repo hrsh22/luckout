@@ -681,7 +681,7 @@ test("each card's code is matched to its own order: by product and amount, in ca
     () => toolResult({ invoice_status: "complete", orders: [order("amazon-fresh-india", "50", "AMZ"), order("swiggy-money-india", "50", "SW1"), order("swiggy-money-india", "50", undefined, "refunded")] }),
     () => run((b) => Effect.map(b.delivery("inv-1", "token-1", cards), (r) => r.cards), guestEnv)
   )
-  assert.deepEqual(found.map((d) => (d._tag === "Delivered" ? d.redemption.code : d._tag)), ["SW1", "AMZ", "Failed"])
+  assert.deepEqual(found.map((d) => d._tag === "Delivered" ? d.redemption.code : d._tag), ["SW1", "AMZ", "Failed"])
   // An order that names no product (REST) is taken by its place.
   const rest: Array<{ readonly n: number; readonly product?: undefined }> = [{ n: 1 }, { n: 2 }, { n: 3 }]
   assert.deepEqual(matchOrders(cards, rest).map((o) => o?.n), [1, 2, 3])
@@ -709,7 +709,7 @@ test("an order whose Redemption Data is null doesn't hold up the codes of the re
       }),
     () => run((b) => Effect.map(b.delivery("inv-1", "token-1", cards), (r) => r.cards), guestEnv)
   )
-  assert.deepEqual(found.map((d) => (d._tag === "Delivered" ? d.redemption.code : d._tag)), ["AMZ", "Failed", "NFX"])
+  assert.deepEqual(found.map((d) => d._tag === "Delivered" ? d.redemption.code : d._tag), ["AMZ", "Failed", "NFX"])
 })
 
 test("an invoice's lookup is read for its times, the payment Bitrefill saw, and each order's state, refund and recipient", async () => {

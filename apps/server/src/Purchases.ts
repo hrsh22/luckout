@@ -182,7 +182,7 @@ interface QuoteView {
 const luckyCheckout = (quotes: ReadonlyArray<QuoteView>, min: number): Array<QuoteView> => {
   const plays = quotes.reduce((s, q) => s + (q.mode === "normal" ? 0 : Number(q.lucky_amount)), 0)
   if (plays === 0 || plays >= min) return [...quotes]
-  return quotes.map((q) => (q.mode === "normal" ? q : { mode: "normal", reference_price: q.reference_price, lucky_amount: "0", max_price: q.reference_price, belowMin: true }))
+  return quotes.map((q) => q.mode === "normal" ? q : { mode: "normal", reference_price: q.reference_price, lucky_amount: "0", max_price: q.reference_price, belowMin: true })
 }
 
 /** Thrown on to stop a run; the reconciler picks the checkout up again later. */
@@ -347,8 +347,8 @@ const cardsOf = (cards: ReadonlyArray<Row>): Array<Card> =>
 const chainDraw = (c: ChainCard) =>
   c.mode.kind === "Lucky" ? { game_version: c.mode.fields[0], final_price: String(c.max_price - c.cashback), cashback: String(c.cashback) } : null
 
-const toProgramMode = (m: Mode): ProgramMode => (m === "normal" ? { kind: "Normal" } : { kind: "Lucky", fields: [m.lucky] })
-const fromProgramMode = (m: ProgramMode): Mode => (m.kind === "Normal" ? "normal" : { lucky: m.fields[0] })
+const toProgramMode = (m: Mode): ProgramMode => m === "normal" ? { kind: "Normal" } : { kind: "Lucky", fields: [m.lucky] }
+const fromProgramMode = (m: ProgramMode): Mode => m.kind === "Normal" ? "normal" : { lucky: m.fields[0] }
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex")
 /**
  * A Draw Proof as kept with its card: the program's record, its request (the Randomness account and the VRF input), and
@@ -482,7 +482,7 @@ export class Purchases extends Context.Service<Purchases, {
       const emailOf = (accountId: string) =>
         sql<{ email: string; email_key: string }>`SELECT email, email_key FROM checkout_emails WHERE account_id = ${accountId}`.pipe(
           Effect.orDie,
-          Effect.map(([r]) => (r ? { email: String(unseal(`email:${accountId}`, r.email)), key: r.email_key } : undefined))
+          Effect.map(([r]) => r ? { email: String(unseal(`email:${accountId}`, r.email)), key: r.email_key } : undefined)
         )
       // A customer who connected their own Bitrefill account needs no email: their cards are bought on it.
       const checkoutEmail = (accountId: string) =>
@@ -563,7 +563,7 @@ export class Purchases extends Context.Service<Purchases, {
       /** The verifier's account and signature on a `settle` or an `advance`, and the state it checks, while the program names one. */
       const verifierAccounts = (key: PublicKey | undefined, binding: PublicKey) =>
         key ? { verifier: program.verifier, verifier_signer: key, verifier_binding: binding } : {}
-      const cosignerFor = (key: PublicKey | undefined, co: CheckoutRow) => (key ? { cosign: verifier.cosigner(key, invoiceOf(co)) } : {})
+      const cosignerFor = (key: PublicKey | undefined, co: CheckoutRow) => key ? { cosign: verifier.cosigner(key, invoiceOf(co)) } : {}
 
       /** Sends (or resumes) one operator transaction whose signed bytes live in the checkout's `column`. */
       const submit = <C = never>(
@@ -797,7 +797,7 @@ export class Purchases extends Context.Service<Purchases, {
             sql`UPDATE checkouts SET bitrefill_said = array_append(bitrefill_said, ${what})
                 WHERE id = ${co.id} AND NOT (${what} = ANY(bitrefill_said)) RETURNING id`.pipe(
               Effect.orDie,
-              Effect.flatMap((r) => (r.length > 0 ? alerts.admin(text) : Effect.void))
+              Effect.flatMap((r) => r.length > 0 ? alerts.admin(text) : Effect.void)
             )
           const what = `checkout ${co.id}: invoice ${co.invoice_id}`
           const paid = co.pay_tx?.signature
@@ -1055,7 +1055,7 @@ export class Purchases extends Context.Service<Purchases, {
               // Each card keeps the order it was delivered from, and is asked about with it, so it takes that order again
               // however Bitrefill lists them (matchOrders). Should a card still come back with an order another card of
               // the checkout holds, it waits as still on its way: a code never goes to two cards. Its own it may always take.
-              const holder = new Map(invoiced.flatMap((c) => (c.order_id ? [[c.order_id, c.id] as const] : [])))
+              const holder = new Map(invoiced.flatMap((c) => c.order_id ? [[c.order_id, c.id] as const] : []))
               const misplaced: Array<string> = []
               for (const [i, c] of invoiced.entries()) {
                 const d = found[i]!
@@ -1533,7 +1533,7 @@ export class Purchases extends Context.Service<Purchases, {
         const priced = yield* Effect.forEach(inputs, (input) =>
           price(input.voucherId, input.value, true).pipe(
             // A busy minute spent no lookup and says nothing about the card, so it isn't counted as a miss.
-            Effect.tapError((e) => (e._tag === "BitrefillUnavailable" && !e.message.startsWith("Prices are busy") ? missed(accountId) : Effect.void)),
+            Effect.tapError((e) => e._tag === "BitrefillUnavailable" && !e.message.startsWith("Prices are busy") ? missed(accountId) : Effect.void),
             // Test cards are free on Bitrefill; real ones are paid from our credit (ADR-0009).
             Effect.map(({ voucher, referencePrice }) => ({ input, voucher, referencePrice, real: !voucher.id.startsWith("test-") }))
           ))
@@ -1579,7 +1579,7 @@ export class Purchases extends Context.Service<Purchases, {
         const quotes = yield* contractQuotes(priced.map((p, i) => ({ referencePrice: p.referencePrice, mode: resolved[i]!, luckyAmount: confirmedLucky[i] })))
         // Lucky cards playing less than the smallest Lucky Checkout together are bought at Normal, as their quote says,
         // rather than sent for the program to refuse: never a premium that can't play.
-        const requested = priced.map(({ input }, i): Mode | undefined => (quotes[i]!.belowMin ? "normal" : input.mode))
+        const requested = priced.map(({ input }, i): Mode | undefined => quotes[i]!.belowMin ? "normal" : input.mode)
         const modes = requested.map((m) => m ?? fromProgramMode(account.default_mode))
         // A refusal after signing costs the operator gas and counts against the customer (MAX_RECENT_REFUSALS), so a
         // price that rose since they confirmed is refused here, before anything is signed; one that fell buys at today's.
@@ -1616,7 +1616,7 @@ export class Purchases extends Context.Service<Purchases, {
         const spent = Number(account.day) === Math.floor(Date.now() / DAY_MS) ? Number(account.spent_today) : 0
         if (spent + debitTotal > Number(account.daily_limit)) return yield* invalid("Over the daily spending limit")
         // The Lucky Amount each card is accepted under: the customer's, or (an older client) the contract's quote now.
-        const luckyAmounts = requested.map((m, i) => (typeof m !== "object" ? null : confirmedLucky[i] ?? Number(quotes[i]!.lucky_amount)))
+        const luckyAmounts = requested.map((m, i) => typeof m !== "object" ? null : confirmedLucky[i] ?? Number(quotes[i]!.lucky_amount))
         // Deciding "go or wait" and recording it happen under one lock, so two checkouts can never both count on the
         // same money.
         const placed = yield* floatGuard((room) =>
@@ -1721,7 +1721,7 @@ export class Purchases extends Context.Service<Purchases, {
       const get = (accountId: string, id: string) =>
         !isPurchaseId(id) ? Effect.fail(new NotFound()) : sql<Row>`SELECT * FROM purchases WHERE id = ${id} AND account_id = ${accountId}`.pipe(
           Effect.orDie,
-          Effect.flatMap((r) => (r[0] ? Effect.succeed(view(r[0])) : Effect.fail(new NotFound())))
+          Effect.flatMap((r) => r[0] ? Effect.succeed(view(r[0])) : Effect.fail(new NotFound()))
         )
 
       // Cards and cashback come from purchases, deposits and withdrawals from balance_moves; Postgres orders them all,
@@ -1852,7 +1852,7 @@ export class Purchases extends Context.Service<Purchases, {
         RETURNING id, attempts`.pipe(
         Effect.orDie,
         Effect.flatMap((rows) =>
-          Effect.forEach(rows, (r) => (r.attempts > MAX_ATTEMPTS ? giveUp(r.id) : advance(r.id, true)), { discard: true, concurrency: 4 })
+          Effect.forEach(rows, (r) => r.attempts > MAX_ATTEMPTS ? giveUp(r.id) : advance(r.id, true), { discard: true, concurrency: 4 })
         ),
         // Notices Telegram didn't take, sent again for up to a day; claimed first, so one is never sent twice at once.
         Effect.andThen(
@@ -1939,7 +1939,7 @@ export class Purchases extends Context.Service<Purchases, {
           WHERE voucher_id = ${voucherId} AND use_by IS NOT NULL AND created_at > now() - interval '60 days'
           ORDER BY created_at DESC LIMIT 1`.pipe(
           Effect.orDie,
-          Effect.map(([r]) => (r ? new Date(r.use_by).toISOString() : undefined))
+          Effect.map(([r]) => r ? new Date(r.use_by).toISOString() : undefined)
         )
 
       return Purchases.of({

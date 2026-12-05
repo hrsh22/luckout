@@ -19,7 +19,7 @@ export const usdDown = (micro: number | string) => fmt.format(Math.floor(Number(
  * A Draw's Cashback (above zero) as its label: whole cents rounded down, so never more than was credited, and one
  * under a cent said as such rather than a gold "$0.00 back".
  */
-export const backText = (micro: number) => (micro < 10_000 ? "Under $0.01 back" : `${usdDown(micro)} back`)
+export const backText = (micro: number) => micro < 10_000 ? "Under $0.01 back" : `${usdDown(micro)} back`
 
 /** micro-USDC (never negative) → whole cents, rounded down, in integers only. */
 const centsDown = (micro: number) => (micro - (micro % 10_000)) / 10_000

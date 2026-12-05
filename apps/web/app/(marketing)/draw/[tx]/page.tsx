@@ -26,7 +26,7 @@ const named = async (searchParams: Props["searchParams"]) => {
 const load = cache(async (tx: string, checkout: string | undefined, card: number | undefined) => {
   if (!SIGNATURE.test(tx)) notFound()
   // No such transaction, Draw or card is a 404; Solana not answering keeps the page, with its words.
-  const proof = await loadProof(tx).catch((e: unknown) => (e instanceof NotOnChain ? notFound() : { error: errorMessage(e) }))
+  const proof = await loadProof(tx).catch((e: unknown) => e instanceof NotOnChain ? notFound() : { error: errorMessage(e) })
   if ("error" in proof) return proof
   const draw = pickDraw(proof, checkout, card)
   return draw ? { proof, draw } : notFound()

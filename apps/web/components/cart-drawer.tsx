@@ -28,7 +28,7 @@ export function CartDrawer() {
   // In cents that add up to what you pay.
   const shown = quotes ? cartCents(priced.map((l) => ({ total: l.total ?? 0, count: l.line.keys.length }))) : undefined
   return (
-    <Dialog.Root open={open} onOpenChange={(o) => (o ? openCart() : closeCart())}>
+    <Dialog.Root open={open} onOpenChange={(o) => o ? openCart() : closeCart()}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-40 bg-ink/35 backdrop-blur-[6px] transition-opacity duration-200 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
         <Dialog.Popup className="fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-[2rem] bg-white shadow-pop outline-none transition-[translate] duration-300 ease-[cubic-bezier(.2,.9,.25,1)] data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full sm:inset-y-3 sm:right-3 sm:left-auto sm:max-h-none sm:w-[420px] sm:rounded-[2rem] sm:data-[ending-style]:translate-x-[110%] sm:data-[ending-style]:translate-y-0 sm:data-[starting-style]:translate-x-[110%] sm:data-[starting-style]:translate-y-0">

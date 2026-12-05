@@ -211,8 +211,8 @@ export const CatalogHandlers = HttpApiBuilder.group(Api, "catalog", (handlers) =
           return new PopularCards({ ...(country ? { country } : {}), items })
         }),
       voucher: ({ params }) =>
-        quiet(Effect.zipWith(bitrefill.voucher(params.id, { page: true }), purchases.useBy(params.id), (v, useBy) => (useBy ? new Voucher({ ...v, useBy }) : v))).pipe(
-          Effect.mapError((e) => (e.message === NO_SUCH_VOUCHER ? new NotFound() : e))
+        quiet(Effect.zipWith(bitrefill.voucher(params.id, { page: true }), purchases.useBy(params.id), (v, useBy) => useBy ? new Voucher({ ...v, useBy }) : v)).pipe(
+          Effect.mapError((e) => e.message === NO_SUCH_VOUCHER ? new NotFound() : e)
         ),
       quote: ({ query }) => quiet(purchases.quote(query.voucherId, query.value, query.game)),
       quoteCart: ({ payload }) => quiet(purchases.quoteCart(payload.items))
@@ -230,7 +230,7 @@ const AuthHandlers = HttpApiBuilder.group(Api, "auth", (handlers) =>
       privy: ({ payload }) =>
         startSession(Effect.tap(auth.privy(payload), (s) =>
           s.linked.email
-            ? Effect.flatMap(purchases.checkoutEmail(s.accountId), (c) => (c.email ? Effect.void : purchases.setCheckoutEmail(s.accountId, s.linked.email!).pipe(Effect.ignore)))
+            ? Effect.flatMap(purchases.checkoutEmail(s.accountId), (c) => c.email ? Effect.void : purchases.setCheckoutEmail(s.accountId, s.linked.email!).pipe(Effect.ignore))
             : Effect.void))
     })
   })

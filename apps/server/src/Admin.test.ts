@@ -155,15 +155,15 @@ test("Retry now moves the checkout the reconciler runs, with its cards, and only
     // Gave up asking Bitrefill only: back to delivery.
     const slow = yield* checkout("stuck", [[id(25), "stuck", "Gave up after 12 attempts at delivery: invoice inv-1 is still pending"]])
     yield* admin.retry(id(25), "boss")
-    assert.deepEqual((yield* steps(slow)).map((x) => (Array.isArray(x) ? x : x.step)), ["delivery", ["delivery"]])
+    assert.deepEqual((yield* steps(slow)).map((x) => Array.isArray(x) ? x : x.step), ["delivery", ["delivery"]])
 
     // Gave up at admit or pay: back there, where the saved transaction is looked up before anything is signed again.
     const pay = yield* checkout("stuck", [[id(26), "stuck", "Gave up after 12 attempts at pay: send: fetch failed"]])
     const admit = yield* checkout("stuck", [[id(28), "stuck", "Gave up after 12 attempts at admit: send: fetch failed"]])
     yield* admin.retry(id(26), "boss")
     yield* admin.retry(id(28), "boss")
-    assert.deepEqual((yield* steps(pay)).map((x) => (Array.isArray(x) ? x : x.step)), ["pay", ["pay"]])
-    assert.deepEqual((yield* steps(admit)).map((x) => (Array.isArray(x) ? x : x.step)), ["admit", ["admit"]])
+    assert.deepEqual((yield* steps(pay)).map((x) => Array.isArray(x) ? x : x.step), ["pay", ["pay"]])
+    assert.deepEqual((yield* steps(admit)).map((x) => Array.isArray(x) ? x : x.step), ["admit", ["admit"]])
 
     // Where nobody knows what happened (an order on our own account), or a dump was restored: a human looks.
     const unknown = yield* checkout("stuck", [[id(27), "stuck", "Bitrefill order outcome unknown; check the Bitrefill account"]])

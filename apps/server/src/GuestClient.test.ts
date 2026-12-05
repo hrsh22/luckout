@@ -63,7 +63,7 @@ const start = (env: Record<string, string>, bitrefill: ReturnType<typeof fakeBit
 const run = <A, E>(e: Effect.Effect<A, E, SqlClient.SqlClient>) => Effect.runPromise(Effect.provide(e, DbMemory))
 /** Waits for the check the layer forks at start. */
 const settled = (done: () => boolean) =>
-  Effect.suspend(() => (done() ? Effect.void : Effect.fail("not yet"))).pipe(Effect.retry({ schedule: Schedule.spaced("10 millis"), times: 200 }), Effect.orDie)
+  Effect.suspend(() => done() ? Effect.void : Effect.fail("not yet")).pipe(Effect.retry({ schedule: Schedule.spaced("10 millis"), times: 200 }), Effect.orDie)
 
 test("the .env seeds the client; with 60 days or less left it's renewed at start, saved sealed, and kept beside the new one; a restart reads them back", async () => {
   const b = fakeBitrefill({ valid: ["client-seed"] })

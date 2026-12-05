@@ -77,7 +77,7 @@ export const live = <A, E>(self: Atom.Atom<AsyncResult.AsyncResult<A, E>>, o: Pi
     if (typeof document === "undefined" || r.waiting) return r
     const ms = o.every?.(dataOf(r)) ?? false
     let due = false
-    const timer = ms === false ? undefined : setTimeout(() => (document.visibilityState === "visible" ? get.refresh(self) : (due = true)), ms)
+    const timer = ms === false ? undefined : setTimeout(() => document.visibilityState === "visible" ? get.refresh(self) : (due = true), ms)
     const back = () => document.visibilityState === "visible" && (due || o.focus) && get.refresh(self)
     document.addEventListener("visibilitychange", back)
     get.addFinalizer(() => {
@@ -392,7 +392,7 @@ export const arriving = (list: ReadonlyArray<Transfer>) =>
 const transfers = readFamily((_token: string) => (c) => c.topup.transfers(), {
   focus: true,
   keys: { transfers: [] },
-  every: (list) => (list?.some((t) => ACTIVE_PHASES.has(t.phase)) ? 8000 : 60_000)
+  every: (list) => list?.some((t) => ACTIVE_PHASES.has(t.phase)) ? 8000 : 60_000
 })
 export const useTransfers = (token: string | undefined) => useAtomValue(orIdle(token && transfers(token)))
 
@@ -404,7 +404,7 @@ export const useTransfers = (token: string | undefined) => useAtomValue(orIdle(t
 const newestActivity = readFamily((_token: string) => (c) => c.purchases.activity({ query: {} }), {
   focus: true,
   keys: { activity: [], purchases: [] },
-  every: (page) => (page?.items.some((a) => a.kind === "card" && pending(a.purchase) && fresh(a.purchase)) ? 5000 : 60_000)
+  every: (page) => page?.items.some((a) => a.kind === "card" && pending(a.purchase) && fresh(a.purchase)) ? 5000 : 60_000
 })
 const olderActivity = Atom.family((k: { token: string; from: string }) =>
   Atom.withServerValueInitial(Luckout.runtime.pull(Stream.paginate(k.from, (before: string) =>

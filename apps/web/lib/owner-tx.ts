@@ -23,7 +23,7 @@ export const u64 = (n: number | bigint | string) => {
 }
 export const u32 = (n: number) => [n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >>> 24) & 0xff]
 const key = (a: string) => [...getAddressEncoder().encode(address(a))]
-const option = (bytes: Array<number> | undefined) => (bytes ? [1, ...bytes] : [0])
+const option = (bytes: Array<number> | undefined) => bytes ? [1, ...bytes] : [0]
 
 /** An instruction's data, as Anchor codes it: sha256("global:<name>")'s first 8 bytes, then `args` in Borsh. */
 export async function anchorData(name: string, args: ReadonlyArray<number>): Promise<Uint8Array> {

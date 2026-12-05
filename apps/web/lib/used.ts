@@ -18,4 +18,4 @@ export const shelfCounts = (purchases: ReadonlyArray<Purchase>): Record<Shelf, n
 })
 
 /** Opens on the cards still to use; with none, on everything rather than an empty shelf. */
-export const firstShelf = (counts: Record<Shelf, number>): Shelf => (counts.unused > 0 ? "unused" : "all")
+export const firstShelf = (counts: Record<Shelf, number>): Shelf => counts.unused > 0 ? "unused" : "all"

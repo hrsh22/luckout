@@ -113,10 +113,10 @@ function Limits({ per, daily }: { per: string; daily: string }) {
     setB(noLimit(daily) ? "" : dollars(Number(daily)))
   }, [per, daily])
   /** What a field would save: NO_LIMIT, micro-USDC, or undefined if it isn't an amount. */
-  const next = (off: boolean, v: string) => (off ? NO_LIMIT : toMicro(v) >= 0 ? String(toMicro(v)) : undefined)
+  const next = (off: boolean, v: string) => off ? NO_LIMIT : toMicro(v) >= 0 ? String(toMicro(v)) : undefined
   const nextPer = next(offA, a)
   const nextDaily = next(offB, b)
-  const same = (n: string | undefined, now: string) => (noLimit(now) ? n === NO_LIMIT : n === now)
+  const same = (n: string | undefined, now: string) => noLimit(now) ? n === NO_LIMIT : n === now
   const changed = !same(nextPer, per) || !same(nextDaily, daily)
 
   return (
