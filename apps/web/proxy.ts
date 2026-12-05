@@ -2,8 +2,10 @@ import { type NextRequest, NextResponse } from "next/server"
 import { contentSecurityPolicy, reportingEndpoints } from "./lib/csp.ts"
 
 /**
- * Report-only while staging walks every flow under it; enforced once nothing it reports is ours. Until then the
- * old, smaller policy in next.config.ts stays enforced.
+ * Report-only while staging walks every flow under it; enforced once nothing it reports is ours. Meanwhile no policy
+ * is enforced (X-Frame-Options, in next.config.ts, still stops framing): on Vercel a response's
+ * Content-Security-Policy is also written onto the request, so an enforced policy without this nonce would hide it
+ * from Next.js, and its scripts would go without one.
  */
 const ENFORCE = false
 

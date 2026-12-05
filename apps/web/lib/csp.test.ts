@@ -48,3 +48,9 @@ test("Vercel's toolbar only on previews; eval and the dev socket only under next
   assert.ok(dev.get("connect-src")!.includes("ws:"))
   assert.ok(!dev.has("upgrade-insecure-requests"))
 })
+
+test("next.config.ts sets no Content-Security-Policy, which on Vercel would replace proxy.ts's on the request", async () => {
+  const { readFileSync } = await import("node:fs")
+  const config = readFileSync(new URL("../next.config.ts", import.meta.url), "utf8")
+  assert.doesNotMatch(config, /key:\s*"Content-Security-Policy/i)
+})
