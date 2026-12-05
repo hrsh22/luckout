@@ -16,8 +16,8 @@ const SOL = 1_000_000_000n
  */
 const PERCENT = BigInt(process.env.GAS_ALERT_PERCENT || 100)
 export const LOW_LINES = {
-  /** The fee payer pays every fee and rent (Customer, Checkout and Randomness accounts, MagicBlock's fees): about a week of it. */
-  feePayer: SOL * PERCENT / 100n,
+  /** The fee payer pays every fee and rent (Customer, Checkout and Randomness accounts, MagicBlock's fees): 0.5 SOL, a few days of it. */
+  feePayer: SOL / 2n * PERCENT / 100n,
   /** The Pay Wallet's float pays Bitrefill until `settle` repays it, and advances cover what it lacks: about a busy hour of cards. */
   float: 100_000_000n * PERCENT / 100n
 } as const
