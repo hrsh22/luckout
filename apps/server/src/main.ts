@@ -29,6 +29,7 @@ import { Auth, AuthorizationLive, dropCookie, sessionToken, startSession } from 
 import { Bitrefill, NO_SUCH_VOUCHER } from "./Bitrefill.ts"
 import { Connect } from "./Connect.ts"
 import { DbLive } from "./Db.ts"
+import { CspReportsRoute } from "./CspReports.ts"
 import { Deposits, DepositsWebhook } from "./Deposits.ts"
 import { edge } from "./Edge.ts"
 import { GuestClient, PriceClient } from "./GuestClient.ts"
@@ -566,7 +567,9 @@ const Routes = Layer.mergeAll(
         )
     )
   })),
-  DepositsWebhook
+  DepositsWebhook,
+  // What the site's Content Security Policy blocked, as browsers report it.
+  CspReportsRoute
 ).pipe(Layer.provide(Services))
 
 const Server = Layer.unwrap(

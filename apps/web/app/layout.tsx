@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next"
 import localFont from "next/font/local"
+import { headers } from "next/headers"
 import { preconnect } from "react-dom"
 import { VercelInsights } from "@/components/vercel-insights"
 import { signedInHint } from "@/lib/session-hint"
@@ -35,7 +36,9 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = { themeColor: "#F2F1F8" }
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // This page view's nonce (proxy.ts): without it the hint below wouldn't run. Reading it renders every page per request.
+  const nonce = (await headers()).get("x-nonce") ?? undefined
   // Every page asks the server for something once its script runs: the connection is ready by then. No
   // crossOrigin, as the calls carry the session cookie.
   if (process.env.NEXT_PUBLIC_API_URL) preconnect(process.env.NEXT_PUBLIC_API_URL)
@@ -48,7 +51,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       suppressHydrationWarning
     >
       <head>
-        <script dangerouslySetInnerHTML={{ __html: signedInHint }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: signedInHint }} />
       </head>
       <body className="min-h-dvh overflow-x-clip">
         {children}
