@@ -24,9 +24,6 @@ if (process.env.VERCEL_ENV === "production" && !process.env.NEXT_PUBLIC_PRIVY_AP
   throw new Error("NEXT_PUBLIC_PRIVY_APP_ID must be set for production builds")
 }
 
-// The policy enforced until proxy.ts enforces the full one (lib/csp.ts), which it sends report-only meanwhile.
-const csp = ["frame-ancestors 'none'", "base-uri 'self'", "object-src 'none'", "form-action 'self'"].join("; ")
-
 // The docs (content/docs) are MDX. Turbopack takes plugins by name only.
 const withMDX = createMDX({ options: { remarkPlugins: ["remark-gfm"], rehypePlugins: ["rehype-slug"] } })
 
@@ -37,11 +34,12 @@ export default withMDX(
     transpilePackages: ["@luckout/api"],
     // No "X-Powered-By: Next.js": it tells a stranger which framework advisories to try.
     poweredByHeader: false,
+    // No Content-Security-Policy here: proxy.ts sends it. On Vercel a response header is also written onto the
+    // request, over the one proxy.ts sets there for Next.js to read its nonce from, and every script lost its nonce.
     async headers() {
       return [{
         source: "/:path*",
         headers: [
-          { key: "Content-Security-Policy", value: csp },
           { key: "X-Frame-Options", value: "DENY" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },

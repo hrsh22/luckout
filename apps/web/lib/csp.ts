@@ -23,6 +23,8 @@ const TELEGRAM_SCRIPT = "https://telegram.org"
 const TURNSTILE = "https://challenges.cloudflare.com"
 /** Product logos come from Bitrefill's image CDN (lib/format.ts productImage). */
 const BITREFILL_IMAGES = "https://www.bitrefill.com"
+/** Wallet logos in Privy's "Continue with a wallet" list. */
+const WALLET_LOGOS = "https://explorer-api.walletconnect.com"
 /** Privy reads Solana through the public endpoint when no RPC is given to it. */
 const SOLANA_RPC: Record<string, string> = {
   mainnet: "https://api.mainnet-beta.solana.com",
@@ -70,7 +72,7 @@ export const contentSecurityPolicy = ({ nonce, api, cluster, dev, preview, privy
     ],
     // Privy's window and our components set inline styles; styles can't run code.
     "style-src": ["'self'", "'unsafe-inline'"],
-    "img-src": ["'self'", "data:", "blob:", BITREFILL_IMAGES, ...live],
+    "img-src": ["'self'", "data:", "blob:", BITREFILL_IMAGES, WALLET_LOGOS, ...live],
     "font-src": ["'self'", ...live],
     "connect-src": [
       "'self'",

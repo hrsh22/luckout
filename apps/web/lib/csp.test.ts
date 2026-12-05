@@ -58,3 +58,16 @@ test("in production Privy also answers on our own domain, for its HttpOnly cooki
   }
   assert.ok(!contentSecurityPolicy(production).includes("privy.luckout.wtf"))
 })
+
+test("next.config.ts sets no Content-Security-Policy, which on Vercel would replace proxy.ts's on the request", async () => {
+  const { readFileSync } = await import("node:fs")
+  const config = readFileSync(new URL("../next.config.ts", import.meta.url), "utf8")
+  assert.doesNotMatch(config, /key:\s*"Content-Security-Policy/i)
+})
+
+test("images: ours, Bitrefill's product logos and the wallet logos in Privy's window", () => {
+  const images = directives(contentSecurityPolicy(production)).get("img-src")!
+  for (const host of ["'self'", "https://www.bitrefill.com", "https://explorer-api.walletconnect.com"]) {
+    assert.ok(images.includes(host), host)
+  }
+})
