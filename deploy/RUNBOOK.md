@@ -149,7 +149,7 @@ psql -h 127.0.0.1 -U <role> <db> -c "SELECT id, account_id, voucher_name, packag
 
 Each alert below comes when a balance drops under its line, then once a day while it stays there. A restart doesn't repeat it. Staging's lines are a fraction of production's (`GAS_ALERT_PERCENT`).
 
-- **`the fee payer <address> has under 1 SOL left; every purchase, deposit and Draw stops when it runs out`.**
+- **`the fee payer <address> has under 0.5 SOL left; every purchase, deposit and Draw stops when it runs out`.**
   - The fee payer pays every transaction's fee, the rent of customers', Checkout and Randomness accounts, and MagicBlock's 0.0005 SOL fee for each Draw's request. A Checkout's rent comes back when it closes, and a Randomness account's (0.0016 SOL) when its Draws finish, about a second after the request.
   - **Do:** send SOL to its address from any wallet (Admin → Paying Bitrefill → Fee payer).
   - Until then, admissions, payments, settlements, Draws and deposits all fail, and so do customers' withdrawals, settings and Reclaims.
