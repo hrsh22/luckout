@@ -32,12 +32,12 @@ const AuthHandlers = HttpApiBuilder.group(Api, "auth", (handlers) =>
   }))
 const Routes = Layer.mergeAll(
   HttpApiBuilder.layer(Api).pipe(Layer.provide(AuthHandlers)),
-  // Says who the edge took the caller for; with ?use, as if a price lookup used their login.
-  HttpRouter.add("GET", "/visitor", (request) =>
-    Effect.map(Effect.service(CurrentVisitor), (v) => {
-      if (v && request.url.includes("use")) v.used = true
-      return HttpServerResponse.jsonUnsafe({ key: v?.key, ip: v?.ip })
-    })),
+  // Says who the edge took the caller for.
+  HttpRouter.add(
+    "GET",
+    "/visitor",
+    () => Effect.map(Effect.service(CurrentVisitor), (v) => HttpServerResponse.jsonUnsafe({ key: v?.key, ip: v?.ip }))
+  ),
   McpRoute.pipe(Layer.provide([
     Layer.succeed(Bitrefill, fakeBitrefill()),
     Layer.succeed(Solana, {} as Solana["Service"]),
@@ -110,41 +110,45 @@ test("no API answer may be stored by a browser or a proxy: not a session, not a 
     assert.equal(limited?.headers.get("cache-control"), "no-store")
   }))
 
-test("a browser's visitor cookie: given only with an answer that used a login, host-only so staging and production never share it, and read back after", () =>
+test("a browser on our pages gets its visitor cookie with its first answer, host-only so staging and production never share it; a script never does", () =>
   served(async (url) => {
     const get = (path: string, headers: Record<string, string> = {}) => fetch(`${url}${path}`, { headers })
     const ours = { origin: "https://luckout.test" }
-    const plain = await get("/visitor", ours)
-    const agent = await get("/visitor?use")
-    const used = await get("/visitor?use", { ...ours, "x-forwarded-for": "203.0.113.9" })
-    const cookie = used.headers.get("set-cookie") ?? ""
+    // Two browsers behind one IP (nginx names it), each on its first call: each is its own visitor at once.
+    const first = await get("/visitor", { ...ours, "x-forwarded-for": "203.0.113.9" })
+    const other = await get("/visitor", { ...ours, "x-forwarded-for": "203.0.113.9" })
+    const agent = await get("/visitor")
+    const cookie = first.headers.get("set-cookie") ?? ""
     const id = /^__Host-luckout_visitor=([\w-]{22});/.exec(cookie)?.[1]
-    const back = await get("/visitor?use", { ...ours, cookie: `${VISITOR_COOKIE}=${id}` })
+    const otherId = /^__Host-luckout_visitor=([\w-]{22});/.exec(other.headers.get("set-cookie") ?? "")?.[1]
+    const back = await get("/visitor", { ...ours, cookie: `${VISITOR_COOKIE}=${id}` })
     const junk = await get("/visitor", { ...ours, cookie: `${VISITOR_COOKIE}=../../etc` })
     return {
-      plain: { body: await plain.json(), cookie: plain.headers.get("set-cookie") },
+      first: await first.json(),
+      other: await other.json(),
       agent: { body: await agent.json(), cookie: agent.headers.get("set-cookie") },
-      used: await used.json(),
       cookie,
       id,
+      otherId,
       back: { body: await back.json(), cookie: back.headers.get("set-cookie") },
-      junk: await junk.json()
+      junk: { body: await junk.json(), cookie: junk.headers.get("set-cookie") }
     }
   }).then((r) => {
-    assert.deepEqual(r.plain.body, { key: "ip:127.0.0.1", ip: "127.0.0.1" })
-    assert.equal(r.plain.cookie, null, "nothing looked up, nothing set")
-    assert.equal(r.agent.cookie, null, "a call from no page of ours (a script, an agent) is never given one")
-    assert.equal(r.agent.body.key, "ip:127.0.0.1")
-    assert.deepEqual(
-      r.used,
-      { key: "ip:203.0.113.9", ip: "203.0.113.9" },
-      "the client nginx names, by IP until it has a cookie"
-    )
     assert.ok(r.id, `a random id: ${r.cookie}`)
+    assert.deepEqual(
+      r.first,
+      { key: `browser:${r.id}`, ip: "203.0.113.9" },
+      "its cookie's, capped by the IP nginx names"
+    )
+    assert.ok(r.otherId && r.otherId !== r.id)
+    assert.deepEqual(r.other, { key: `browser:${r.otherId}`, ip: "203.0.113.9" }, "one IP, two visitors")
     // __Host-: Secure, path /, no Domain, so the browser sends it only to the API host that set it.
     assert.match(r.cookie, /; Max-Age=2592000; Path=\/; HttpOnly; Secure; SameSite=Lax$/)
     assert.doesNotMatch(r.cookie, /Domain/i)
+    assert.equal(r.agent.cookie, null, "a call from no page of ours (a script, an agent) is never given one")
+    assert.deepEqual(r.agent.body, { key: "ip:127.0.0.1", ip: "127.0.0.1" }, "one visitor per IP")
     assert.deepEqual(r.back.body, { key: `browser:${r.id}`, ip: "127.0.0.1" })
     assert.equal(r.back.cookie, null, "a browser with its cookie isn't given another")
-    assert.equal(r.junk.key, "ip:127.0.0.1", "a cookie that isn't one of ours names no one")
+    assert.notEqual(r.junk.body.key, "browser:../../etc", "a cookie that isn't one of ours names no one")
+    assert.ok(r.junk.cookie, "and the browser gets a real one")
   }))

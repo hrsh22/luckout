@@ -12,16 +12,15 @@ import { loginPool, savedSettings } from "./LoginPool.ts"
 
 export { FAILURES_TO_PAUSE } from "./LoginPool.ts"
 
-/** Who a lookup is for: a browser by its cookie, by its IP until it has one, or a Telegram customer by their account. */
+/**
+ * Who a lookup is for: a browser on our site by its cookie (Edge.ts), a script or an agent on /mcp by its IP, or a
+ * Telegram customer by their account.
+ */
 export interface Visitor {
   /** "browser:<cookie>", "ip:<address>", or "account:<id>". */
   readonly key: string
   /** Their IP (an IPv6 /64, RateLimit.clientBucket), which new logins are capped by; none for Telegram. */
   readonly ip?: string | undefined
-  /** The cookie a browser without one is about to get: a login it uses is kept under that too. */
-  readonly newId?: string | undefined
-  /** Set once a login served the request, so the answer gives the browser its cookie. */
-  used?: boolean
 }
 
 /** The visitor of the request in hand (Edge.ts, the bot, /mcp); none for the server's own work. */
@@ -96,21 +95,7 @@ export class Lookups extends Context.Service<Lookups, {
             return yield* view
           }),
         login: (visitor, purchase) =>
-          Effect.map(
-            pool.login(
-              // A browser getting its cookie with this answer keeps the login it used under that cookie.
-              {
-                key: visitor.key,
-                owner: visitor.ip,
-                alias: visitor.newId ? `browser:${visitor.newId}` : undefined
-              },
-              purchase ? PURCHASE_LOOKUPS : undefined
-            ),
-            (token) => {
-              if (token) visitor.used = true
-              return token
-            }
-          ),
+          pool.login({ key: visitor.key, owner: visitor.ip }, purchase ? PURCHASE_LOOKUPS : undefined),
         drop: (visitor) => pool.drop(visitor.key),
         shared: pool.shared
       })

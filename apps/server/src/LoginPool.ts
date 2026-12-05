@@ -34,8 +34,6 @@ export interface Holder {
   readonly key: string
   /** Who new logins are capped by (an IP, or the customer); none: only everyone's cap. */
   readonly owner?: string | undefined
-  /** Another key a login it uses is kept under too (the cookie a browser is about to get). */
-  readonly alias?: string | undefined
 }
 
 /** Failed logins in a row that pause new ones. */
@@ -94,7 +92,7 @@ export const loginPool = (o: {
   /** What the admins hear when new logins pause: "Bitrefill refused or didn't answer 3 price logins in a row (…)…". */
   readonly paused: (failures: number, why: string, minutes: number) => string
 }): Pool => {
-  /** Each holder's login, the one used longest ago first (re-added on use). Several keys may share one. */
+  /** Each holder's login, the one used longest ago first (re-added on use). */
   const logins = new Map<string, Login>()
   /** Logins being made, so a holder's calls at once share one. */
   const making = new Map<string, Deferred.Deferred<Login | undefined>>()
@@ -208,14 +206,13 @@ export const loginPool = (o: {
       if (l.sent.length >= Math.max(cap ?? 0, limits.perMinute)) return undefined
       l.sent.push(now)
       keep(holder.key, l, now)
-      if (holder.alias) keep(holder.alias, l, now)
       counts.own.add(now)
       return l.token
     })
 
   const stats = Effect.map(Clock.currentTimeMillis, (now) =>
     new LoginStats({
-      active: new Set([...logins.values()].map((l) => l.token)).size,
+      active: logins.size,
       newLastMinute: counts.made.since(now, 1),
       newLastHour: counts.made.since(now, 60),
       ownLastHour: counts.own.since(now, 60),

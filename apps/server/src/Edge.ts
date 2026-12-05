@@ -27,10 +27,11 @@ const VISITOR_ID = /^[\w-]{22}$/
 const VISITOR_COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: "30 days" } as const
 
 /**
- * Names the request's visitor for its price lookups: by the cookie, or by IP until the browser has one. Only our own
- * pages are given the cookie (a browser's call from them names its Origin), and only with an answer that used a login
- * (Visitor.used): a script or an agent on /mcp keeps no cookie, so it stays one visitor per IP rather than a new one,
- * and a new login, every call.
+ * Names the request's visitor for its price lookups. A browser on our own pages (its calls name our Origin) is its
+ * cookie, given with the first answer it gets, whatever was asked: every page asks for the shop's status as it loads,
+ * so the cookie is there before a price is looked up, and two people on one IP (a mobile network, an office) never
+ * share a login. A script or an agent on /mcp keeps no cookie, so it's one visitor per IP rather than a new one, and a
+ * new login, every call. New logins stay capped per IP either way (Lookups.ts).
  */
 const visitor = (allowedOrigins: ReadonlyArray<string>) =>
   HttpRouter.middleware((app) =>
@@ -38,14 +39,18 @@ const visitor = (allowedOrigins: ReadonlyArray<string>) =>
       const req = yield* HttpServerRequest.HttpServerRequest
       const ip = requestBucket(req)
       const id = req.cookies[VISITOR_COOKIE]
-      const ours = req.headers.origin !== undefined && allowedOrigins.includes(req.headers.origin)
-      const v: Visitor = id !== undefined && VISITOR_ID.test(id)
-        ? { key: `browser:${id}`, ip }
-        : { key: `ip:${ip}`, ip, ...(ours ? { newId: randomBytes(16).toString("base64url") } : {}) }
-      const res = yield* Effect.provideService(app, CurrentVisitor, v)
-      return v.used && v.newId
-        ? HttpServerResponse.setCookieUnsafe(res, VISITOR_COOKIE, v.newId, VISITOR_COOKIE_OPTIONS)
-        : res
+      const as = (v: Visitor) => Effect.provideService(app, CurrentVisitor, v)
+      if (id !== undefined && VISITOR_ID.test(id)) return yield* as({ key: `browser:${id}`, ip })
+      if (req.headers.origin === undefined || !allowedOrigins.includes(req.headers.origin)) {
+        return yield* as({ key: `ip:${ip}`, ip })
+      }
+      const fresh = randomBytes(16).toString("base64url")
+      return HttpServerResponse.setCookieUnsafe(
+        yield* as({ key: `browser:${fresh}`, ip }),
+        VISITOR_COOKIE,
+        fresh,
+        VISITOR_COOKIE_OPTIONS
+      )
     }), { global: true })
 
 export const edge = (allowedOrigins: ReadonlyArray<string>) =>
