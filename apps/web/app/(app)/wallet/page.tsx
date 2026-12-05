@@ -6,6 +6,7 @@ import { InTransit } from "@/components/in-transit"
 import { DailyReset } from "@/components/local-time"
 import { Money } from "@/components/money"
 import { SignInCard } from "@/components/sign-in-card"
+import { TwoStepNudge } from "@/components/two-step"
 import { Button } from "@/components/ui/button"
 import { usd } from "@/lib/format"
 import { useSession } from "@/lib/session"
@@ -48,6 +49,8 @@ export default function WalletPage() {
   return (
     <div className="flex flex-col gap-10">
       <h1 className="font-display text-5xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">Wallet</h1>
+
+      <TwoStepNudge balance={balance} />
 
       <section className="grid gap-3 sm:gap-4 lg:grid-cols-[1.4fr_2fr]">
         <div className="relative overflow-hidden rounded-[2.25rem] bg-ink p-8 text-white">

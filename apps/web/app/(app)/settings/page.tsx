@@ -6,6 +6,7 @@ import { HelpLink } from "@/components/help-link"
 import { ModePicker } from "@/components/mode-picker"
 import { SignInCard } from "@/components/sign-in-card"
 import { TelegramLink } from "@/components/telegram-link"
+import { TwoStep } from "@/components/two-step"
 import { Button } from "@/components/ui/button"
 import { useWalletActions } from "@/lib/actions"
 import { dollars, toMicro, typedAmount } from "@/lib/format"
@@ -19,7 +20,7 @@ import { toast } from "sonner"
 
 const title = "font-display text-5xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]"
 
-/** How the account buys: default mode, spending limits, the email for cards, Bitrefill and Telegram. Money is on the Wallet. */
+/** How the account buys: default mode, two-step check, spending limits, the email for cards, Bitrefill and Telegram. Money is on the Wallet. */
 export default function SettingsPage() {
   const { accountId, account, ready, token } = useSession()
   const checkout = dataOf(useCheckoutEmail(token))
@@ -75,6 +76,8 @@ export default function SettingsPage() {
           label="Default mode"
         />
       </section>
+
+      <TwoStep />
 
       {account && (
         <Limits per={account.per_purchase_limit} daily={account.daily_limit ?? String(DEFAULT_LIMITS.daily)} />
