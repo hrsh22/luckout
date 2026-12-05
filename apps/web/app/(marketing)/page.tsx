@@ -36,7 +36,7 @@ const FAQ = [
   },
   {
     q: "Are there fees?",
-    a: "No Luckout fees, and we pay the Solana network fees. Sending from another chain costs your sending fee and a small swap spread.",
+    a: "No Luckout fees, and we pay the network fees. Sending from another chain costs your sending fee and a small swap spread.",
     more: "/docs/add-funds"
   },
   {
@@ -66,10 +66,13 @@ export default function Home() {
           <div className="mt-9 flex flex-wrap gap-3">
             <Link href="/shop" className={buttonVariants({ size: "lg" })}>Open the shop</Link>
           </div>
-          <p className="mt-6 flex items-center gap-2 text-sm text-muted">
-            <span className={`size-2 rounded-full ${cluster === "mainnet" ? "bg-good" : "bg-warn"}`} />
-            {cluster === "mainnet" ? "Live on Solana" : `On Solana ${cluster}, test cards only`}
-          </p>
+          {/* Which chain is ours to care about, not the buyer's: said only where it's a warning. */}
+          {cluster !== "mainnet" && (
+            <p className="mt-6 flex items-center gap-2 text-sm text-muted">
+              <span className="size-2 rounded-full bg-warn" />
+              Test cards only, on Solana {cluster}
+            </p>
+          )}
         </div>
         <HeroArt />
       </section>

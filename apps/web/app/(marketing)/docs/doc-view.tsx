@@ -49,10 +49,11 @@ export async function DocView({ doc }: { doc: Doc }) {
           </div>
         </details>
       </nav>
-      {/* No box of its own: a plain list on the page, like "On this page", so it reads light beside the sheet. */}
+      {/* No box of its own: a plain list on the page, like "On this page", so it reads light beside the sheet. Room
+          below the last link, so it scrolls clear of the window's bottom edge (and a dock over it). */}
       <nav
         aria-label="Docs"
-        className="scroll-soft sticky top-28 hidden max-h-[calc(100dvh-7.5rem)] self-start overflow-y-auto pr-2 lg:block"
+        className="scroll-soft sticky top-28 hidden max-h-[calc(100dvh-8rem)] self-start overflow-y-auto pr-2 pb-24 lg:block"
       >
         <Pages current={doc} />
       </nav>

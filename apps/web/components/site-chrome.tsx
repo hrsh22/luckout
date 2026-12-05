@@ -29,11 +29,12 @@ export function SiteFooter({ compact = false }: { compact?: boolean }) {
       }`}
     >
       <Wordmark className="text-ink" />
-      <span className="flex items-center gap-2">
-        <span className={`size-2 rounded-full ${cluster === "mainnet" ? "bg-good" : "bg-warn"}`} aria-hidden="true" />
-        Solana {cluster}
-        {cluster === "mainnet" ? "" : ", test cards only"}
-      </span>
+      {cluster !== "mainnet" && (
+        <span className="flex items-center gap-2">
+          <span className="size-2 rounded-full bg-warn" aria-hidden="true" />
+          Test cards only, on Solana {cluster}
+        </span>
+      )}
       <Link className={link} href="/fair">Fairness</Link>
       <Link className={link} href="/docs">Docs</Link>
       {EXAMPLE_DRAW_HREF && <Link className={link} href={EXAMPLE_DRAW_HREF}>A Draw Proof</Link>}
