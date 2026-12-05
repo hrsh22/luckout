@@ -6,6 +6,7 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { test } from "node:test"
 import { NO_LIMIT } from "@luckout/api"
+import { readFileSync } from "node:fs"
 import { blocker, makeAgent as makeTurn, type Offer, overLimits, TOOLS, trimHistory, typedAddress, typedByCustomer, usdUp } from "./Agent.ts"
 import { refundProblem } from "./TopUp.ts"
 
@@ -94,6 +95,17 @@ test("the model has these tools and no other: none spends, so whatever a new one
   assert.deepEqual(TOOLS.map((t) => (t.type === "function" ? t.function.name : t.custom.name)).sort(), [
     "deposit_address", "get_balance", "get_voucher", "prepare_purchase", "quote", "recent_purchases", "search_vouchers", "set_checkout_email"
   ])
+})
+
+test("the bot reads as many recent purchases as the customer docs say", async () => {
+  const docs = readFileSync(new URL("../../web/content/docs/telegram.mdx", import.meta.url), "utf8")
+  const said = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"].indexOf(docs.match(/last (\w+) purchases/)![1]!) + 1
+  let asked: number | undefined
+  const purchases = { ...(deps as any).purchases, list: (_: string, page: { limit?: number }) => ((asked = page.limit), (deps as any).purchases.list()) }
+  const model = await fakeModel([call("recent_purchases", {}), { role: "assistant", content: "ok" }])
+  await makeAgent({ ...(deps as object), purchases, testnet: true, apiKey: "test", baseURL: model.url, model: "fake" } as never)("alice.testnet", [], "what did I buy?")
+  model.close()
+  assert.equal(asked, said)
 })
 
 test("a refusal with no message of its own still gives the model a reason to relay", async () => {

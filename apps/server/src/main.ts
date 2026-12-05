@@ -18,15 +18,13 @@ import { GuestClient } from "./GuestClient.ts"
 import { McpRoute } from "./Mcp.ts"
 import { Monitor } from "./Monitor.ts"
 import { decodeEvents, type DrawEvent, isSignature, maxCashback, VRF_PROGRAM } from "./Program.ts"
-import { Purchases } from "./Purchases.ts"
+import { isPurchaseId, Purchases } from "./Purchases.ts"
 import { Chain, checkKeys, Cluster, Solana } from "./Solana.ts"
 import { Sales } from "./Sales.ts"
 import { Swap, swapAssetId } from "./Swap.ts"
 import { Telegram } from "./Telegram.ts"
 import { TopUp } from "./TopUp.ts"
 import { Verifier } from "./Verifier.ts"
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** Chain trouble, said without its details (RPC URLs, upstream text), which stay in our logs. */
 const chainUnavailable = (e: { readonly message: string }) =>
@@ -298,18 +296,9 @@ const PurchaseHandlers = HttpApiBuilder.group(Api, "purchases", (handlers) =>
       list: ({ query }) => CurrentAccount.use((a) => purchases.list(a.accountId, { before: query.before })),
       activity: ({ query }) => CurrentAccount.use((a) => purchases.activity(a.accountId, { before: query.before })),
       activitySeen: ({ payload }) => CurrentAccount.use((a) => purchases.activitySeen(a.accountId, payload.at, payload.part)),
-      get: ({ params }) =>
-        UUID.test(params.id)
-          ? CurrentAccount.use((a) => purchases.get(a.accountId, params.id))
-          : Effect.fail(new NotFound()),
-      cancel: ({ params }) =>
-        UUID.test(params.id)
-          ? CurrentAccount.use((a) => purchases.cancel(a.accountId, params.id))
-          : Effect.fail(new NotFound()),
-      setUsed: ({ params, payload }) =>
-        UUID.test(params.id)
-          ? CurrentAccount.use((a) => purchases.setUsed(a.accountId, params.id, payload.used))
-          : Effect.fail(new NotFound()),
+      get: ({ params }) => CurrentAccount.use((a) => purchases.get(a.accountId, params.id)),
+      cancel: ({ params }) => CurrentAccount.use((a) => purchases.cancel(a.accountId, params.id)),
+      setUsed: ({ params, payload }) => CurrentAccount.use((a) => purchases.setUsed(a.accountId, params.id, payload.used)),
       checkoutEmail: () => CurrentAccount.use((a) => purchases.checkoutEmail(a.accountId)),
       setCheckoutEmail: ({ payload }) => CurrentAccount.use((a) => purchases.setCheckoutEmail(a.accountId, payload.email)),
       connectBitrefill: () => CurrentAccount.use((a) => Effect.map(connect.url(a.accountId), (url) => ({ url }))),
@@ -359,19 +348,19 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
       overview: () => Effect.andThen(signedInAdmin, admin.overview),
       // An id that isn't a UUID matches nothing (Postgres would refuse to compare it).
       purchases: ({ query }) =>
-        Effect.andThen(signedInAdmin, query.id !== undefined && !UUID.test(query.id) ? Effect.succeed([]) : admin.purchases(query.account, query.id)),
+        Effect.andThen(signedInAdmin, query.id !== undefined && !isPurchaseId(query.id) ? Effect.succeed([]) : admin.purchases(query.account, query.id)),
       users: () => Effect.andThen(signedInAdmin, admin.users),
       sales: ({ payload }) => Effect.flatMap(signedInAdmin, (by) => admin.setSales(payload.open, by)),
       retry: ({ params }) =>
         Effect.flatMap(signedInAdmin, (by): Effect.Effect<void, NotFound | PurchaseInvalid> =>
-          UUID.test(params.id) ? admin.retry(params.id, by) : Effect.fail(new NotFound())),
+          isPurchaseId(params.id) ? admin.retry(params.id, by) : Effect.fail(new NotFound())),
       buffer: ({ params }) => CurrentAccount.use((a) => admin.buffer(a.accountId, params.address)),
       claimed: ({ params, payload }) =>
         Effect.flatMap(signedInAdmin, (by): Effect.Effect<void, NotFound | AdminInvalid> =>
-          UUID.test(params.id) ? admin.claimed(params.id, payload.tx, by) : Effect.fail(new NotFound())),
+          isPurchaseId(params.id) ? admin.claimed(params.id, payload.tx, by) : Effect.fail(new NotFound())),
       unclaimed: ({ params }) =>
         Effect.flatMap(signedInAdmin, (by): Effect.Effect<void, NotFound> =>
-          UUID.test(params.id) ? admin.unclaimed(params.id, by) : Effect.fail(new NotFound())),
+          isPurchaseId(params.id) ? admin.unclaimed(params.id, by) : Effect.fail(new NotFound())),
       // Admin.ownerTransaction refuses non-admins itself.
       owner: ({ payload }) =>
         CurrentAccount.use((a) => admin.ownerTransaction(a.accountId, payload)).pipe(Effect.map((p) => new PreparedTransaction(p))),

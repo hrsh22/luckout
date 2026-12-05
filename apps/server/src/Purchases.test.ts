@@ -2100,13 +2100,16 @@ test("only the customer's own card, and only once delivered, can be marked used"
     const delivered = yield* w.buy(undefined, w.bob.id)
     const notYours = yield* p.setUsed(me, delivered.id, true).pipe(Effect.flip)
     const unknown = yield* p.setUsed(me, crypto.randomUUID(), true).pipe(Effect.flip)
+    // Whoever asks (the HTTP API, the Agent), an id that isn't a UUID is just as unknown.
+    const notAnId = yield* Effect.all([Effect.flip(p.get(me, "p1")), Effect.flip(p.cancel(me, "p1")), Effect.flip(p.setUsed(me, "p1", true))])
     const sql = yield* SqlClient.SqlClient
     const marked = yield* sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE used_at IS NOT NULL`
-    return { delivered, notYours, notDelivered, unknown, notBought, marked: marked[0]!.n, bobs: yield* p.get(w.bob.id, delivered.id) }
+    return { delivered, notYours, notDelivered, unknown, notAnId, notBought, marked: marked[0]!.n, bobs: yield* p.get(w.bob.id, delivered.id) }
   }))
   assert.equal(r.delivered.status, "delivered")
   assert.equal(r.notYours._tag, "NotFound", "someone else's card is no different from one that doesn't exist")
   assert.equal(r.unknown._tag, "NotFound")
+  assert.deepEqual(r.notAnId.map((e) => e._tag), ["NotFound", "NotFound", "NotFound"])
   assert.match(r.notDelivered.message, /Only a delivered card/)
   assert.match(r.notBought.message, /Only a delivered card/)
   assert.equal(r.marked, 0, "nothing was marked")

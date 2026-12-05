@@ -260,6 +260,9 @@ export const retryStep = (card: { readonly step: string; readonly error: string 
     ? card.step
     : undefined
 
+/** A purchase id is a UUID: any other is no purchase at all (Postgres would refuse to compare it), whoever asks. */
+export const isPurchaseId = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+
 /**
  * Retry now: a purchase's checkout runs its next step on the reconciler's next pass instead of after its backoff. One
  * that gave up goes back with every card of it that gave up somewhere safe, each to its own step: the checkout to
@@ -1716,7 +1719,7 @@ export class Purchases extends Context.Service<Purchases, {
       }
 
       const get = (accountId: string, id: string) =>
-        sql<Row>`SELECT * FROM purchases WHERE id = ${id} AND account_id = ${accountId}`.pipe(
+        !isPurchaseId(id) ? Effect.fail(new NotFound()) : sql<Row>`SELECT * FROM purchases WHERE id = ${id} AND account_id = ${accountId}`.pipe(
           Effect.orDie,
           Effect.flatMap((r) => (r[0] ? Effect.succeed(view(r[0])) : Effect.fail(new NotFound())))
         )
@@ -1786,6 +1789,7 @@ export class Purchases extends Context.Service<Purchases, {
 
       const cancel = (accountId: string, id: string) =>
         Effect.gen(function*() {
+          if (!isPurchaseId(id)) return yield* new NotFound()
           const [row] = yield* sql<Row>`SELECT * FROM purchases WHERE id = ${id} AND account_id = ${accountId}`.pipe(Effect.orDie)
           if (!row) return yield* new NotFound()
           // Only before admission: once charged, the checkout finishes (or is refunded) by itself. Its cards go together.
@@ -1801,6 +1805,7 @@ export class Purchases extends Context.Service<Purchases, {
       // first marked, so a retried request changes nothing. `updated_at` stays: this is a note, not a step.
       const setUsed = (accountId: string, id: string, used: boolean) =>
         Effect.gen(function*() {
+          if (!isPurchaseId(id)) return yield* new NotFound()
           const [row] = yield* sql<Row>`
             UPDATE purchases SET used_at = CASE WHEN ${used}::boolean THEN COALESCE(used_at, now()) END
             WHERE id = ${id} AND account_id = ${accountId} AND step = 'settled'
