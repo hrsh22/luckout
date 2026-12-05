@@ -36,8 +36,6 @@ apps/verifier   Cloudflare Worker that co-signs settlements and advances (ADR-00
 packages/api    the shared HttpApi definition and schemas
 programs/       the Solana program (Anchor), its LiteSVM tests and the IDL
 deploy/         VM setup, pm2 config, deploy script and runbook
-docs/adr/       why it works the way it does
-CONTEXT.md      the glossary: Balance, Checkout, Lucky Buy, Draw, Cashback and so on
 ```
 
 ## Run it locally

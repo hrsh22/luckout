@@ -8,7 +8,7 @@ const dir = new URL("../content/docs/", import.meta.url)
 const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".mdx"))
 const read = (f: string) => readFileSync(new URL(f, dir), "utf8")
 
-// Words no customer may read for a purchase, a Draw, our margin, our keys or a card marked Used (CONTEXT.md).
+// Words no customer may read for a purchase, a Draw, our margin, our keys or a card marked Used.
 const AVOIDED = /\b(bets?|betting|wagers?|gambl\w*|lotter(y|ies)|winnings?|prizes?|spins?|house edge|RTP|stakes?|hot wallet|treasury|redeemed)\b/i
 
 // The app's code and the bot's (its prompt, replies and MCP tool texts), by name.
