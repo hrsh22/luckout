@@ -375,7 +375,7 @@ impl Contract {
         assert_one_yocto();
         let id = env::predecessor_account_id();
         self.debit_withdrawal(&id, amount, "wallet");
-        self.send(id.clone(), amount.0, Payout::Customer(id))
+        self.send(id.clone(), amount.0, Payout::Customer(id), None)
     }
 
     /// The customer recovers the full amount debited if the operator neither
@@ -402,7 +402,7 @@ impl Contract {
         match action {
             AuthAction::Withdraw { amount } => {
                 self.debit_withdrawal(&signer_id, amount, "intents");
-                PromiseOrValue::Promise(self.send_to_intents(signer_id, amount.0))
+                PromiseOrValue::Promise(self.send_to_intents(signer_id, amount.0, None))
             }
             AuthAction::SetLimits {
                 per_purchase,
@@ -681,7 +681,7 @@ impl Contract {
         require!(self.free_reserve >= amount.0, "Exceeds free reserve");
         self.free_reserve -= amount.0;
         emit("reserve_withdrawn", json!({ "amount": amount }));
-        self.send(self.owner.clone(), amount.0, Payout::Reserve)
+        self.send(self.owner.clone(), amount.0, Payout::Reserve, None)
     }
 
     /// Proceeds go to the owner, or with `to_treasury` straight to the treasury (no daily cap: the owner signed it).
@@ -699,7 +699,7 @@ impl Contract {
         };
         self.proceeds -= amount.0;
         emit("proceeds_withdrawn", json!({ "amount": amount, "to": to }));
-        self.send(to, amount.0, Payout::Proceeds)
+        self.send(to, amount.0, Payout::Proceeds, None)
     }
 
     /// Sets the treasury and how much of the proceeds it may pull per UTC day (ADR-0009).
@@ -767,6 +767,45 @@ impl Contract {
         );
     }
 
+    // ---------- wind-down ----------
+
+    /// Sends a customer's whole Balance back to them as Luckout leaves NEAR, with no signature of theirs.
+    /// With `to`, the USDC goes there: a 1Click deposit address whose quote pays the customer's own wallet and
+    /// refunds to their own NEAR Intents account. Without it, an EVM customer's goes to their own NEAR Intents
+    /// account and a NEAR customer's to their own account. Only this account itself may call it: its key can
+    /// already replace this code, so the method gives no one a power they didn't have. A failed transfer puts
+    /// the Balance back.
+    #[payable]
+    pub fn send_back(
+        &mut self,
+        account_id: AccountId,
+        to: Option<AccountId>,
+        memo: Option<String>,
+    ) -> Promise {
+        assert_one_yocto();
+        require!(
+            env::predecessor_account_id() == env::current_account_id(),
+            "Only the contract account sends Balances back"
+        );
+        let amount = self.existing_account(&account_id).balance;
+        require!(amount.0 > 0, "Nothing to send back");
+        let payout = Payout::Customer(account_id.clone());
+        match to {
+            Some(to) => {
+                self.debit_withdrawal(&account_id, amount, "send_back");
+                self.send(to, amount.0, payout, memo)
+            }
+            None if is_evm_account(&account_id) => {
+                self.debit_withdrawal(&account_id, amount, "intents");
+                self.send_to_intents(account_id, amount.0, memo)
+            }
+            None => {
+                self.debit_withdrawal(&account_id, amount, "wallet");
+                self.send(account_id, amount.0, payout, memo)
+            }
+        }
+    }
+
     // ---------- treasury ----------
 
     /// The treasury pulls proceeds to itself to refill Bitrefill, within the owner's daily cap.
@@ -799,7 +838,7 @@ impl Contract {
             "proceeds_swept",
             json!({ "amount": amount, "to": treasury, "swept_today": U128(self.swept_today) }),
         );
-        self.send(treasury, amount.0, Payout::Sweep { day })
+        self.send(treasury, amount.0, Payout::Sweep { day }, None)
     }
 
     #[private]
@@ -983,11 +1022,11 @@ impl Contract {
         self.purchases.insert(purchase_id, p);
     }
 
-    fn send(&self, to: AccountId, amount: u128, payout: Payout) -> Promise {
+    fn send(&self, to: AccountId, amount: u128, payout: Payout, memo: Option<String>) -> Promise {
         ext_ft::ext(self.usdc.clone())
             .with_attached_deposit(NearToken::from_yoctonear(1))
             .with_static_gas(GAS_FT_TRANSFER)
-            .ft_transfer(to, U128(amount), None)
+            .ft_transfer(to, U128(amount), memo)
             .then(
                 Self::ext(env::current_account_id())
                     .with_static_gas(GAS_ON_SEND)
@@ -1073,11 +1112,11 @@ impl Contract {
     }
 
     /// Into the customer's own NEAR Intents account: Intents reads the message as the account to credit.
-    fn send_to_intents(&self, to: AccountId, amount: u128) -> Promise {
+    fn send_to_intents(&self, to: AccountId, amount: u128, memo: Option<String>) -> Promise {
         ext_ft::ext(self.usdc.clone())
             .with_attached_deposit(NearToken::from_yoctonear(1))
             .with_static_gas(GAS_FT_TRANSFER_CALL)
-            .ft_transfer_call(intents_account(), U128(amount), None, to.to_string())
+            .ft_transfer_call(intents_account(), U128(amount), memo, to.to_string())
             .then(
                 Self::ext(env::current_account_id())
                     .with_static_gas(GAS_ON_SEND)

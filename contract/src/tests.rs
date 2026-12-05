@@ -1968,3 +1968,126 @@ fn the_fixed_limit_is_above_zero() {
     let mut c = setup(0, USDC);
     set_cap(&mut c, Some(0), Some(2_000));
 }
+
+// ---------- wind-down: sending Balances back ----------
+
+const MEMO: &str = "Luckout is moving to Solana";
+
+fn send_back(c: &mut Contract, who: AccountId, account: AccountId, to: Option<&str>) -> Promise {
+    call(who, DAY, [0; 32], 1);
+    c.send_back(account, to.map(id), Some(MEMO.into()))
+}
+
+#[test]
+fn sending_back_pays_the_whole_balance_to_the_named_address_with_the_memo() {
+    let mut c = setup_evm(5 * USDC);
+    let _ = send_back(&mut c, contract(), evm(), Some("deposit.near"));
+    assert_eq!(evm_balance(&c), 0);
+    assert_eq!(
+        sent(),
+        vec![
+            (
+                usdc(),
+                "ft_transfer".into(),
+                json!({ "receiver_id": "deposit.near", "amount": "5000000", "memo": MEMO }),
+            ),
+            (
+                contract(),
+                "on_send".into(),
+                json!({ "payout": { "Customer": evm() }, "amount": "5000000" }),
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_failed_send_back_puts_the_balance_back() {
+    let mut c = setup_evm(5 * USDC);
+    let _ = send_back(&mut c, contract(), evm(), Some("deposit.near"));
+    as_(contract());
+    c.on_send(
+        Payout::Customer(evm()),
+        U128(5 * USDC),
+        Err(PromiseError::Failed),
+    );
+    assert_eq!(evm_balance(&c), 5 * USDC);
+}
+
+#[test]
+fn without_an_address_an_evm_balance_goes_to_their_own_intents_account() {
+    let mut c = setup_evm(5 * USDC);
+    let _ = send_back(&mut c, contract(), evm(), None);
+    assert_eq!(evm_balance(&c), 0);
+    assert_eq!(
+        sent(),
+        vec![
+            (
+                usdc(),
+                "ft_transfer_call".into(),
+                json!({ "receiver_id": "intents.near", "amount": "5000000", "memo": MEMO, "msg": evm() }),
+            ),
+            (
+                contract(),
+                "on_send_to_intents".into(),
+                json!({ "account_id": evm(), "amount": "5000000" }),
+            ),
+        ]
+    );
+}
+
+#[test]
+fn without_an_address_a_near_balance_goes_to_their_own_account() {
+    let mut c = setup(0, 5 * USDC);
+    let _ = send_back(&mut c, contract(), alice(), None);
+    assert_eq!(balance(&c), 0);
+    assert_eq!(
+        sent()[0],
+        (
+            usdc(),
+            "ft_transfer".into(),
+            json!({ "receiver_id": "alice.near", "amount": "5000000", "memo": MEMO }),
+        )
+    );
+}
+
+#[test]
+#[should_panic(expected = "Only the contract account sends Balances back")]
+fn the_owner_cannot_send_balances_back() {
+    let mut c = setup_evm(5 * USDC);
+    let _ = send_back(&mut c, owner(), evm(), Some("owner.near"));
+}
+
+#[test]
+#[should_panic(expected = "Only the contract account sends Balances back")]
+fn the_operator_cannot_send_balances_back() {
+    let mut c = setup_evm(5 * USDC);
+    let _ = send_back(&mut c, operator(), evm(), Some("server.near"));
+}
+
+#[test]
+#[should_panic(expected = "Requires attached deposit of exactly 1 yoctoNEAR")]
+fn sending_back_needs_a_full_access_signature() {
+    let mut c = setup_evm(5 * USDC);
+    as_(contract());
+    let _ = c.send_back(evm(), None, None);
+}
+
+#[test]
+#[should_panic(expected = "Nothing to send back")]
+fn an_empty_balance_is_not_sent_back() {
+    let mut c = setup(0, USDC);
+    call(alice(), DAY, [0; 32], 1);
+    let _ = c.withdraw(U128(USDC));
+    let _ = send_back(&mut c, contract(), alice(), None);
+}
+
+#[test]
+fn sending_back_leaves_held_purchases_alone() {
+    let mut c = setup(500 * USDC, 50 * USDC);
+    raise_limits(&mut c);
+    as_(operator());
+    buy_normal(&mut c, 1, 10 * USDC);
+    let _ = send_back(&mut c, contract(), alice(), Some("deposit.near"));
+    assert_eq!(balance(&c), 0);
+    assert_eq!(sent()[0].2["amount"], (40 * USDC).to_string());
+}
