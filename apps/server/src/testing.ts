@@ -1,3 +1,4 @@
+import { BitrefillUnavailable } from "@luckout/api"
 import { address, getTransactionDecoder, lamports as kitLamports } from "@solana/kit"
 import {
   ComputeBudgetProgram,
@@ -15,7 +16,8 @@ import { createHash, randomBytes } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { Alerts } from "./Alerts.ts"
 import { Bitrefill } from "./Bitrefill.ts"
-import { type Client, GuestClient } from "./GuestClient.ts"
+import { type Client, GuestClient, PriceClient } from "./GuestClient.ts"
+import { Lookups } from "./Lookups.ts"
 import {
   base58,
   IDL_PROGRAM_ID,
@@ -59,6 +61,34 @@ export const fakeGuestClient = (
     byId: (id) => clients.find((c) => c.id === id && !(c.expiresAt && c.expiresAt * 1000 <= Date.now())),
     token: () => Effect.succeed("guest-login")
   })
+
+/**
+ * Bitrefill's price client, faked: each login is "visitor-login-1", "visitor-login-2"... lasting 6 hours. `made` counts
+ * them and `asked` every try. `fail` makes logins fail, as when Bitrefill refuses or doesn't answer; `slow` makes each
+ * take 20 real milliseconds, so two at once would overlap.
+ */
+export const fakePriceClient = (o: { fail?: () => boolean; slow?: boolean } = {}) => {
+  const made = { count: 0, asked: 0 }
+  const layer = Layer.succeed(
+    PriceClient,
+    PriceClient.of({
+      mint: () =>
+        Effect.promise(() => new Promise((r) => setTimeout(r, o.slow ? 20 : 0))).pipe(
+          Effect.andThen(Effect.suspend(() => {
+            made.asked += 1
+            return o.fail?.()
+              ? Effect.fail(new BitrefillUnavailable({ message: "Bitrefill guest login failed: HTTP 503" }))
+              : Effect.sync(() => ({ token: `visitor-login-${++made.count}`, expiresIn: 21_600 }))
+          }))
+        )
+    })
+  )
+  return { made, layer }
+}
+
+/** The real Lookups on a faked price client (fakePriceClient) and Alerts into `said`; needs a database. */
+export const lookupsWith = (price = fakePriceClient(), said: Array<string> = []) =>
+  Lookups.layer.pipe(Layer.provide(price.layer), Layer.provide(alertsInto(said)))
 
 /** Alerts that only keep what the admins would hear, in `said`. */
 export const alertsInto = (said: Array<string> = []) =>

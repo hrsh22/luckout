@@ -4,7 +4,7 @@ import { SqlClient } from "effect/sql"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DbMemory } from "./Db.ts"
-import { GuestClient, renewalFailed } from "./GuestClient.ts"
+import { GuestClient, PriceClient, renewalFailed } from "./GuestClient.ts"
 import { sealWith } from "./Seal.ts"
 import { alertsInto } from "./testing.ts"
 
@@ -224,4 +224,48 @@ test("an expiry in milliseconds, or not a finite number, stops the server at sta
       why
     )
   }
+})
+
+test("the price client registers itself the first time a lookup needs it, apart from the client that buys, and gives every caller a login of its own", async () => {
+  const b = fakeBitrefill({ valid: ["client-seed"] })
+  const said: Array<string> = []
+  const r = await run(
+    Effect.gen(function*() {
+      const ctx = yield* Layer.build(
+        Layer.mergeAll(GuestClient.layer, PriceClient.layer).pipe(
+          Layer.provide(alertsInto(said)),
+          Layer.provide(Layer.succeed(FetchHttpClient.Fetch, b.fetch)),
+          Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: seed(0) })))
+        )
+      )
+      const prices = Context.get(ctx, PriceClient)
+      const guest = Context.get(ctx, GuestClient)
+      const before = b.registered.length
+      const [one, two] = [yield* prices.mint(), yield* prices.mint()]
+      const sql = yield* SqlClient.SqlClient
+      const rows = yield* sql<
+        { key: string }
+      >`SELECT key FROM settings WHERE key LIKE 'bitrefill_%clients' ORDER BY key`
+      return { before, one, two, rows: rows.map((x) => x.key), buyer: guest.newest()?.id }
+    }).pipe(Effect.scoped)
+  )
+  assert.equal(r.before, 0, "nothing registered until a lookup needs it")
+  assert.deepEqual(b.registered, [{
+    client_name: "Luckout (staging) prices",
+    token_endpoint_auth_method: "client_secret_post",
+    grant_types: ["client_credentials"],
+    redirect_uris: []
+  }], "no callback: customers never connect through it")
+  assert.deepEqual(
+    [r.one, r.two],
+    [{ token: "login-client-1", expiresIn: 21_600 }, { token: "login-client-1", expiresIn: 21_600 }]
+  )
+  assert.deepEqual(b.logins, ["client-1", "client-1", "client-1"], "the new client checked, then a login per caller")
+  assert.deepEqual(r.rows, ["bitrefill_price_clients"], "kept on its own; the seed from the .env stays the buyer's")
+  assert.equal(r.buyer, "client-seed")
+  assert.deepEqual(said, [
+    `Bitrefill's price client registered (the first price lookup): the new client lasts until ${
+      new Date(days(90) * 1000).toISOString().slice(0, 10)
+    }`
+  ])
 })

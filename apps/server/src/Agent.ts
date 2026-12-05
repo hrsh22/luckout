@@ -17,6 +17,7 @@ import type { Bitrefill } from "./Bitrefill.ts"
 import type { Account, Deposits } from "./Deposits.ts"
 import { guestLimitRefusal, type Purchases } from "./Purchases.ts"
 import { chainName, type TopUp } from "./TopUp.ts"
+import { CurrentVisitor } from "./Lookups.ts"
 
 // The Agent (ADR-0001, ADR-0006): a plain tool-calling loop on NEAR AI Cloud's
 // OpenAI-compatible API, over Effect's HttpClient. Safety is structural, not prompt-based:
@@ -794,5 +795,6 @@ export const makeAgent = (deps: {
         deposit: verified ? turn.deposit : undefined,
         history: history
       }
-    })
+      // Its price lookups are this customer's own, as in their browser (Lookups.ts).
+    }).pipe(Effect.provideService(CurrentVisitor, { key: `account:${accountId}` }))
 }

@@ -1,6 +1,8 @@
 import { ByteSize, Effect, Layer } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
-import { rateLimit } from "./RateLimit.ts"
+import { randomBytes } from "node:crypto"
+import { CurrentVisitor, type Visitor } from "./Lookups.ts"
+import { rateLimit, requestBucket } from "./RateLimit.ts"
 
 // What every request passes through before a route sees it, whichever route that is. main.ts serves the
 // routes behind it, and Edge.test.ts serves the same thing on a real HTTP server.
@@ -12,6 +14,39 @@ import { rateLimit } from "./RateLimit.ts"
  * with it.
  */
 export const MAX_BODY = ByteSize.kibibytes(64)
+
+/**
+ * The cookie that tells a browser's price lookups apart (Lookups.ts): a random id, nothing else; the login it names
+ * stays on the server. `__Host-`: a browser takes it only Secure, for path /, and with no Domain, so it goes back only
+ * to the API host that set it. Staging's API never sees production's cookie, nor production's staging's, and an id
+ * from elsewhere would only name nothing here: each server keeps its own logins in its own memory.
+ */
+export const VISITOR_COOKIE = "__Host-luckout_visitor"
+/** 16 random bytes, base64url. */
+const VISITOR_ID = /^[\w-]{22}$/
+const VISITOR_COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: "30 days" } as const
+
+/**
+ * Names the request's visitor for its price lookups: by the cookie, or by IP until the browser has one. Only our own
+ * pages are given the cookie (a browser's call from them names its Origin), and only with an answer that used a login
+ * (Visitor.used): a script or an agent on /mcp keeps no cookie, so it stays one visitor per IP rather than a new one,
+ * and a new login, every call.
+ */
+const visitor = (allowedOrigins: ReadonlyArray<string>) =>
+  HttpRouter.middleware((app) =>
+    Effect.gen(function*() {
+      const req = yield* HttpServerRequest.HttpServerRequest
+      const ip = requestBucket(req)
+      const id = req.cookies[VISITOR_COOKIE]
+      const ours = req.headers.origin !== undefined && allowedOrigins.includes(req.headers.origin)
+      const v: Visitor = id !== undefined && VISITOR_ID.test(id)
+        ? { key: `browser:${id}`, ip }
+        : { key: `ip:${ip}`, ip, ...(ours ? { newId: randomBytes(16).toString("base64url") } : {}) }
+      const res = yield* Effect.provideService(app, CurrentVisitor, v)
+      return v.used && v.newId
+        ? HttpServerResponse.setCookieUnsafe(res, VISITOR_COOKIE, v.newId, VISITOR_COOKIE_OPTIONS)
+        : res
+    }), { global: true })
 
 export const edge = (allowedOrigins: ReadonlyArray<string>) =>
   Layer.mergeAll(
@@ -40,6 +75,8 @@ export const edge = (allowedOrigins: ReadonlyArray<string>) =>
           )
       }), { global: true }),
     HttpRouter.middleware(rateLimit, { global: true }),
+    // Inside the rate limit, so it reads the client's address as nginx gave it.
+    visitor(allowedOrigins),
     // Read past the limit and the read fails: the API answers 413, and /mcp its own parse error.
     HttpRouter.middleware(Effect.provideService(HttpServerRequest.MaxBodySize, MAX_BODY), { global: true })
   )

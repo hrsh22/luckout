@@ -1,9 +1,24 @@
 import { BitrefillUnavailable, CatalogPage, type Category, Voucher, VoucherSummary } from "@luckout/api"
 import { PublicKey } from "@solana/web3.js"
 import { decode as decodeToon } from "@toon-format/toon"
-import { Cache, Clock, Config, Context, Data, Effect, Exit, flow, Layer, Option, Schedule, Schema } from "effect"
+import {
+  Cache,
+  Clock,
+  Config,
+  Context,
+  Data,
+  Deferred,
+  Effect,
+  Exit,
+  flow,
+  Layer,
+  Option,
+  Schedule,
+  Schema
+} from "effect"
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { GuestClient } from "./GuestClient.ts"
+import { CurrentVisitor, Lookups } from "./Lookups.ts"
 import { readSetting, writeSetting } from "./Settings.ts"
 import { Cluster } from "./Solana.ts"
 
@@ -441,11 +456,13 @@ const refusal = (e: unknown) =>
     )
   )
 
-// MCP allows 30 calls a minute per key. A mainnet server needs a guest client to start (main.ts), so there the key
-// makes only these price lookups (drop that check and the key buys too, and these numbers need another look): orders
-// and delivery polls use the guest login or the customer's own Bitrefill login, each with its own limit. The catalog
-// copy is read over REST twice a day (COPY_PAGE_GAP), which isn't counted here: the documented 30 is MCP's.
-// Lookups take at most 27 a minute, leaving 3 spare.
+// A visitor's lookup goes on their own guest login when they can have one (Lookups.ts), counted against it alone.
+// Otherwise it takes the shared allowance below, on our API key: MCP allows 30 calls a minute per key. A mainnet server
+// needs a guest client to start (main.ts), so there the key makes only these price lookups (drop that check and the key
+// buys too, and these numbers need another look): orders and delivery polls use the guest login or the customer's own
+// Bitrefill login, each with its own limit. The catalog copy is read over REST twice a day (COPY_PAGE_GAP), which isn't
+// counted here: the documented 30 is MCP's. The numbers are the admins' (LookupSettings.shared; the defaults in
+// DEFAULT_LOOKUPS), never past 27 together, leaving 3 spare.
 // A purchase's price check may use 24, browsing (catalog pages, quotes) at most 16, so browsing can never starve a
 // purchase. Of browsing's 16, refreshing a price we could already show stops while 6 are left, kept for cards never
 // priced yet. A page for a card no listing knows (see `isListed`) looks it up from 3 more of its own: the first 3 such
@@ -453,10 +470,6 @@ const refusal = (e: unknown) =>
 // if Bitrefill already said so, see `missing`). So a card newer than our catalog copy still loads, and made-up ids
 // can't use up anyone else's lookups. Each limit counts the lookups sent in the last 60 seconds, however Bitrefill's
 // minute falls.
-const LOOKUPS_PER_MINUTE = 24
-const BROWSE_LOOKUPS_PER_MINUTE = 16
-const FIRST_VIEW_LOOKUPS = 6
-const UNLISTED_LOOKUPS_PER_MINUTE = 3
 /**
  * How old a price may be. A quote (what the customer confirms) and Buy take one at most a minute old. A card's page
  * may show one up to 10 minutes old. When the minute's lookups are used up or Bitrefill doesn't answer, pages and
@@ -738,6 +751,8 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       // Our OAuth client for guest checkout (ADR-0012), renewed by itself (GuestClient.ts).
       const guestLogin = yield* GuestClient
       const guest = !testnet && guestLogin.newest() !== undefined
+      const lookups = yield* Lookups
+      const allowance = () => lookups.settings().shared
 
       const http = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk)
       const base = http.pipe(
@@ -952,7 +967,7 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       const spendLookup = (limit: number, unlisted: boolean) =>
         Effect.flatMap(Clock.currentTimeMillis, (now) => {
           sent = sent.filter((s) => s.at > now - 60_000)
-          if (sent.filter((s) => s.unlisted === unlisted).length >= (unlisted ? UNLISTED_LOOKUPS_PER_MINUTE : limit)) {
+          if (sent.filter((s) => s.unlisted === unlisted).length >= (unlisted ? allowance().unlisted : limit)) {
             return Effect.fail(new BitrefillUnavailable({ message: unlisted ? UNKNOWN_BUSY : PRICES_BUSY }))
           }
           sent.push({ at: now, unlisted })
@@ -968,9 +983,9 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         m.set(id, v)
         if (m.size > 1_000) m.delete(m.keys().next().value!)
       }
-      const lookup = (id: string, limit: number, unlisted = false) =>
-        spendLookup(limit, unlisted).pipe(
-          Effect.andThen(mcp("get-product-details", { product_id: id, currency: "USD" }, McpProduct)),
+      /** What a lookup's answer means for the card: its price remembered, or Bitrefill saying it hasn't got it. */
+      const settle = (id: string) => (call: Effect.Effect<typeof McpProduct.Type, Rejected | BitrefillUnavailable>) =>
+        call.pipe(
           Effect.mapError((e) => {
             const why = e._tag === "Rejected" ? e.reason : e.message
             // Bitrefill's own limit is a busy minute like ours: it says nothing about the card.
@@ -992,6 +1007,59 @@ export class Bitrefill extends Context.Service<Bitrefill, {
               remember(lastKnown, id, { product, at })
             })
           )
+        )
+      const askFor = (id: string, token?: string) =>
+        mcp("get-product-details", { product_id: id, currency: "USD" }, McpProduct, token)
+      /** On the shared allowance. */
+      const lookup = (id: string, limit: number, unlisted = false) =>
+        spendLookup(limit, unlisted).pipe(Effect.andThen(askFor(id)), settle(id))
+
+      // On the visitor's own login. Visitors asking for the same card at once share one lookup, whoever's login it's on.
+      const flights = new Map<string, Deferred.Deferred<typeof McpProduct.Type | undefined, BitrefillUnavailable>>()
+      /**
+       * The card looked up on the visitor's own login, or undefined when there's no visitor or they have no login to
+       * spare (see Lookups.login): then the shared allowance answers. A login Bitrefill stops taking (401) is dropped.
+       */
+      const ownLookup = (
+        id: string,
+        purchase: boolean,
+        waited = false
+      ): Effect.Effect<typeof McpProduct.Type | undefined, BitrefillUnavailable> =>
+        Effect.gen(function*() {
+          const visitor = yield* CurrentVisitor
+          if (!visitor) return undefined
+          const flying = flights.get(id)
+          if (flying) {
+            // The visitor who asked first had no login to spare: this one tries their own, once.
+            const found = yield* Deferred.await(flying)
+            return found ?? (waited ? undefined : yield* ownLookup(id, purchase, true))
+          }
+          // Taken before the login is fetched, so a visitor asking meanwhile waits for this lookup.
+          const done = Deferred.makeUnsafe<typeof McpProduct.Type | undefined, BitrefillUnavailable>()
+          flights.set(id, done)
+          return yield* Effect.gen(function*() {
+            const token = yield* lookups.login(visitor, purchase)
+            if (!token) {
+              lookups.shared()
+              return undefined
+            }
+            return yield* askFor(id, token).pipe(
+              Effect.tapError((e) =>
+                e._tag === "Rejected" && e.reason.startsWith("HTTP 401")
+                  ? Effect.sync(() => lookups.drop(visitor))
+                  : Effect.void
+              ),
+              settle(id)
+            )
+          }).pipe(Effect.onExit((exit) => {
+            flights.delete(id)
+            return Deferred.done(done, exit)
+          }))
+        })
+      /** The visitor's own lookup; failing for any reason but a missing card, it leaves the card to the shared allowance. */
+      const ownFirst = (id: string, purchase: boolean) =>
+        ownLookup(id, purchase).pipe(
+          Effect.catch((e) => e.message === NO_SUCH_VOUCHER ? Effect.fail(e) : Effect.succeed(undefined))
         )
 
       /**
@@ -1018,11 +1086,8 @@ export class Bitrefill extends Context.Service<Bitrefill, {
             if (unlisted && gone !== undefined && now - gone < NOT_FOUND_MS) {
               return Effect.fail(new BitrefillUnavailable({ message: NO_SUCH_VOUCHER }))
             }
-            return lookup(
-              id,
-              recent(id, now) ? BROWSE_LOOKUPS_PER_MINUTE - FIRST_VIEW_LOOKUPS : BROWSE_LOOKUPS_PER_MINUTE,
-              unlisted
-            )
+            const { browse, firstView } = allowance()
+            return lookup(id, recent(id, now) ? browse - firstView : browse, unlisted)
           }),
         { capacity: 1_000, timeToLive: (exit) => Exit.isSuccess(exit) ? "1 minute" : "5 seconds" }
       )
@@ -1031,12 +1096,23 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       // ponytail: when more than 10 cards in view need a new price in one minute, the rest show their last one, and cards
       // never priced since the server started share what's left of browsing's 16 (at least 6); past that they answer
       // busy until the next minute. The key already uses most of Bitrefill's 30; a higher limit from Bitrefill would lift both.
+      // A visitor's own login comes first (ownFirst), and doesn't need a card's listing: it's their own lookups to spend.
       const shownPrice = (id: string, maxAge: number) =>
         Effect.flatMap(Clock.currentTimeMillis, (now) => {
           const last = recent(id, now)
           if (last && now - last.at < maxAge) return Effect.succeed(last.product)
-          return Cache.get(browseLookups, id).pipe(
-            Effect.catch((e) => last && e.message !== NO_SUCH_VOUCHER ? Effect.succeed(last.product) : Effect.fail(e))
+          const gone = missing.get(id)
+          if (!isListed(id) && gone !== undefined && now - gone < NOT_FOUND_MS) {
+            return Effect.fail(new BitrefillUnavailable({ message: NO_SUCH_VOUCHER }))
+          }
+          return ownFirst(id, false).pipe(
+            Effect.flatMap((own) =>
+              own ? Effect.succeed(own) : Cache.get(browseLookups, id).pipe(
+                Effect.catch((e) =>
+                  last && e.message !== NO_SUCH_VOUCHER ? Effect.succeed(last.product) : Effect.fail(e)
+                )
+              )
+            )
           )
         })
       // A purchase takes a price at most a minute old, and otherwise looks it up on the whole budget: a browsing
@@ -1044,7 +1120,10 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       const purchasePrice = (id: string) =>
         Effect.flatMap(Clock.currentTimeMillis, (now) => {
           const last = lastKnown.get(id)
-          return last && now - last.at < FRESH_PRICE_MS ? Effect.succeed(last.product) : lookup(id, LOOKUPS_PER_MINUTE)
+          if (last && now - last.at < FRESH_PRICE_MS) return Effect.succeed(last.product)
+          return ownFirst(id, true).pipe(
+            Effect.flatMap((own) => own ? Effect.succeed(own) : lookup(id, allowance().purchase))
+          )
         })
 
       const voucher = Effect.fn("Bitrefill.voucher")(

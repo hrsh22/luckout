@@ -1010,6 +1010,75 @@ export class AdminUser extends Schema.Class<AdminUser>("AdminUser")({
   bitrefillConnected: Schema.Boolean
 }) {}
 
+const whole = (minimum: number, maximum: number) => Schema.Int.check(Schema.isBetween({ minimum, maximum }))
+
+/**
+ * How the server looks up Bitrefill's prices (Lookups.ts): each visitor on a guest login of their own, which Bitrefill
+ * allows 30 lookups a minute, and behind it the shared allowance on our API key, as before. Admins change these.
+ */
+export const LookupSettings = Schema.Struct({
+  /** Off: every lookup uses the shared allowance. */
+  enabled: Schema.Boolean,
+  /** Lookups a minute one visitor's login makes while browsing. Their purchase may take it to 28, under Bitrefill's 30. */
+  perVisitor: whole(1, 28),
+  /** New logins one IP (an IPv6 /64) may get in a minute, and in an hour. */
+  newPerIpMinute: whole(1, 60),
+  newPerIpHour: whole(1, 1_000),
+  /** New logins a minute for everyone together, kept under what Bitrefill's login endpoint takes. */
+  newPerMinute: whole(1, 600),
+  /** A login unused this many minutes is dropped. */
+  idleMinutes: whole(1, 360),
+  /** The most logins kept at once: past it, the one unused longest goes. */
+  maxKept: whole(100, 100_000),
+  /** After 3 failed logins in a row, no new one for this many minutes. */
+  pauseMinutes: whole(1, 240),
+  /**
+   * The shared allowance a minute, on our API key: a purchase's lookups, browsing's share of those, the part of
+   * browsing's kept for cards never priced yet, and extra for cards no listing knows (a new card, or a mistyped link).
+   */
+  shared: Schema.Struct({
+    purchase: whole(1, 27),
+    browse: whole(1, 27),
+    firstView: whole(0, 26),
+    unlisted: whole(0, 10)
+  }).check(Schema.makeFilter((s) => {
+    const issues: Array<Schema.FilterIssue> = []
+    if (s.purchase + s.unlisted > 27) {
+      issues.push({ path: ["unlisted"], issue: "A purchase's and unknown cards' lookups together stay at 27 or under" })
+    }
+    if (s.browse > s.purchase) issues.push({ path: ["browse"], issue: "Browsing can't have more than a purchase" })
+    if (s.firstView >= s.browse) issues.push({ path: ["firstView"], issue: "Keep fewer than browsing has" })
+    return issues
+  }))
+}).check(Schema.makeFilter((s) =>
+  s.newPerIpHour >= s.newPerIpMinute
+    ? undefined
+    : { path: ["newPerIpHour"], issue: "An hour can't allow fewer than a minute" }
+))
+export type LookupSettings = typeof LookupSettings.Type
+
+/** What the lookups did lately, for the admin panel. */
+export class LookupStats extends Schema.Class<LookupStats>("LookupStats")({
+  /** Visitors' logins kept now. */
+  active: Schema.Int,
+  /** New logins in the last minute and the last hour. */
+  newLastMinute: Schema.Int,
+  newLastHour: Schema.Int,
+  /** Lookups in the last hour on visitors' own logins, and on the shared allowance instead (no login: off, capped or paused). */
+  ownLastHour: Schema.Int,
+  sharedLastHour: Schema.Int,
+  /** Logins Bitrefill refused or didn't answer in the last hour. */
+  failedLastHour: Schema.Int,
+  /** No new logins until then (ms since 1970), after failures in a row. */
+  pausedUntil: Schema.optional(Schema.Number)
+}) {}
+
+export class AdminLookups extends Schema.Class<AdminLookups>("AdminLookups")({
+  settings: LookupSettings,
+  defaults: LookupSettings,
+  stats: LookupStats
+}) {}
+
 // Left out of /openapi.json: to anyone but an admin, these endpoints don't exist.
 export class AdminApi extends HttpApiGroup.make("admin").add(
   /** 204 for an admin, NotFound for everyone else: decides whether the menu shows the Admin link. */
@@ -1026,6 +1095,13 @@ export class AdminApi extends HttpApiGroup.make("admin").add(
   HttpApiEndpoint.post("sales", "/admin/sales", {
     payload: Schema.Struct({ open: Schema.Boolean }),
     success: ShopStatus,
+    error: NotFound
+  }),
+  /** How Bitrefill's prices are looked up (LookupSettings), and what the lookups did lately. */
+  HttpApiEndpoint.get("lookups", "/admin/lookups", { success: AdminLookups, error: NotFound }),
+  HttpApiEndpoint.post("setLookups", "/admin/lookups", {
+    payload: LookupSettings,
+    success: AdminLookups,
     error: NotFound
   }),
   HttpApiEndpoint.post("retry", "/admin/purchases/:id/retry", {
