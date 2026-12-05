@@ -1,6 +1,9 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+/* Set before the first paint when this browser was signed in last time (lib/session-hint.ts). */
+@custom-variant signed-in (&:where([data-signed-in] *));
+
 @theme {
   --font-sans: var(--font-general), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-cabinet), var(--font-general), ui-sans-serif, sans-serif;
@@ -48,7 +51,8 @@
 }
 
 @layer base {
-  html { background: var(--color-canvas); color: var(--color-ink); scroll-behavior: smooth; }
+  /* The scrollbar's room is always kept, so a page that's short while it loads doesn't shift sideways. */
+  html { background: var(--color-canvas); color: var(--color-ink); scroll-behavior: smooth; scrollbar-gutter: stable; }
   /* Decorative blobs sit partly off-screen: clip, never scroll sideways (clip keeps the sticky header working). */
   body {
     font-family: var(--font-sans);

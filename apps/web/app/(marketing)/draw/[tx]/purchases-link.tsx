@@ -3,16 +3,17 @@
 import { ArrowLeft } from "lucide-react"
 import Link from "next/link"
 import { useEffect, useState } from "react"
+import { STORAGE } from "@/lib/session-hint"
 
 /**
  * Back to their purchases, for a signed-in customer checking their own Draw; a visitor from a shared link gets none.
- * Reads the session the Web App saved (STORAGE in lib/session.tsx) instead of importing it: this page loads no wallet code.
+ * Reads the session the Web App saved, without lib/session.tsx: this page loads no wallet code.
  */
 export function PurchasesLink() {
   const [signedIn, setSignedIn] = useState(false)
   useEffect(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem("luckout.session") ?? "null") as { expiresAt?: number } | null
+      const saved = JSON.parse(localStorage.getItem(STORAGE) ?? "null") as { expiresAt?: number } | null
       setSignedIn((saved?.expiresAt ?? 0) > Date.now())
     } catch {}
   }, [])
