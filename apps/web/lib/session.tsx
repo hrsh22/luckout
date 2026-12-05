@@ -9,6 +9,7 @@ import { api, errorMessage, UNAUTHORIZED } from "./api"
 import { claimCart, releaseCart } from "./cart"
 import { nameOf, onPrivy, privyWallet, type Saved, stillMaking } from "./session-rules.ts"
 import { markSignedIn, STORAGE } from "./session-hint.ts"
+import { rememberReturn } from "./sign-in-return.ts"
 
 /** The customer's Customer account in the program (amounts are micro-USDC strings). */
 export type ContractAccount = CustomerAccount
@@ -141,11 +142,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
    */
   const toServer = useCallback(async (): Promise<Saved> => {
     for (let attempt = 0;; attempt++) {
+      // Where Privy keeps them in its HttpOnly cookies (production), the page reads none and sends "": the server
+      // takes them from the cookies (Auth.ts privyTokens).
       const [accessToken, identityToken] = await Promise.all([privy.getAccessToken(), getIdentityToken()])
-      if (!accessToken || !identityToken) throw new Error("Privy didn't finish signing you in. Try again.")
       try {
         const s: ServerSession = await api((c) =>
-          c.auth.privy({ payload: new PrivySignIn({ accessToken, identityToken }) })
+          c.auth.privy({
+            payload: new PrivySignIn({ accessToken: accessToken ?? "", identityToken: identityToken ?? "" })
+          })
         )
         return { accountId: s.accountId, expiresAt: s.expiresAt }
       } catch (e) {
@@ -283,6 +287,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         return
       }
       setSigning(true)
+      // Google and Telegram leave the page and come back to /sign-in, which sends the customer on to here.
+      rememberReturn()
       login()
     })
 

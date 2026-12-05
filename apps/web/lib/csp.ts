@@ -40,13 +40,22 @@ export type CspOptions = {
   readonly dev: boolean
   /** A Vercel preview deployment, where Vercel adds its toolbar. */
   readonly preview: boolean
+  /** Privy on our own domain (privyAppOrigin), where Privy keeps its tokens in HttpOnly cookies: production only. */
+  readonly privyApp?: string | undefined
 }
+
+/**
+ * Privy's API on our domain, privy.<site>: the CNAME Privy's HttpOnly cookies ask for, so they're set on our domain and
+ * reach our API but no script on the page.
+ */
+export const privyAppOrigin = (site: string) => `https://privy.${new URL(site).hostname.replace(/^www\./, "")}`
 
 /** Where browsers send violations: our API logs each and tells the admins of a new one once a day (CspReports.ts). */
 export const reportUrl = (api: string) => `${new URL(api).origin}/csp-report`
 
-export const contentSecurityPolicy = ({ nonce, api, cluster, dev, preview }: CspOptions) => {
+export const contentSecurityPolicy = ({ nonce, api, cluster, dev, preview, privyApp }: CspOptions) => {
   const apiOrigin = new URL(api).origin
+  const privy = [...PRIVY, ...(privyApp ? [privyApp] : [])]
   const live = preview ? [VERCEL_LIVE] : []
   const directives: Record<string, ReadonlyArray<string>> = {
     "default-src": ["'self'"],
@@ -66,15 +75,15 @@ export const contentSecurityPolicy = ({ nonce, api, cluster, dev, preview }: Csp
     "connect-src": [
       "'self'",
       apiOrigin,
-      ...PRIVY,
+      ...privy,
       ...PRIVY_CONNECT,
       ...(SOLANA_RPC[cluster] ? [SOLANA_RPC[cluster]] : []),
       ...live,
       // `next dev` reloads over a WebSocket to itself.
       ...(dev ? ["ws:"] : [])
     ],
-    "frame-src": [...PRIVY, ...WALLETCONNECT_FRAMES, TELEGRAM_FRAME, TURNSTILE, ...live],
-    "child-src": [...PRIVY, ...WALLETCONNECT_FRAMES],
+    "frame-src": [...privy, ...WALLETCONNECT_FRAMES, TELEGRAM_FRAME, TURNSTILE, ...live],
+    "child-src": [...privy, ...WALLETCONNECT_FRAMES],
     "worker-src": ["'self'", "blob:"],
     "manifest-src": ["'self'"],
     "object-src": ["'none'"],

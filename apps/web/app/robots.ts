@@ -6,7 +6,7 @@ export default function robots(): MetadataRoute.Robots {
   // engine, and a customer who lands on one from a search result is in the wrong place.
   if (siteUrl !== "https://www.luckout.wtf") return { rules: { userAgent: "*", disallow: "/" } }
   return {
-    rules: { userAgent: "*", allow: "/", disallow: ["/purchases", "/wallet", "/settings", "/admin"] },
+    rules: { userAgent: "*", allow: "/", disallow: ["/purchases", "/wallet", "/settings", "/admin", "/sign-in"] },
     sitemap: `${siteUrl}/sitemap.xml`
   }
 }

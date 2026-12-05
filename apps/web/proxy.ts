@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server"
-import { contentSecurityPolicy, reportingEndpoints } from "./lib/csp.ts"
+import { contentSecurityPolicy, privyAppOrigin, reportingEndpoints } from "./lib/csp.ts"
 
 /**
  * Report-only while staging walks every flow under it; enforced once nothing it reports is ours. Until then the
@@ -19,7 +19,11 @@ export function proxy(request: NextRequest) {
     api,
     cluster: process.env.NEXT_PUBLIC_SOLANA_CLUSTER ?? "devnet",
     dev: process.env.NODE_ENV === "development",
-    preview: process.env.VERCEL_ENV === "preview"
+    preview: process.env.VERCEL_ENV === "preview",
+    // Not lib/site.ts: it brings the API client into every request's proxy.
+    privyApp: process.env.VERCEL_ENV === "production"
+      ? privyAppOrigin(process.env.NEXT_PUBLIC_SITE_URL || "https://www.luckout.wtf")
+      : undefined
   })
   const headers = new Headers(request.headers)
   headers.set("x-nonce", nonce)

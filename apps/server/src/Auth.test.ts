@@ -9,7 +9,7 @@ import { createHmac, generateKeyPairSync, type KeyObject, sign } from "node:cryp
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { test } from "node:test"
-import { Auth, AuthorizationLive, dropCookie, sessionToken, startSession } from "./Auth.ts"
+import { Auth, AuthorizationLive, dropCookie, privyTokens, sessionToken, startSession } from "./Auth.ts"
 import { unsealWith } from "./Seal.ts"
 import { DbMemory } from "./Db.ts"
 import { edge } from "./Edge.ts"
@@ -243,7 +243,7 @@ const AuthGroup = HttpApiBuilder.group(SessionTestApi, "auth", (handlers) =>
   Effect.gen(function*() {
     const auth = yield* Auth
     return handlers.handleAll({
-      privy: ({ payload }) => startSession(auth.privy(payload))
+      privy: ({ payload }) => startSession(Effect.flatMap(privyTokens(payload), auth.privy))
     })
   }))
 const SessionGroup = HttpApiBuilder.group(SessionTestApi, "session", (handlers) =>
@@ -325,6 +325,20 @@ test("the session token reaches the browser only as an HttpOnly cookie, which ev
     // A page on a sibling site (same registrable domain, so the browser would attach the cookie) can't use it.
     const sibling = await post("/session/sign-out", { cookie, origin: "https://testnet.luckout.test" })
     assert.equal(sibling.status, 403)
+
+    // Where Privy keeps its tokens in its own HttpOnly cookies (production), the page sends none and the cookies sign
+    // in; tokens in the body still win; with neither, the customer is told to try again.
+    const privyCookies = (t: { accessToken: string; identityToken: string }) =>
+      `privy-token=${t.accessToken}; privy-id-token=${t.identityToken}`
+    const empty = { accessToken: "", identityToken: "" }
+    const byCookie = await post("/auth/privy", { cookie: privyCookies(tokens(ALICE)) }, empty)
+    assert.equal(byCookie.status, 200)
+    assert.equal((await byCookie.json()).accountId, ALICE)
+    const both = await post("/auth/privy", { cookie: privyCookies(tokens(ALICE)) }, tokens(DAVE))
+    assert.equal((await both.json()).accountId, DAVE)
+    const neither = await post("/auth/privy", {}, empty)
+    assert.equal(neither.status, 401)
+    assert.match((await neither.json()).message, /didn't finish signing you in/)
 
     // Signing out ends the session on the server and tells the browser to drop the cookie.
     const out = await post("/session/sign-out", { cookie })
