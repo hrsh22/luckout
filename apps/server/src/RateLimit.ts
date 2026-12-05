@@ -97,12 +97,14 @@ export const clientBucket = (ip: string) => {
 const windows = new Map<string, { count: number; resetAt: number }>()
 let sweptAt = 0
 
+/** Who `req` counts against (clientBucket of clientAddress), once nginx's X-Forwarded-For has been read (`forwarded`). */
+export const requestBucket = (req: HttpServerRequest.HttpServerRequest) =>
+  clientBucket(clientAddress(Option.getOrElse(req.remoteAddress, () => "unknown"), req.headers["cf-connecting-ip"]))
+
 const limit = HttpMiddleware.make((app) =>
   Effect.gen(function*() {
     const req = yield* HttpServerRequest.HttpServerRequest
-    const ip = clientBucket(
-      clientAddress(Option.getOrElse(req.remoteAddress, () => "unknown"), req.headers["cf-connecting-ip"])
-    )
+    const ip = requestBucket(req)
     const max = limitFor(req.url)
     const key = `${ip} ${max}`
     const now = Date.now()

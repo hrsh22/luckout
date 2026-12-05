@@ -31,7 +31,8 @@ import { Connect } from "./Connect.ts"
 import { DbLive } from "./Db.ts"
 import { Deposits, DepositsWebhook } from "./Deposits.ts"
 import { edge } from "./Edge.ts"
-import { GuestClient } from "./GuestClient.ts"
+import { GuestClient, PriceClient } from "./GuestClient.ts"
+import { Lookups } from "./Lookups.ts"
 import { McpRoute } from "./Mcp.ts"
 import { Monitor } from "./Monitor.ts"
 import { decodeEvents, type DrawEvent, isSignature, maxCashback, VRF_PROGRAM } from "./Program.ts"
@@ -422,6 +423,7 @@ const TopUpHandlers = HttpApiBuilder.group(Api, "topup", (handlers) =>
 const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
   Effect.gen(function*() {
     const admin = yield* Admin
+    const lookups = yield* Lookups
     const signedInAdmin = Effect.gen(function*() {
       const { accountId } = yield* CurrentAccount
       if (!admin.isAdmin(accountId)) return yield* new NotFound()
@@ -440,6 +442,8 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
         ),
       users: () => Effect.andThen(signedInAdmin, admin.users),
       sales: ({ payload }) => Effect.flatMap(signedInAdmin, (by) => admin.setSales(payload.open, by)),
+      lookups: () => Effect.andThen(signedInAdmin, lookups.view),
+      setLookups: ({ payload }) => Effect.flatMap(signedInAdmin, (by) => lookups.save(payload, by)),
       retry: ({ params }) =>
         Effect.flatMap(
           signedInAdmin,
@@ -480,8 +484,11 @@ const Services = Layer.mergeAll(Telegram.layer, Monitor, Admin.layer).pipe(
   Layer.provideMerge(
     Layer.mergeAll(Bitrefill.layer, Solana.layer.pipe(Layer.provide(Chain.layer)), OneClick.layer, Verifier.layer)
   ),
-  // Bitrefill buys and prices with the newest guest client, and Connect refreshes each Connection with its own.
-  Layer.provideMerge(GuestClient.layer),
+  // Each visitor's price lookups on a login of their own, from the price client (Lookups.ts).
+  Layer.provideMerge(Lookups.layer),
+  // Bitrefill buys with the newest guest client, and Connect refreshes each Connection with its own. Visitors' price
+  // logins come from a second client of their own.
+  Layer.provideMerge(Layer.mergeAll(GuestClient.layer, PriceClient.layer)),
   Layer.provideMerge(Alerts.layer),
   Layer.provideMerge(DbLive)
 )

@@ -8,6 +8,7 @@ import { type DrawEvent, isSignature, maxCashback } from "./Program.ts"
 import { Purchases } from "./Purchases.ts"
 import { Solana } from "./Solana.ts"
 import { Telegram } from "./Telegram.ts"
+import { CurrentVisitor, type Visitor } from "./Lookups.ts"
 
 // Luckout as a tool for other AI agents: a read-only MCP server (Streamable HTTP at POST /mcp,
 // JSON replies, no sessions). An agent can search gift cards, price one in every mode with its
@@ -19,7 +20,8 @@ export interface Tool {
   readonly name: string
   readonly description: string
   readonly inputSchema: Record<string, unknown>
-  run(args: Record<string, unknown>): Promise<unknown>
+  /** `visitor`: who called, for their price lookups (Lookups.ts). */
+  run(args: Record<string, unknown>, visitor?: Visitor): Promise<unknown>
 }
 
 /** A refusal meant for the calling agent; any other error stays in our logs. */
@@ -31,7 +33,7 @@ const reply = (id: unknown, result: unknown) => ({ jsonrpc: "2.0", id, result })
 const failure = (id: unknown, code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } })
 
 /** One JSON-RPC message in, its reply out; undefined for a notification, which gets none. */
-export const respond = async (message: unknown, tools: ReadonlyArray<Tool>) => {
+export const respond = async (message: unknown, tools: ReadonlyArray<Tool>, visitor?: Visitor) => {
   if (!message || typeof message !== "object" || Array.isArray(message)) return failure(null, -32600, "Invalid request")
   const m = message as { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: Record<string, unknown> }
   if (m.jsonrpc !== "2.0" || typeof m.method !== "string") return failure(m.id ?? null, -32600, "Invalid request")
@@ -64,7 +66,8 @@ export const respond = async (message: unknown, tools: ReadonlyArray<Tool>) => {
       const args = m.params?.arguments
       try {
         const result = await tool.run(
-          args && typeof args === "object" && !Array.isArray(args) ? args as Record<string, unknown> : {}
+          args && typeof args === "object" && !Array.isArray(args) ? args as Record<string, unknown> : {},
+          visitor
         )
         return reply(m.id, { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], isError: false })
       } catch (e) {
@@ -98,8 +101,9 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
   const runtime = yield* FiberSet.makeRuntimePromise()
 
   // Same wording as the public catalog endpoints: upstream details (an RPC URL holds its key) stay in our logs.
-  const run = async <A>(e: Effect.Effect<A, { message: string }>) => {
-    const r = await runtime(Effect.match(e, {
+  // The tools run outside the request, so its visitor (an agent keeps no cookie: its IP) comes along by hand.
+  const run = async <A>(e: Effect.Effect<A, { message: string }>, visitor?: Visitor) => {
+    const r = await runtime(Effect.match(visitor ? Effect.provideService(e, CurrentVisitor, visitor) : e, {
       onFailure: (err) => ({
         failed: "_tag" in err && err._tag === "SolanaUnavailable"
           ? "Solana isn't answering right now. Try again in a moment."
@@ -144,8 +148,8 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
         properties: { id: { type: "string", description: "Card id from search_gift_cards" } },
         required: ["id"]
       },
-      run: async (args) => {
-        const v = await run(bitrefill.voucher(text(args, "id")))
+      run: async (args, visitor) => {
+        const v = await run(bitrefill.voucher(text(args, "id")), visitor)
         return {
           id: v.id,
           name: v.name,
@@ -169,7 +173,7 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
         },
         required: ["id", "value"]
       },
-      run: async (args) => {
+      run: async (args, visitor) => {
         const id = text(args, "id")
         const value = text(args, "value")
         const asked = args.mode === undefined ? undefined : text(args, "mode", 10).toLowerCase()
@@ -177,7 +181,7 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
         const modes = asked === undefined ? Object.values(MODES) : [MODES[asked]!]
         const { versions, min_lucky_checkout } = await run(solana.config)
         const quotes = await Promise.all(modes.map(async (m) => {
-          const q = await run(purchases.quote(id, value, m === "normal" ? undefined : m.lucky))
+          const q = await run(purchases.quote(id, value, m === "normal" ? undefined : m.lucky), visitor)
           // Under the smallest Lucky Checkout, one card alone is bought at Normal: no odds to give.
           const version = q.mode === "normal" ? undefined : versions[q.mode.lucky]
           const outcomes = version
@@ -300,7 +304,8 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
       Effect.gen(function*() {
         const body = yield* request.json.pipe(Effect.map((json) => ({ json })), Effect.orElseSucceed(() => undefined))
         if (!body) return HttpServerResponse.jsonUnsafe(failure(null, -32700, "Parse error"), { status: 400 })
-        const out = yield* Effect.promise(() => respond(body.json, tools))
+        const visitor = yield* CurrentVisitor
+        const out = yield* Effect.promise(() => respond(body.json, tools, visitor))
         return out ? HttpServerResponse.jsonUnsafe(out) : HttpServerResponse.empty({ status: 202 })
       })),
     // No server-sent events: every reply comes back on its POST.

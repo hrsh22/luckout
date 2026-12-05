@@ -1,14 +1,15 @@
 import { NodeHttpServer } from "@effect/platform-node"
 import { AuthApi, Session, Unauthorized } from "@luckout/api"
 import { ByteSize, Effect, Layer } from "effect"
-import { HttpRouter } from "effect/http"
+import { HttpRouter, HttpServerResponse } from "effect/http"
 import { HttpApi, HttpApiBuilder } from "effect/http-api"
 import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { test } from "node:test"
 import { Bitrefill } from "./Bitrefill.ts"
-import { edge, MAX_BODY } from "./Edge.ts"
+import { edge, MAX_BODY, VISITOR_COOKIE } from "./Edge.ts"
+import { CurrentVisitor } from "./Lookups.ts"
 import { McpRoute } from "./Mcp.ts"
 import { Purchases } from "./Purchases.ts"
 import { Solana } from "./Solana.ts"
@@ -31,6 +32,12 @@ const AuthHandlers = HttpApiBuilder.group(Api, "auth", (handlers) =>
   }))
 const Routes = Layer.mergeAll(
   HttpApiBuilder.layer(Api).pipe(Layer.provide(AuthHandlers)),
+  // Says who the edge took the caller for; with ?use, as if a price lookup used their login.
+  HttpRouter.add("GET", "/visitor", (request) =>
+    Effect.map(Effect.service(CurrentVisitor), (v) => {
+      if (v && request.url.includes("use")) v.used = true
+      return HttpServerResponse.jsonUnsafe({ key: v?.key, ip: v?.ip })
+    })),
   McpRoute.pipe(Layer.provide([
     Layer.succeed(Bitrefill, fakeBitrefill()),
     Layer.succeed(Solana, {} as Solana["Service"]),
@@ -101,4 +108,43 @@ test("no API answer may be stored by a browser or a proxy: not a session, not a 
     for (let i = 0; i < 25 && limited?.status !== 429; i++) limited = await post(`${url}/auth/privy`, signIn)
     assert.equal(limited?.status, 429)
     assert.equal(limited?.headers.get("cache-control"), "no-store")
+  }))
+
+test("a browser's visitor cookie: given only with an answer that used a login, host-only so staging and production never share it, and read back after", () =>
+  served(async (url) => {
+    const get = (path: string, headers: Record<string, string> = {}) => fetch(`${url}${path}`, { headers })
+    const ours = { origin: "https://luckout.test" }
+    const plain = await get("/visitor", ours)
+    const agent = await get("/visitor?use")
+    const used = await get("/visitor?use", { ...ours, "x-forwarded-for": "203.0.113.9" })
+    const cookie = used.headers.get("set-cookie") ?? ""
+    const id = /^__Host-luckout_visitor=([\w-]{22});/.exec(cookie)?.[1]
+    const back = await get("/visitor?use", { ...ours, cookie: `${VISITOR_COOKIE}=${id}` })
+    const junk = await get("/visitor", { ...ours, cookie: `${VISITOR_COOKIE}=../../etc` })
+    return {
+      plain: { body: await plain.json(), cookie: plain.headers.get("set-cookie") },
+      agent: { body: await agent.json(), cookie: agent.headers.get("set-cookie") },
+      used: await used.json(),
+      cookie,
+      id,
+      back: { body: await back.json(), cookie: back.headers.get("set-cookie") },
+      junk: await junk.json()
+    }
+  }).then((r) => {
+    assert.deepEqual(r.plain.body, { key: "ip:127.0.0.1", ip: "127.0.0.1" })
+    assert.equal(r.plain.cookie, null, "nothing looked up, nothing set")
+    assert.equal(r.agent.cookie, null, "a call from no page of ours (a script, an agent) is never given one")
+    assert.equal(r.agent.body.key, "ip:127.0.0.1")
+    assert.deepEqual(
+      r.used,
+      { key: "ip:203.0.113.9", ip: "203.0.113.9" },
+      "the client nginx names, by IP until it has a cookie"
+    )
+    assert.ok(r.id, `a random id: ${r.cookie}`)
+    // __Host-: Secure, path /, no Domain, so the browser sends it only to the API host that set it.
+    assert.match(r.cookie, /; Max-Age=2592000; Path=\/; HttpOnly; Secure; SameSite=Lax$/)
+    assert.doesNotMatch(r.cookie, /Domain/i)
+    assert.deepEqual(r.back.body, { key: `browser:${r.id}`, ip: "127.0.0.1" })
+    assert.equal(r.back.cookie, null, "a browser with its cookie isn't given another")
+    assert.equal(r.junk.key, "ip:127.0.0.1", "a cookie that isn't one of ours names no one")
   }))

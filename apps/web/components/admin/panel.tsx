@@ -2,6 +2,7 @@
 
 import { CashbackCapSheet } from "@/components/admin/cashback-cap"
 import { ShopControls, ValueSheet } from "@/components/admin/controls"
+import { LookupsCard } from "@/components/admin/lookups"
 import { OwnerBanner, useOwner } from "@/components/admin/owner"
 import { PurchasesCard } from "@/components/admin/purchases"
 import { FundReserveSheet, WithdrawSheet } from "@/components/admin/reserve"
@@ -228,6 +229,11 @@ function Dashboard({ o }: { o: AdminOverview }) {
         </div>
         <LimitsCard o={o} />
         <UndeliveredList cards={o.undelivered} />
+      </section>
+
+      <section className="flex flex-col gap-4">
+        <h2 className="font-display text-3xl font-extrabold">Bitrefill price lookups</h2>
+        <LookupsCard />
       </section>
 
       <section className="grid items-start gap-4 lg:grid-cols-[1fr_1.25fr]">

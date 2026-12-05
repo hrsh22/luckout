@@ -35,6 +35,7 @@ import { Purchases } from "./Purchases.ts"
 import { closedMessage, Sales } from "./Sales.ts"
 import { Cluster, Solana, SolanaUnavailable } from "./Solana.ts"
 import { TopUp } from "./TopUp.ts"
+import { CurrentVisitor } from "./Lookups.ts"
 
 /** How long a button under the Agent's reply works (ADR-0007). */
 const OFFER_TTL_MS = 10 * 60 * 1000
@@ -742,6 +743,8 @@ export class Telegram extends Context.Service<Telegram, {
           (items.length === 1
             ? Effect.map(purchases.create(w.accountId, items[0]!), (one) => [one])
             : purchases.createCart(w.accountId, items)).pipe(
+              // Its price check is on the customer's own login, as the bot's quotes were (Lookups.ts).
+              Effect.provideService(CurrentVisitor, { key: `account:${w.accountId}` }),
               Effect.match({
                 onFailure: (e) => ({ cards: [[e.message]], notice: e.message }),
                 onSuccess: (bought) => ({ cards: bought.map((p) => purchaseLines(p, webOrigin)), notice: lost })

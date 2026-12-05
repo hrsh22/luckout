@@ -24,9 +24,13 @@ import {
 } from "./Bitrefill.ts"
 import { DbMemory } from "./Db.ts"
 import { GuestClient } from "./GuestClient.ts"
-import { alertsInto, fakeGuestClient } from "./testing.ts"
+import { CurrentVisitor, DEFAULT_LOOKUPS, Lookups, type Visitor } from "./Lookups.ts"
+import { alertsInto, fakeGuestClient, fakePriceClient, lookupsWith } from "./testing.ts"
 
-/** Bitrefill's layer, with a guest client exactly when the env names one; its login is faked, so nothing real is registered. */
+/**
+ * Bitrefill's layer, with a guest client exactly when the env names one; its login is faked, so nothing real is
+ * registered. Visitors' logins come from a faked price client: with no visitor in hand, every lookup is the shared one.
+ */
 const bitrefillLayer = Layer.unwrap(
   Effect.map(
     Config.option(Config.String("BITREFILL_CLIENT_ID")),
@@ -37,12 +41,16 @@ const bitrefillLayer = Layer.unwrap(
             GuestClient,
             fakeGuestClient(Option.isSome(id) ? [{ id: id.value, secret: "secret", expiresAt: 0 }] : [])
           )
-        )
+        ),
+        Layer.provide(lookupsWith())
       )
   )
 )
 /** Bitrefill's layer on our real GuestClient, for a test of its login: the env must keep it from renewing (an expiry of 0). */
-const withRealLogin = Bitrefill.layer.pipe(Layer.provide(GuestClient.layer.pipe(Layer.provide(alertsInto()))))
+const withRealLogin = Bitrefill.layer.pipe(
+  Layer.provide(GuestClient.layer.pipe(Layer.provide(alertsInto()))),
+  Layer.provide(lookupsWith())
+)
 
 test("USD strings convert to micro-USDC exactly", () => {
   assert.equal(usdToMicro("5.53"), 5_530_000)
@@ -215,6 +223,113 @@ test("junk ids spend no lookups, and browsing can never use up the ones a purcha
       18,
       "sixteen for browsing, one for each purchase, none for the junk id or the cached price"
     )
+  } finally {
+    globalThis.fetch = realFetch
+  }
+})
+
+test("a visitor's lookups go on their own login, never the shared allowance; visitors asking for one card at once share one lookup; with no login to spare, the shared allowance answers", async () => {
+  const asked: Array<{ id: string; login: string }> = []
+  let refused = ""
+  const realFetch = globalThis.fetch
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    const url = new URL(String(input instanceof Request ? input.url : input))
+    // The catalog copy can't be read: every card counts as listed until the first one.
+    if (url.pathname !== "/mcp") return new Response("", { status: 500 })
+    const login = (new Headers(init?.headers).get("authorization") ?? "").replace("Bearer ", "")
+    const body = typeof init?.body === "string" ? init.body : new TextDecoder().decode(init?.body as Uint8Array)
+    const id: string = JSON.parse(body).params.arguments.product_id
+    asked.push({ id, login })
+    if (login === refused) return new Response("", { status: 401 })
+    // Slow enough that two visitors asking at once overlap.
+    await new Promise((r) => setTimeout(r, 15))
+    const product = {
+      id,
+      name: id,
+      country_code: "US",
+      currency: "USD",
+      packages: [{ package_value: "10", payment_price: "10.00", payment_currency: "USD" }]
+    }
+    return new Response(`data: ${JSON.stringify({ result: { content: [{ text: JSON.stringify(product) }] } })}\n`, {
+      status: 200
+    })
+  }) as typeof fetch
+  const as = (v: Visitor) => Effect.provideService(CurrentVisitor, v)
+  const visitor = (id: string): Visitor => ({ key: `browser:${id}`, ip: `198.51.100.${id.charCodeAt(0)}` })
+  const since = (from: number) => asked.slice(from).map((a) => `${a.id} ${a.login}`)
+  try {
+    const r = await Effect.runPromise(
+      Effect.gen(function*() {
+        const b = yield* Bitrefill
+        const lookups = yield* Lookups
+        const a = visitor("a")
+        yield* b.voucher("card-1").pipe(as(a))
+        const first = since(0)
+        let n = asked.length
+        // Two visitors on the same card at once: one lookup, on the first one's login.
+        yield* Effect.all([b.voucher("card-2").pipe(as(visitor("b"))), b.voucher("card-2").pipe(as(visitor("c")))], {
+          concurrency: "unbounded"
+        })
+        const together = since(n)
+        // Nineteen more for a: its 20 a minute, none from the shared allowance, which still has all 16 for others.
+        n = asked.length
+        for (let i = 3; i <= 21; i++) yield* b.voucher(`card-${i}`).pipe(as(a))
+        const ownMinute = new Set(since(n).map((x) => x.split(" ")[1]))
+        n = asked.length
+        yield* b.voucher("card-22").pipe(as(a))
+        const pastMinute = since(n)
+        n = asked.length
+        yield* b.voucher("card-23")
+        const server = since(n)
+        // A login Bitrefill stops taking is dropped: that lookup goes to the shared allowance, the next gets a new login.
+        refused = "visitor-login-3"
+        n = asked.length
+        yield* b.voucher("card-30").pipe(as(visitor("d")))
+        yield* b.voucher("card-31").pipe(as(visitor("d")))
+        const dropped = since(n)
+        n = asked.length
+        yield* b.voucher("card-40", { purchase: true }).pipe(as(visitor("e")))
+        const purchase = since(n)
+        yield* lookups.save({ ...DEFAULT_LOOKUPS, enabled: false }, "admin")
+        n = asked.length
+        yield* b.voucher("card-50").pipe(as(visitor("e")))
+        const off = since(n)
+        return {
+          first,
+          together,
+          ownMinute,
+          pastMinute,
+          server,
+          dropped,
+          purchase,
+          off,
+          stats: (yield* lookups.view).stats
+        }
+      }).pipe(
+        Effect.provide(
+          Bitrefill.layer.pipe(
+            Layer.provideMerge(lookupsWith()),
+            Layer.provide(Layer.succeed(GuestClient, fakeGuestClient()))
+          )
+        ),
+        Effect.provide(DbMemory),
+        Effect.provideService(FetchHttpClient.Fetch, (input, init) => globalThis.fetch(input, init)),
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { SOLANA_CLUSTER: "mainnet", BITREFILL_API_KEY: "test-key" } })
+          )
+        )
+      )
+    )
+    assert.deepEqual(r.first, ["card-1 visitor-login-1"])
+    assert.deepEqual(r.together, ["card-2 visitor-login-2"], "one lookup for both, and c needed no login of its own")
+    assert.deepEqual([...r.ownMinute], ["visitor-login-1"])
+    assert.deepEqual(r.pastMinute, ["card-22 test-key"], "past its 20, the shared allowance")
+    assert.deepEqual(r.server, ["card-23 test-key"], "the server's own lookups are the shared allowance's")
+    assert.deepEqual(r.dropped, ["card-30 visitor-login-3", "card-30 test-key", "card-31 visitor-login-4"])
+    assert.deepEqual(r.purchase, ["card-40 visitor-login-5"])
+    assert.deepEqual(r.off, ["card-50 test-key"])
+    assert.equal(r.stats.sharedLastHour, 2, "a's 21st, and e once turned off")
   } finally {
     globalThis.fetch = realFetch
   }
