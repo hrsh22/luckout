@@ -25,7 +25,7 @@ import { HttpApiBuilder } from "effect/http-api"
 import { SqlClient } from "effect/sql"
 import { createServer } from "node:http"
 import { Alerts } from "./Alerts.ts"
-import { Auth, AuthorizationLive, dropCookie, sessionToken, startSession } from "./Auth.ts"
+import { Auth, AuthorizationLive, dropCookie, privyTokens, sessionToken, startSession } from "./Auth.ts"
 import { Bitrefill, NO_SUCH_VOUCHER } from "./Bitrefill.ts"
 import { Connect } from "./Connect.ts"
 import { DbLive } from "./Db.ts"
@@ -277,7 +277,7 @@ const AuthHandlers = HttpApiBuilder.group(Api, "auth", (handlers) =>
       // The token goes only into the HttpOnly session cookie; the answer says who signed in and until when. The login
       // email becomes the Checkout Email if the customer has none yet (ADR-0015); they can change it in Settings.
       privy: ({ payload }) =>
-        startSession(Effect.tap(auth.privy(payload), (s) =>
+        startSession(Effect.tap(Effect.flatMap(privyTokens(payload), auth.privy), (s) =>
           s.linked.email
             ? Effect.flatMap(
               purchases.checkoutEmail(s.accountId),

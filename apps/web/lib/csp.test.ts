@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { contentSecurityPolicy, reportingEndpoints } from "./csp.ts"
+import { contentSecurityPolicy, privyAppOrigin, reportingEndpoints } from "./csp.ts"
 
 const directives = (policy: string) =>
   new Map(
@@ -47,6 +47,16 @@ test("Vercel's toolbar only on previews; eval and the dev socket only under next
   assert.ok(dev.get("script-src")!.includes("'unsafe-eval'"))
   assert.ok(dev.get("connect-src")!.includes("ws:"))
   assert.ok(!dev.has("upgrade-insecure-requests"))
+})
+
+test("in production Privy also answers on our own domain, for its HttpOnly cookies", () => {
+  assert.equal(privyAppOrigin("https://www.luckout.wtf"), "https://privy.luckout.wtf")
+  const d = directives(contentSecurityPolicy({ ...production, privyApp: privyAppOrigin("https://www.luckout.wtf") }))
+  for (const name of ["connect-src", "frame-src", "child-src"]) {
+    assert.ok(d.get(name)!.includes("https://privy.luckout.wtf"), name)
+    assert.ok(d.get(name)!.includes("https://auth.privy.io"), name)
+  }
+  assert.ok(!contentSecurityPolicy(production).includes("privy.luckout.wtf"))
 })
 
 test("next.config.ts sets no Content-Security-Policy, which on Vercel would replace proxy.ts's on the request", async () => {

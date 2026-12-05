@@ -161,6 +161,7 @@ export class Auth extends Context.Service<Auth, {
       const privyClaims = (token: string, what: string) =>
         Effect.gen(function*() {
           if (!appId) return yield* denied("Sign-in isn't set up on this server (PRIVY_APP_ID)")
+          if (!token) return yield* denied("Privy didn't finish signing you in; try again")
           let claims = jwtClaims(token, keys)
           if (claims === "unknown key" && Date.now() - fetchedAt > 60_000) {
             yield* fetchKeys
@@ -314,6 +315,17 @@ export const startSession = <E, R>(signedIn: Effect.Effect<SignedIn, E, R>) =>
       HttpApiBuilder.securitySetCookie(sessionCookie, s.token, { ...COOKIE, expires: new Date(s.expiresAt) }),
       new Session({ accountId: s.accountId, expiresAt: s.expiresAt })
     ))
+
+/**
+ * Privy's tokens for a sign-in: the ones in the body, or, where Privy keeps them in its own HttpOnly cookies on our
+ * domain (production, Privy's security checklist) and the page can't read them, the cookies the request came with.
+ * Either way they're checked in full (Auth.privy); the body's win.
+ */
+export const privyTokens = (body: PrivyTokens) =>
+  Effect.map(HttpServerRequest.HttpServerRequest, (r): PrivyTokens => ({
+    accessToken: body.accessToken || r.cookies["privy-token"] || "",
+    identityToken: body.identityToken || r.cookies["privy-id-token"] || ""
+  }))
 
 /** The session token the request came with, "" without one. */
 export const sessionToken = Effect.map(HttpServerRequest.HttpServerRequest, (r) => r.cookies[sessionCookie.key] ?? "")

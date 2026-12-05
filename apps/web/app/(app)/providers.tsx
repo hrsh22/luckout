@@ -4,6 +4,7 @@ import { SessionProvider, useSession } from "@/lib/session"
 import { Mark } from "@/components/brand"
 import { Welcome } from "@/components/welcome"
 import { markWelcomed, welcomed } from "@/lib/onboarding"
+import { oauthReturnUrl } from "@/lib/sign-in-return"
 import { Dialog } from "@base-ui/react/dialog"
 import { PrivyProvider } from "@privy-io/react-auth"
 import { toSolanaWalletConnectors } from "@privy-io/react-auth/solana"
@@ -36,7 +37,15 @@ const PRIVY_CONFIG = {
 export function AppProviders({ children, nonce }: { children: React.ReactNode; nonce: string | undefined }) {
   // Under the strict policy (lib/csp.ts), Privy hands the page's nonce to the loaders 'strict-dynamic' doesn't cover:
   // Cloudflare Turnstile's, the invisible CAPTCHA in its window.
-  const config = useMemo(() => ({ ...PRIVY_CONFIG, ...(nonce ? { scriptNonce: nonce } : {}) }), [nonce])
+  // Google and Telegram come back to /sign-in, the one URL Privy lets them return to (lib/sign-in-return.ts).
+  const config = useMemo(() => {
+    const back = typeof window === "undefined" ? undefined : oauthReturnUrl(window.location)
+    return {
+      ...PRIVY_CONFIG,
+      ...(nonce ? { scriptNonce: nonce } : {}),
+      ...(back ? { customOAuthRedirectUrl: back } : {})
+    }
+  }, [nonce])
   return (
     <PrivyProvider appId={PRIVY_APP_ID} config={config}>
       <MotionConfig reducedMotion="user">
