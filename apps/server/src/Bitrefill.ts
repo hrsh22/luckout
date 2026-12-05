@@ -20,7 +20,7 @@ import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest, HttpCl
 import { GuestClient } from "./GuestClient.ts"
 import { CurrentVisitor, Lookups } from "./Lookups.ts"
 import { OrderLogins } from "./OrderLogins.ts"
-import { readSetting, writeSetting } from "./Settings.ts"
+import { readSetting, settingSavedAt, writeSetting } from "./Settings.ts"
 import { Cluster } from "./Solana.ts"
 
 // On mainnet, cards are bought as a guest through Bitrefill's MCP endpoint with the customer's Checkout
@@ -449,6 +449,26 @@ const REFUSED_BEFORE_PAYMENT = new Set(["INVALID_INPUT", "PRODUCT_NOT_FOUND", "N
 // HTTP statuses that mean the MCP endpoint turned the request away without running the tool.
 const REFUSED_STATUS = new Set([400, 401, 403, 404, 429])
 const httpStatus = (e: unknown) => HttpClientError.isHttpClientError(e) ? e.response?.status ?? 0 : 0
+/** Bitrefill turned a REST request away for its rate limit: how long it asked us to wait, and what it said. */
+class RestLimited extends Data.TaggedError("RestLimited")<{ readonly waitMs: number; readonly detail: string }> {}
+/** The headers that say which of Bitrefill's limits a 429 was, logged with it. */
+const LIMIT_HEADERS = ["ratelimit-policy", "ratelimit-limit", "ratelimit-remaining", "ratelimit-reset", "retry-after"]
+/**
+ * How long a 429 asks us to wait: its Retry-After (seconds, or a date), else until its window resets (RateLimit-Reset,
+ * in seconds), else a minute; never under a second or over an hour.
+ */
+export const limitWait = (headers: Readonly<Record<string, string | undefined>>, now: number) => {
+  const after = headers["retry-after"]?.trim()
+  const reset = headers["ratelimit-reset"]?.trim()
+  const ms = after && /^\d+$/.test(after)
+    ? Number(after) * 1000
+    : after && Number.isFinite(Date.parse(after))
+    ? Date.parse(after) - now
+    : reset && /^\d+$/.test(reset)
+    ? Number(reset) * 1000
+    : 60_000
+  return Math.min(Math.max(ms, 1_000), 3_600_000)
+}
 /** A refusal with its status and the start of Bitrefill's reply, which says why (e.g. purchase_limit_reached). */
 const refusal = (e: unknown) =>
   (HttpClientError.isHttpClientError(e) && e.response ? e.response.text : Effect.succeed("")).pipe(
@@ -541,10 +561,14 @@ const ALL_GIFT_CARDS = [...Object.values(CATEGORY_MAP).flat(), "pets", "pharmacy
 /** Bitrefill's page size. */
 const PAGE = 50
 /**
- * Between two pages of the catalog copy: about 40 a minute, under Bitrefill's 60 a minute and 1,000 an hour for its
- * product list, so the copy of about 100 pages takes under 3 minutes.
+ * Between two pages of the catalog copy: about 40 a minute, under the 60 a minute and 1,000 an hour Bitrefill documents
+ * for its product list (its headers said 120 a minute on 2026-12-05), so the copy of about 120 pages takes 3 minutes.
  */
 const COPY_PAGE_GAP = "1500 millis"
+/** How often the catalog is copied; a restart keeps a copy younger than this and copies again once it's due. */
+const COPY_EVERY_MS = 12 * 60 * 60_000
+/** The most of Bitrefill's rate-limit refusals one copy waits out before it gives up until the next try. */
+const COPY_REFUSALS = 5
 /** Cards on one page of browsing, and the most one search returns. */
 const BROWSE_PAGE = 48
 const SEARCH_LIMIT = 50
@@ -780,12 +804,43 @@ export class Bitrefill extends Context.Service<Bitrefill, {
           message: Option.isNone(apiKey) ? "BITREFILL_API_KEY is not set" : `Bitrefill request failed: ${cause}`
         })
 
-      const get = <A, I>(path: string, schema: Schema.Codec<A, I>, urlParams?: Record<string, string>) =>
+      // A 429 is logged with the headers that say which limit it was, and never retried at once: whoever asked waits as
+      // long as Bitrefill said (RestLimited) or gives up. Anything else is retried 3 times, quickly.
+      const limited = (path: string, e: HttpClientError.HttpClientError) =>
+        (e.response ? e.response.text : Effect.succeed("")).pipe(
+          Effect.orElseSucceed(() => ""),
+          Effect.flatMap((body) =>
+            Effect.map(Clock.currentTimeMillis, (now) => {
+              const h: Readonly<Record<string, string | undefined>> = e.response?.headers ?? {}
+              const said = LIMIT_HEADERS.filter((k) => h[k] !== undefined).map((k) => `${k}: ${h[k]}`).join(", ")
+              return new RestLimited({
+                waitMs: limitWait(h, now),
+                detail: `HTTP 429 on ${path} (${said || "no rate-limit headers"}) ${body.slice(0, 200)}`.trim()
+              })
+            })
+          ),
+          Effect.tap((l) =>
+            Effect.logWarning(
+              `Bitrefill refused a request for its rate limit: ${l.detail}; waiting ${Math.ceil(l.waitMs / 1000)} s`
+            )
+          ),
+          Effect.flatMap((l) => Effect.fail(l))
+        )
+      const restGet = <A, I>(path: string, schema: Schema.Codec<A, I>, urlParams?: Record<string, string>) =>
         rest.get(path, urlParams ? { urlParams } : undefined).pipe(
           Effect.flatMap(HttpClientResponse.schemaBodyJson(data(schema))),
           Effect.map((r) => r.data),
-          retry,
-          Effect.mapError(unavailable)
+          Effect.catchIf(
+            (e): e is HttpClientError.HttpClientError =>
+              HttpClientError.isHttpClientError(e) && e.response?.status === 429,
+            (e) => limited(path, e)
+          ),
+          Effect.retry({ schedule: Schedule.exponential(200), times: 3, while: (e) => !(e instanceof RestLimited) }),
+          Effect.mapError((e) => e instanceof RestLimited ? e : unavailable(e))
+        )
+      const get = <A, I>(path: string, schema: Schema.Codec<A, I>, urlParams?: Record<string, string>) =>
+        restGet(path, schema, urlParams).pipe(
+          Effect.mapError((e) => e instanceof RestLimited ? unavailable(e.detail) : e)
         )
 
       // MCP tools reply over SSE with one text result: JSON for buy-products, TOON for the rest.
@@ -926,26 +981,43 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         logos = new Map(cards.map((c) => [c.id, images(c)]))
       }
       keep(yield* readSetting("catalog", Catalog, []))
+      // When Bitrefill turns a page away for its rate limit, the copy waits as long as it said and asks for the same page
+      // again, up to COPY_REFUSALS times; past that it gives up until the next try, keeping the copy it had.
       const copyCatalog = Effect.gen(function*() {
         const cards: Array<Listed> = []
-        for (let start = 0;; start += PAGE) {
-          if (start > 0) yield* Effect.sleep(COPY_PAGE_GAP)
-          const page = yield* get("/products", Schema.Array(Product), {
+        let refusals = 0
+        for (let start = 0, first = true;; first = false) {
+          if (!first) yield* Effect.sleep(COPY_PAGE_GAP)
+          const page = yield* restGet("/products", Schema.Array(Product), {
             start: String(start),
             limit: String(PAGE),
             category: ALL_GIFT_CARDS.join(",")
-          })
+          }).pipe(
+            Effect.catchTag("RestLimited", (l) =>
+              ++refusals > COPY_REFUSALS
+                ? Effect.fail(unavailable(`${l.detail}; turned away ${COPY_REFUSALS} times in one copy`))
+                : Effect.as(Effect.sleep(l.waitMs), undefined))
+          )
+          if (!page) continue
           cards.push(...page.filter(sellable).map(listedOf))
           if (page.length < PAGE) break
+          start += PAGE
         }
         keep(cards)
         yield* writeSetting("catalog", Catalog, cards, "server")
       })
       if (!testnet && Option.isSome(apiKey)) {
-        yield* copyCatalog.pipe(
-          Effect.tapCause((cause) => Effect.logWarning("copying Bitrefill's catalog failed", cause)),
-          Effect.retry({ schedule: Schedule.spaced("5 minutes") }),
-          Effect.repeat(Schedule.spaced("12 hours")),
+        // A restart (every deploy) keeps a saved copy younger than COPY_EVERY_MS and copies again once it's due, so
+        // deploys don't each read the whole catalog again.
+        const savedAt = catalog.length > 0 ? yield* settingSavedAt("catalog") : undefined
+        const now = yield* Clock.currentTimeMillis
+        const dueIn = savedAt === undefined ? 0 : Math.max(0, savedAt + COPY_EVERY_MS - now)
+        yield* Effect.sleep(dueIn).pipe(
+          Effect.andThen(copyCatalog.pipe(
+            Effect.tapCause((cause) => Effect.logWarning("copying Bitrefill's catalog failed", cause)),
+            Effect.retry({ schedule: Schedule.spaced("10 minutes") }),
+            Effect.repeat(Schedule.spaced("12 hours"))
+          )),
           Effect.forkScoped
         )
       }
