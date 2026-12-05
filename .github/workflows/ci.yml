@@ -31,6 +31,8 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # dprint for everything but the program (dprint.json); the program job checks rustfmt.
+      - run: pnpm exec dprint check
       - run: pnpm typecheck
       # Live tests (Bitrefill, 1Click) run only with LIVE_TESTS=1, never here.
       - run: pnpm test
@@ -69,6 +71,7 @@ jobs:
           echo "21de1236fa39f6f0ad8b53968c6e80b530040bf88ab0557098f37e6becfadd2a  $RUNNER_TEMP/agave-install.sh" | sha256sum -c -
           sh "$RUNNER_TEMP/agave-install.sh"
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - run: cargo fmt --check
       - run: cargo build-sbf --manifest-path luckout/Cargo.toml -- --locked
       - run: ./fixtures.sh
       - run: cargo test --locked

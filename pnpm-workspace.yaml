@@ -8,6 +8,8 @@ allowBuilds:
   # JavaScript fallback, and the browser bundle never builds them anyway.
   bigint-buffer: false
   bufferutil: false
+  # Its postinstall only copies its binary into place; without it, dprint finds the same checked binary on first run.
+  dprint: false
   # Privy's wallet libraries pull it in; it has a plain JavaScript fallback, which the browser bundle uses.
   keccak: false
   utf-8-validate: false
