@@ -1,0 +1,48 @@
+import { money, Note, Step, Steps } from "@/components/docs"
+import { CardPageMock } from "@/components/docs-art"
+import { DEFAULT_LIMITS } from "@luckout/api/limits"
+
+Each card is a gift card for one brand. You pay from your balance, and the code usually arrives within a minute, on the page and by email.
+
+## Find a card
+
+Search the [shop](/shop) or browse its categories. **Pick your country first:** a card works only in its own country and currency, unless it says **Works worldwide**. The shop starts with the country you're browsing from. Change it, or choose **All countries**.
+
+## Buy it
+
+<CardPageMock />
+
+<Steps>
+  <Step title="Choose the amount" tint="sky">In the card's currency, with the price in dollars. Dashed amounts are under the $0.50 minimum.</Step>
+  <Step title="Choose the mode">It starts on your default mode. Each shows what you pay now and how often it pays cashback. See [The four modes](/docs/modes).</Step>
+  <Step title="Tap Buy" tint="gold">The button shows the exact amount, such as **Buy for $24.00**, taken from your balance.</Step>
+</Steps>
+
+On a phone, tap **Review and buy** in the bar at the bottom. For several cards, use the [Cart](/docs/buy/cart).
+
+**Before you buy,** read the card's **How to redeem** and **Terms and validity**. **Recent ones expire** is a guide from recent cards: yours shows its own date once delivered.
+
+## The price
+
+The price is what the card costs Luckout right now on Bitrefill, in US dollars. Normal pays exactly that. A lucky mode adds its extra up front, and the page says how much.
+
+- **Prices refresh** every 20 seconds.
+- **If it rises** before your purchase goes through, you confirm again. You're never charged more than the button showed.
+- **If it falls,** you pay less.
+
+Luckout sources its gift cards from Bitrefill, which isn't affiliated with Luckout.
+
+## If you can't buy yet
+
+| The page says | Do this |
+|---|---|
+| **Sign in to buy** | [Sign in](/docs/sign-in). |
+| **Add $5.00 to buy** | Tap it to [add funds](/docs/add-funds). |
+| **Above your {money(DEFAULT_LIMITS.perPurchase)} per-purchase limit.** | Tap **Raise to…**, or pick a smaller card. See [Limits](/docs/limits). |
+| An email form | Give the [email for your cards](/docs/sign-in#your-email-for-cards), once. |
+| **Purchases are paused. Try again soon.** | Wait a few minutes. Your balance is safe, and withdrawals still work. |
+| **Daily order limit reached. Back at 14:30** | Our supplier's daily order limit is reached. Buying reopens then. |
+
+<Note title="Cashback is capped">
+  Each purchase has a [Cashback Cap](/docs/modes#big-cards). On a big card only part of the price plays, and the page says how much. If the Cashback Reserve runs low, a card may be offered only at its price for a while.
+</Note>

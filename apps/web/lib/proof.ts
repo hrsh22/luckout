@@ -1,22 +1,27 @@
-import type { DrawEvent, GameVersion } from "./draw"
-import { contractId, txEvents, view } from "./chain"
+import type { DrawProof } from "@luckout/api"
+import { api, isNotFound } from "./api.ts"
 
-/** A NEAR transaction hash: base58, 32 bytes. */
-export const TX_HASH = /^[1-9A-HJ-NP-Za-km-z]{43,44}$/
+/** A Solana transaction signature: base58, 64 bytes. */
+export const SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{86,88}$/
+
+/** No such transaction, or one that ran no Draw: a page about it is a 404, not an outage. */
+export class NotOnChain extends Error {}
 
 /**
- * Loads one Draw from its transaction plus the Game Version it was played on.
- * ponytail: asks for the tx as sent by the operator. RPC uses the sender only to find the shard, so a
- * retry_draw (sent by the customer or the relayer) on another shard may not be found; pass its signer
- * if Purchase or the link ever carries it.
+ * The Draws a `finish_draw` transaction recorded, with each one's request to MagicBlock, MagicBlock's answer, and each
+ * Game Version's table (ADR-0005, ADR-0017). Our server reads them from Solana, so no RPC key reaches the browser, and keeps them, since a landed
+ * transaction never changes. The browser recomputes every step itself (proofChecks in lib/draw.ts).
  */
-export async function loadDraw(tx: string) {
-  const config = await view<{ operator: string }>(contractId, "get_config")
-  const { events, time } = await txEvents(tx, config.operator)
-  const draw = events.find((e) => e.event === "draw")?.data[0] as DrawEvent | undefined
-  if (!draw) throw new Error("This transaction has no Draw")
-  const versions = await view<Array<GameVersion>>(contractId, "get_game_versions")
-  const version = versions[draw.game_version]
-  if (!version) throw new Error(`Unknown Game Version ${draw.game_version}`)
-  return { draw, version, time }
-}
+export const loadProof = (signature: string): Promise<DrawProof> =>
+  api((c) => c.drawProof({ params: { signature }, query: {} }), undefined, "20 seconds").catch((e: unknown) => {
+    throw isNotFound(e) ? new NotOnChain("No Draw in this transaction") : e
+  })
+
+/**
+ * The card a Draw Proof link names (`?checkout=&card=`, drawProofPath), or the transaction's first Draw. One transaction
+ * may finish several Checkouts' Draws, each numbering its cards from 0.
+ */
+export const pickDraw = (proof: DrawProof, checkout: string | undefined, card: number | undefined) =>
+  proof.draws.find((d) =>
+    (checkout === undefined || d.checkout === checkout) && (card === undefined || d.card === card)
+  )

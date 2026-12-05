@@ -1,0 +1,56 @@
+import { money, Note, Step, Steps } from "@/components/docs"
+import { BITREFILL_ACCOUNT_LIMITS, DEFAULT_LIMITS, GUEST_LIMITS } from "@luckout/api/limits"
+
+Two kinds of limits apply: your own spending limits, and Bitrefill's limits for each email.
+
+## Your spending limits
+
+They cap what can leave your balance for cards, so even a mistake has a ceiling.
+
+| Limit | Starts at | Counts |
+|---|---|---|
+| **Per purchase** | {money(DEFAULT_LIMITS.perPurchase)} | Each card, including each card in a Cart |
+| **Per day** | {money(DEFAULT_LIMITS.daily)} | Everything you buy from midnight UTC |
+
+**Luckout's program checks them on every purchase,** from the site, the Telegram bot or our server. Only you can change them, so the bot never can.
+
+### Change them
+
+In [Settings](/settings#limits), under **Spending limits**, type new amounts or switch either to **No limit**, then tap **Save limits**. They apply at once, up or down.
+
+A card over a limit says so on its page, such as **Above your {money(DEFAULT_LIMITS.perPurchase)} per-purchase limit**, with a button to raise it.
+
+<Note title="No limit" tint="warn">
+  With no limits, any purchase can spend your whole balance: yours, the bot's or our server's. The page warns you before you save.
+</Note>
+
+## Bitrefill's limits
+
+Each card is a guest order on Bitrefill under your [Checkout Email](/docs/sign-in#your-email-for-cards), and Bitrefill limits each email:
+
+| Cards, last 24 hours | Spent, last 24 hours | Spent, last 30 days |
+|---|---|---|
+| **{GUEST_LIMITS.orders}** | **{money(GUEST_LIMITS.daily)}** | **{money(GUEST_LIMITS.monthly)}** |
+
+- **Per email,** across every account that uses it, including cards bought on Bitrefill's own site.
+- **Rolling,** from when each card was bought, not by calendar day.
+- **In Settings,** with what you've used. A card that would go over is stopped before you pay.
+
+Luckout sources its gift cards from Bitrefill, which isn't affiliated with Luckout.
+
+## Connect Bitrefill
+
+For higher limits, connect your own Bitrefill account. Your cards are then bought on it, under its limits. Luckout still pays: nothing is charged to your Bitrefill account.
+
+| Your Bitrefill account | Cards a day | Per card | Per day | Per month |
+|---|---|---|---|---|
+| **Basic**, unverified | {BITREFILL_ACCOUNT_LIMITS.basic.orders} | {money(BITREFILL_ACCOUNT_LIMITS.basic.perCard)} | {money(BITREFILL_ACCOUNT_LIMITS.basic.daily)} | {money(BITREFILL_ACCOUNT_LIMITS.basic.monthly)} |
+| **Verified**, ID checked | {BITREFILL_ACCOUNT_LIMITS.verified.orders} | {money(BITREFILL_ACCOUNT_LIMITS.verified.perCard)} | {money(BITREFILL_ACCOUNT_LIMITS.verified.daily)} | {money(BITREFILL_ACCOUNT_LIMITS.verified.monthly)} |
+
+<Steps>
+  <Step title="Tap Connect Bitrefill" tint="sky">In [Settings](/settings#bitrefill).</Step>
+  <Step title="Log in to Bitrefill">Allow Luckout within 10 minutes, from the same Luckout account.</Step>
+  <Step title="Back on Luckout" tint="gold">Settings shows your account's limits.</Step>
+</Steps>
+
+While connected, you need no Checkout Email. Bitrefill doesn't tell us your level, so both are shown: verify your ID on Bitrefill to move up. **Disconnect** in Settings puts you back on guest orders.

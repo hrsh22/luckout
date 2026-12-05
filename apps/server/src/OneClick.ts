@@ -2,8 +2,8 @@ import { Cache, Config, Context, Data, Effect, Layer, Option, Redacted, Schema }
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 
 // NEAR Intents 1Click (https://1click.chaindefuser.com/docs/v0/openapi.yaml): swaps between chains
-// through a one-time deposit address. Top-ups use it inward (any chain → USDC on NEAR) and refills
-// outward (USDC on NEAR → exactly the USDC Bitrefill asked for, on Base).
+// through a one-time deposit address. Top-ups use it inward (any chain → USDC on Solana, at the customer's
+// Deposit Address).
 
 export class OneClickUnavailable extends Data.TaggedError("OneClickUnavailable")<{ readonly message: string }> {}
 
@@ -12,7 +12,8 @@ const Token = Schema.Struct({
   blockchain: Schema.String,
   symbol: Schema.String,
   contractAddress: Schema.optional(Schema.NullOr(Schema.String)),
-  decimals: Schema.optional(Schema.Number)
+  decimals: Schema.optional(Schema.Number),
+  price: Schema.optional(Schema.Number)
 })
 export type Token = typeof Token.Type
 
@@ -49,12 +50,13 @@ export type QuoteResponse = typeof QuoteResponse.Type
 
 export interface QuoteRequest {
   readonly dry: boolean
-  readonly swapType: "EXACT_INPUT" | "EXACT_OUTPUT"
+  /** FLEX_INPUT: `amount` is the input expected; whatever arrives above the quote's `minAmountIn` is swapped. */
+  readonly swapType: "EXACT_INPUT" | "EXACT_OUTPUT" | "FLEX_INPUT"
   /** Basis points. */
   readonly slippageTolerance: number
   readonly originAsset: string
   readonly destinationAsset: string
-  /** Base units: the output for EXACT_OUTPUT, the input for EXACT_INPUT. */
+  /** Base units: the output for EXACT_OUTPUT, the input for EXACT_INPUT and FLEX_INPUT. */
   readonly amount: string
   readonly recipient: string
   readonly refundTo: string
@@ -64,6 +66,29 @@ export interface QuoteRequest {
   readonly depositType?: "ORIGIN_CHAIN" | "INTENTS"
   /** Default DESTINATION_CHAIN. INTENTS: delivered to `recipient`'s NEAR Intents account. */
   readonly recipientType?: "DESTINATION_CHAIN" | "INTENTS"
+}
+
+/**
+ * Why a quote must not be used, or undefined when 1Click's echo says it does exactly what was asked: pays that
+ * recipient, refunds to that address, swaps those tokens and that amount, each in the way asked. A customer pays
+ * into the deposit address on our word, so none of it is taken on trust. Only an EVM address compares without case
+ * (it may come back checksummed): a base58 one (Solana, Tron, Bitcoin) is another address in another case.
+ */
+export const echoProblem = (echo: QuoteResponse["quoteRequest"], asked: QuoteRequest): string | undefined => {
+  if (!echo) return "1Click didn't confirm what it quoted"
+  const same = (a: string, b: string) => a === b || (/^0x[0-9a-f]{40}$/i.test(b) && a.toLowerCase() === b.toLowerCase())
+  if (!same(echo.recipient, asked.recipient) || echo.recipientType !== (asked.recipientType ?? "DESTINATION_CHAIN")) {
+    return "1Click quoted a different recipient"
+  }
+  if (!same(echo.refundTo, asked.refundTo) || echo.refundType !== asked.refundType) {
+    return "1Click quoted a different refund address"
+  }
+  if (echo.originAsset !== asked.originAsset || echo.destinationAsset !== asked.destinationAsset) {
+    return "1Click quoted different tokens"
+  }
+  if (echo.depositType !== (asked.depositType ?? "ORIGIN_CHAIN")) return "1Click quoted a different way to pay"
+  if (echo.swapType !== asked.swapType || echo.amount !== asked.amount) return "1Click quoted a different amount"
+  return undefined
 }
 
 /** Where a swap is: PENDING_DEPOSIT, KNOWN_DEPOSIT_TX, INCOMPLETE_DEPOSIT, PROCESSING, SUCCESS, REFUNDED or FAILED. */
@@ -105,7 +130,9 @@ export class OneClick extends Context.Service<OneClick, {
   static readonly layer = Layer.effect(
     OneClick,
     Effect.gen(function*() {
-      const baseUrl = yield* Config.String("ONECLICK_API_URL").pipe(Config.withDefault("https://1click.chaindefuser.com/v0"))
+      const baseUrl = yield* Config.String("ONECLICK_API_URL").pipe(
+        Config.withDefault("https://1click.chaindefuser.com/v0")
+      )
       // Partner key from partners.near-intents.org; without it, 1Click adds a 0.25% fee to every quote.
       const key = yield* Config.option(Config.Redacted("ONECLICK_API_KEY"))
       const http = (yield* HttpClient.HttpClient).pipe(
@@ -133,7 +160,7 @@ export class OneClick extends Context.Service<OneClick, {
           return yield* HttpClientResponse.schemaBodyJson(schema)(res)
         })
       const wrap = <A, E, R>(e: Effect.Effect<A, E, R>) =>
-        e.pipe(Effect.mapError((err) => (err instanceof OneClickUnavailable ? err : fail(`1Click unavailable: ${err}`))))
+        e.pipe(Effect.mapError((err) => err instanceof OneClickUnavailable ? err : fail(`1Click unavailable: ${err}`)))
 
       const tokenCache = yield* Cache.make({
         lookup: (_: "all") => wrap(http.get("/tokens").pipe(Effect.flatMap(read(Schema.Array(Token))))),
@@ -142,28 +169,40 @@ export class OneClick extends Context.Service<OneClick, {
       })
 
       const quote = (request: QuoteRequest) =>
-        wrap(HttpClientRequest.post("/quote").pipe(
-          HttpClientRequest.bodyJsonUnsafe({ depositType: "ORIGIN_CHAIN", recipientType: "DESTINATION_CHAIN", ...request }),
-          http.execute,
-          Effect.flatMap(read(QuoteResponse))
-        ))
+        wrap(
+          HttpClientRequest.post("/quote").pipe(
+            HttpClientRequest.bodyJsonUnsafe({
+              depositType: "ORIGIN_CHAIN",
+              recipientType: "DESTINATION_CHAIN",
+              ...request
+            }),
+            http.execute,
+            Effect.flatMap(read(QuoteResponse))
+          )
+        )
 
       const details = (depositAddress: string) =>
-        wrap(http.get("/status", { urlParams: { depositAddress } }).pipe(
-          Effect.flatMap(read(StatusResponse)),
-          Effect.map((s): SwapDetails => {
-            const d = s.swapDetails
-            const refunded = d?.refundedAmount && d.refundedAmount !== "0" ? d.refundedAmountFormatted ?? undefined : undefined
-            return {
-              status: s.status,
-              amountOut: d?.amountOutFormatted ?? undefined,
-              refunded,
-              refundReason: refunded ? d?.refundReason ?? undefined : undefined,
-              deposited: d?.depositedAmount && d.depositedAmount !== "0" ? d.depositedAmountFormatted ?? undefined : undefined,
-              deliveredTx: d?.destinationChainTxHashes?.[0]?.hash
-            }
-          })
-        ))
+        wrap(
+          http.get("/status", { urlParams: { depositAddress } }).pipe(
+            Effect.flatMap(read(StatusResponse)),
+            Effect.map((s): SwapDetails => {
+              const d = s.swapDetails
+              const refunded = d?.refundedAmount && d.refundedAmount !== "0"
+                ? d.refundedAmountFormatted ?? undefined
+                : undefined
+              return {
+                status: s.status,
+                amountOut: d?.amountOutFormatted ?? undefined,
+                refunded,
+                refundReason: refunded ? d?.refundReason ?? undefined : undefined,
+                deposited: d?.depositedAmount && d.depositedAmount !== "0"
+                  ? d.depositedAmountFormatted ?? undefined
+                  : undefined,
+                deliveredTx: d?.destinationChainTxHashes?.[0]?.hash
+              }
+            })
+          )
+        )
       const status = (depositAddress: string) => details(depositAddress).pipe(Effect.map((d) => d.status))
 
       const submitDeposit = (input: { txHash: string; depositAddress: string; nearSenderAccount?: string }) =>
@@ -171,7 +210,9 @@ export class OneClick extends Context.Service<OneClick, {
           HttpClientRequest.bodyJsonUnsafe(input),
           http.execute,
           Effect.asVoid,
-          Effect.catchCause((cause) => Effect.logWarning("1Click deposit/submit failed (it will notice the deposit anyway)", cause))
+          Effect.catchCause((cause) =>
+            Effect.logWarning("1Click deposit/submit failed (it will notice the deposit anyway)", cause)
+          )
         )
 
       return OneClick.of({ tokens: Cache.get(tokenCache, "all"), quote, status, details, submitDeposit })

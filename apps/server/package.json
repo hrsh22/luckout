@@ -6,25 +6,28 @@
     "dev": "node --env-file-if-exists=../../.env --watch src/main.ts",
     "start": "node --env-file-if-exists=../../.env src/main.ts",
     "typecheck": "tsc",
-    "test": "node --env-file-if-exists=../../.env --test"
+    "test": "node --test",
+    "test:live": "LIVE_TESTS=1 node --env-file-if-exists=../../.env --test src/Bitrefill.test.ts src/TopUp.test.ts"
   },
   "dependencies": {
-    "@effect/platform-node": "4.1.2",
-    "@effect/sql-pg": "4.1.2",
-    "@effect/sql-pglite": "4.1.2",
+    "@effect/platform-node": "4.1.7",
+    "@effect/sql-pg": "4.1.7",
+    "@effect/sql-pglite": "4.1.7",
     "@electric-sql/pglite": "0.5.15",
     "@luckout/api": "workspace:*",
-    "@phala/dcap-qvl-node": "0.3.3",
+    "@phala/dcap-qvl": "0.7.1",
+    "@solana/spl-token": "0.4.14",
+    "@solana/web3.js": "1.98.4",
     "@toon-format/toon": "4.4.0",
-    "borsh": "2.0.0",
-    "effect": "4.1.2",
+    "effect": "4.1.7",
     "grammy": "1.46.0",
-    "near-api-js": "7.4.0",
     "openai": "7.53.0",
     "viem": "2.57.12"
   },
   "devDependencies": {
+    "@solana/kit": "8.6.0",
     "@types/node": "24",
+    "litesvm": "1.6.2",
     "typescript": "6.0.3"
   }
 }

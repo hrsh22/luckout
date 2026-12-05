@@ -1,0 +1,35 @@
+import { ExampleDraw } from "@/components/docs"
+
+Your balance, your limits and every Draw live in Luckout's program on Solana, where anyone can check them. [Is it fair?](/fair) shows the live figures.
+
+## How Luckout earns
+
+Normal costs exactly the price. Every lucky mode averages 105.6% of the price over many purchases. That 5.6% is Luckout's only revenue: no other fees.
+
+The Live Average on [Is it fair?](/fair) shows what lucky buyers have actually paid. A few dozen Draws swing a lot. Thousands settle near 105.6%.
+
+## The tables can't change
+
+Each mode is a Game Version, stored in the program and never edited. The program refuses any table that doesn't average exactly 105.6%, or could leave you above the price after cashback.
+
+## Nobody can retry a Draw
+
+Randomness is requested in the same step that confirms delivery, and that step is final. [The Draw](/docs/draw#why-nobody-can-retry-it) explains why, and how to check one yourself.<ExampleDraw />
+
+## Every cashback is covered first
+
+Before a lucky purchase starts, the program locks its biggest possible cashback from the Cashback Reserve. The [Cashback Cap](/docs/modes#big-cards) limits each purchase, so a run of luck can't drain it.
+
+## What the program guarantees
+
+- **Your balance is yours.** Only you can withdraw it, any time, except what's in a purchase.
+- **Your spending limits** apply to every purchase, the bot's included.
+- **An undelivered card** is refunded in full, with no Draw.
+- **A purchase neither delivered nor cancelled in 24 hours** can be [reclaimed](/docs/refunds#reclaim) in full.
+
+## What you trust us for
+
+- **Delivery.** Solana can't see a gift card code, so Luckout confirms each one. Luckout sources its gift cards from Bitrefill, which isn't affiliated with Luckout.
+- **The mode and amount.** Luckout submits each purchase, capped at what you confirmed and your limits.
+- **MagicBlock.** Its oracle can't choose a value but could hold one back, and MagicBlock can upgrade its program. The Cashback Cap bounds that.
+- **Upgrades.** Luckout can upgrade its program, in public Solana transactions. The source is [on GitHub](https://github.com/hrsh22/luckout).

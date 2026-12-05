@@ -1,12 +1,11 @@
 "use client"
 
 import { shortAccount } from "@/components/avatar"
-import { ago } from "@/components/admin/shared"
+import { ago, stepLabel } from "@/components/admin/shared"
 import { Button, buttonVariants } from "@/components/ui/button"
-import { api, errorMessage } from "@/lib/api"
+import { errorMessage, mutate } from "@/lib/api"
 import { useSession } from "@/lib/session"
 import type { AdminOverview, AttentionPurchase } from "@luckout/api"
-import { useQueryClient } from "@tanstack/react-query"
 import { ArrowUpRight, Check, RotateCw } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
@@ -18,8 +17,13 @@ export function PurchasesCard({ p }: { p: AdminOverview["purchases"] }) {
     <div className="card flex flex-col gap-6 p-7">
       <div>
         <h2 className="font-display text-3xl font-extrabold">Purchases</h2>
-        <p className="mt-1 text-ink-soft">Last 24 hours: {p.today} started, {p.deliveredToday} delivered.</p>
+        <p className="mt-1 text-ink-soft">24 h: {p.today} started, {p.deliveredToday} delivered.</p>
       </div>
+      {p.attentionTotal > p.attention.length && (
+        <p className="text-sm font-medium text-warn">
+          {p.attentionTotal} need attention; oldest {p.attention.length} shown. The rest are in Purchases.
+        </p>
+      )}
       {p.attention.length === 0
         ? (
           <p className="flex items-center gap-3 rounded-[1.5rem] bg-good-soft p-5 font-medium text-good">
@@ -37,14 +41,12 @@ export function PurchasesCard({ p }: { p: AdminOverview["purchases"] }) {
 
 function AttentionRow({ a }: { a: AttentionPurchase }) {
   const { token } = useSession()
-  const qc = useQueryClient()
   const [busy, setBusy] = useState(false)
   const retry = async () => {
     setBusy(true)
     try {
-      await api((c) => c.admin.retry({ params: { id: a.id } }), token)
-      toast.success("Queued: the next pass runs within a minute")
-      await qc.invalidateQueries({ queryKey: ["admin"] })
+      await mutate({ admin: [] }, (c) => c.admin.retry({ params: { id: a.id } }), token)
+      toast.success("Queued, retrying within a minute")
     } catch (e) {
       toast.error(errorMessage(e))
     }
@@ -55,15 +57,28 @@ function AttentionRow({ a }: { a: AttentionPurchase }) {
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-center gap-2 font-semibold">
           {a.voucherName} {a.value}
-          <span className={`pill ${a.step === "stuck" ? "bg-bad-soft! text-bad" : "bg-warn-soft! text-warn"}`}>{a.step}</span>
+          <span className={`pill ${a.step === "stuck" ? "bg-bad-soft! text-bad" : "bg-warn-soft! text-warn"}`}>
+            {stepLabel(a.step)}
+          </span>
         </p>
-        <p className="mt-1 text-sm text-muted">{shortAccount(a.accountId)} · {ago(a.createdAt)} · {a.attempts} attempts</p>
+        <p className="mt-1 text-sm text-muted">
+          {shortAccount(a.accountId)} · {ago(a.createdAt)} · {a.attempts} attempts
+        </p>
         {a.error && <p className="mt-2 line-clamp-3 text-sm text-ink-soft">{a.error}</p>}
       </div>
       {a.retryable
-        ? <Button size="sm" variant="light" loading={busy} onClick={retry}><RotateCw />Retry now</Button>
+        ? (
+          <Button size="sm" variant="light" loading={busy} onClick={retry}>
+            <RotateCw />Retry now
+          </Button>
+        )
         : (
-          <a href={RUNBOOK} target="_blank" rel="noreferrer" className={buttonVariants({ size: "sm", variant: "light" })}>
+          <a
+            href={RUNBOOK}
+            target="_blank"
+            rel="noreferrer"
+            className={buttonVariants({ size: "sm", variant: "light" })}
+          >
             Manual check<ArrowUpRight />
           </a>
         )}

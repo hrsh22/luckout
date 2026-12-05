@@ -3,12 +3,12 @@ import { Context, Effect, Layer, Schema } from "effect"
 import { SqlClient } from "effect/sql"
 import { Alerts } from "./Alerts.ts"
 import { Bitrefill, ORDERS_PER_DAY, type OrderRoom } from "./Bitrefill.ts"
-import { Near } from "./Near.ts"
 import { readSetting, writeSetting } from "./Settings.ts"
+import { Solana } from "./Solana.ts"
 
 // Whether new purchases may start. Three things stop them:
 // - "stopped": any admin, on the server, at once (Admin → Stop sales). For incidents.
-// - "paused": the contract's own pause, which only the owner's wallet can set. The hard stop.
+// - "paused": the program's own pause, which only the owner's wallet can set. The hard stop.
 // - "limit": Bitrefill's orders for the last 24 hours are used up; it reopens on its own.
 // Purchases already in progress finish either way, and customers can always withdraw.
 
@@ -27,8 +27,6 @@ export const closedMessage = (s: ShopStatus) =>
 
 const SalesSetting = Schema.Struct({ open: Schema.Boolean })
 const OPEN = { open: true }
-/** The contract's pause is read at most this often. */
-const PAUSE_TTL_MS = 15_000
 /** Admins hear once when only this many of Bitrefill's daily orders are left. */
 const FEW_LEFT = 3
 
@@ -40,29 +38,19 @@ export class Sales extends Context.Service<Sales, {
     Sales,
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
-      const near = yield* Near
+      const solana = yield* Solana
       const bitrefill = yield* Bitrefill
       const alerts = yield* Alerts
-      let paused = { value: false, at: 0 }
-
-      const contractPaused = Effect.suspend(() =>
-        Date.now() - paused.at < PAUSE_TTL_MS
-          ? Effect.succeed(paused.value)
-          : near.view<{ paused: boolean }>("get_config").pipe(
-            Effect.map((c) => {
-              paused = { value: c.paused, at: Date.now() }
-              return c.paused
-            }),
-            // Unreadable: assume not paused; the contract refuses a paused admission anyway.
-            Effect.orElseSucceed(() => paused.value)
-          )
-      )
+      // Read in the background every 15 s (Solana.recentConfig). Unreadable: assume not paused; the program refuses a
+      // paused admission anyway.
+      const programPaused = solana.recentConfig.pipe(Effect.map((c) => c.paused), Effect.orElseSucceed(() => false))
 
       // Purchases admitted but not yet ordered take a slot too, so two buyers can't both take the last one.
-      const inFlight = sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step IN ('admit', 'ordering')`.pipe(
-        Effect.map((r) => r[0]?.n ?? 0),
-        Effect.orDie
-      )
+      const inFlight = sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step IN ('admit', 'ordering')`
+        .pipe(
+          Effect.map((r) => r[0]?.n ?? 0),
+          Effect.orDie
+        )
 
       // ponytail: in memory, one process; a restart may repeat an alert.
       let told = 0
@@ -74,19 +62,25 @@ export class Sales extends Context.Service<Sales, {
         if (level <= was) return Effect.void
         return Effect.asVoid(alerts.admin(
           level === 2
-            ? `Bitrefill's daily order limit is reached: the shop reopens at ${new Date(room.reopensAt!).toISOString().slice(11, 16)} UTC.`
+            ? `Bitrefill's daily order limit is reached: the shop reopens at ${
+              new Date(room.reopensAt!).toISOString().slice(11, 16)
+            } UTC.`
             : `Bitrefill orders: ${room.used} of ${ORDERS_PER_DAY} used in the last 24 hours.`
         ))
       }
 
       const status = Effect.gen(function*() {
-        const setting = yield* readSetting("sales", SalesSetting, OPEN).pipe(Effect.provideService(SqlClient.SqlClient, sql))
+        const setting = yield* readSetting("sales", SalesSetting, OPEN).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql)
+        )
         if (!setting.open) return new ShopStatus({ open: false, reason: "stopped" })
-        if (yield* contractPaused) return new ShopStatus({ open: false, reason: "paused" })
+        if (yield* programPaused) return new ShopStatus({ open: false, reason: "paused" })
         // Unreadable: assume there's room; Bitrefill refuses an order past its limit anyway (and it's refunded).
         const room = yield* bitrefill.orderLimit(yield* inFlight)
         if (room) yield* watch(room)
-        if (room?.reopensAt !== undefined) return new ShopStatus({ open: false, reason: "limit", reopensAt: room.reopensAt })
+        if (room?.reopensAt !== undefined) {
+          return new ShopStatus({ open: false, reason: "limit", reopensAt: room.reopensAt })
+        }
         return new ShopStatus({ open: true })
       })
 

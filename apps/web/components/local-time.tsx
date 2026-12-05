@@ -7,7 +7,13 @@ export function LocalTime({ iso, options }: { iso: string; options: Intl.DateTim
   const [local, setLocal] = useState(false)
   useEffect(() => setLocal(true), [])
   const d = new Date(iso)
-  return <time dateTime={iso}>{local ? d.toLocaleString(undefined, options) : `${d.toLocaleString("en-US", { ...options, timeZone: "UTC" })} UTC`}</time>
+  return (
+    <time dateTime={iso}>
+      {local
+        ? d.toLocaleString(undefined, options)
+        : `${d.toLocaleString("en-US", { ...options, timeZone: "UTC" })} UTC`}
+    </time>
+  )
 }
 
 /** When daily limits reset (00:00 UTC), in the reader's own time. */

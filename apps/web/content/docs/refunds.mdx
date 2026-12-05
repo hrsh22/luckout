@@ -1,0 +1,49 @@
+import { Note, Step, Steps, Tile, Tiles } from "@/components/docs"
+
+You always get the card you paid for, or your money back.
+
+<Tiles>
+  <Tile title="It can't be delivered" href="#a-card-that-cant-be-delivered" tint="warn">The full amount comes back to your balance by itself.</Tile>
+  <Tile title="It isn't ready in time" href="#a-card-thats-getting-ready" tint="lilac">Cancelled without a charge, or refunded in full.</Tile>
+  <Tile title="Nothing for 24 hours" href="#reclaim" tint="good">Take the full amount back yourself, in one tap.</Tile>
+</Tiles>
+
+## A card that can't be delivered
+
+The full amount, including any lucky extra, goes back to your balance, with no Draw. The purchase shows **Refunded** and why. In a [Cart](/docs/buy/cart), only that card comes back. If Telegram is linked, the bot tells you.
+
+## Part of a refund on its way
+
+Luckout pays Bitrefill from a wallet of its own. When a big card costs more than that wallet holds, Luckout's program pays the difference from your purchase's money, so the card is still bought at once. If that card then fails, that part can't come straight back:
+
+- **The rest** goes back to your balance at once.
+- **That part** is recorded on Solana as owed to you, and never paid from anyone else's money.
+- **Luckout's wallet pays it first,** as soon as it has the money.
+
+Until then the purchase shows **Refund on its way**, with the amount and its record on Solana. If Telegram is linked, the bot tells you when it lands. A [Reclaim](#reclaim) of such a card works the same way.
+
+Luckout sources its gift cards from Bitrefill, which isn't affiliated with Luckout.
+
+## A card that's getting ready
+
+On a very busy day, a card can show **Getting it ready** while Luckout restocks, usually for a few minutes. If you haven't been charged, you can **Cancel** until then. If it isn't ready in time, it's cancelled without a charge, or refunded in full if you were charged.
+
+## Reclaim
+
+If a purchase is neither delivered nor refunded 24 hours after you bought it, Luckout's program lets you take the full amount back yourself. Only you can, and only for your own purchase.
+
+<Steps>
+  <Step title="Find the purchase" tint="sky">In [Purchases](/purchases). After 10 minutes it says **Taking longer than usual**, and when Reclaim opens.</Step>
+  <Step title="Tap Reclaim it" tint="gold">Once 24 hours have passed. The amount is back in your balance, or on its way if part of it had paid Bitrefill. No fee.</Step>
+</Steps>
+
+## Top-Up refunds
+
+If a [Top-Up from another chain](/docs/add-funds/other-chains) doesn't go through, 1Click sends it back to the **refund address** you gave on the chain you paid from, not to the sender. Use an address you control. Your wallet page shows where it went.
+
+- **Only part arrived:** send the rest to the same address before the deadline, or it all goes back.
+- **More than asked is fine:** all of it is swapped into USDC.
+
+<Note title="A delivered card is final">
+  Once delivery is confirmed, the Draw runs and the purchase can't be refunded through Luckout. If a code doesn't work, see [Get help](/docs/support).
+</Note>

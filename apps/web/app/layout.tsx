@@ -1,7 +1,9 @@
 import type { Metadata, Viewport } from "next"
 import localFont from "next/font/local"
-import { Analytics } from "@vercel/analytics/next"
-import { SpeedInsights } from "@vercel/speed-insights/next"
+import { headers } from "next/headers"
+import { preconnect } from "react-dom"
+import { VercelInsights } from "@/components/vercel-insights"
+import { signedInHint } from "@/lib/session-hint"
 import { siteUrl } from "@/lib/site"
 import "./globals.css"
 
@@ -28,20 +30,32 @@ export const metadata: Metadata = {
   // Shared Draw Proof links and Win Cards should point at our domain, not *.vercel.app.
   metadataBase: new URL(siteUrl),
   title: { default: "Luckout: checkout, but lucky", template: "%s | Luckout" },
-  description:
-    "Gift cards for stores around the world, paid in USDC on NEAR. Pay the price, or add a little for a fair, provable chance at cashback. You always get the card.",
+  description: "Gift cards paid in USDC on Solana, with a provable shot at cashback. You always get the card.",
   openGraph: { siteName: "Luckout", type: "website" }
 }
 
 export const viewport: Viewport = { themeColor: "#F2F1F8" }
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // This page view's nonce (proxy.ts): without it the hint below wouldn't run. Reading it renders every page per request.
+  const nonce = (await headers()).get("x-nonce") ?? undefined
+  // Every page asks the server for something once its script runs: the connection is ready by then. No
+  // crossOrigin, as the calls carry the session cookie.
+  if (process.env.NEXT_PUBLIC_API_URL) preconnect(process.env.NEXT_PUBLIC_API_URL)
   return (
-    <html lang="en" data-scroll-behavior="smooth" className={`${general.variable} ${cabinet.variable}`}>
+    // suppressHydrationWarning: the hint below may add data-signed-in before React reads <html>.
+    <html
+      lang="en"
+      data-scroll-behavior="smooth"
+      className={`${general.variable} ${cabinet.variable}`}
+      suppressHydrationWarning
+    >
+      <head>
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: signedInHint }} />
+      </head>
       <body className="min-h-dvh overflow-x-clip">
         {children}
-        <Analytics />
-        <SpeedInsights />
+        <VercelInsights />
       </body>
     </html>
   )

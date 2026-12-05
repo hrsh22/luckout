@@ -1,23 +1,77 @@
-import { AdminInvalid, AdminOverview, AdminPurchase, AdminUser, AttentionPurchase, type CreditSettings, PurchaseInvalid, type RefillView, type RelaySettings, type ShopStatus } from "@luckout/api"
-import { Config, Context, Effect, Layer } from "effect"
+import {
+  ADMIN_LIST_LIMIT,
+  AdminBuffer,
+  AdminInvalid,
+  AdminLogin,
+  AdminOverview,
+  AdminPurchase,
+  AdminUser,
+  AttentionPurchase,
+  GUEST_LIMITS,
+  NotFound,
+  type OwnerAction,
+  type PurchaseInvalid,
+  REFUND_DUE_DAYS,
+  type ShopStatus,
+  UndeliveredCard
+} from "@luckout/api"
+import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token"
+import { PublicKey, SYSVAR_CLOCK_PUBKEY, SYSVAR_RENT_PUBKEY, TransactionInstruction } from "@solana/web3.js"
+import { Config, Context, Effect, Layer, Option } from "effect"
+import { createHash } from "node:crypto"
 import { SqlClient } from "effect/sql"
 import { Alerts } from "./Alerts.ts"
-import { Credit, settingsProblem } from "./Credit.ts"
-import { BASE_GAS_ALERT, GAS_ALERT, spendable } from "./Monitor.ts"
-import { Near, Network } from "./Near.ts"
-import { OPEN_STEPS } from "./Purchases.ts"
-import { Refill } from "./Refill.ts"
-import { Relay } from "./Relay.ts"
+import { Bitrefill, type InvoiceFacts, paymentSeen, refundWord } from "./Bitrefill.ts"
+import { LOW_LINES } from "./Monitor.ts"
+import { GUEST_COUNTED_AT, OPEN_STEPS, PAYING_LIMITS, payingUse, retryPurchase, retryStep } from "./Purchases.ts"
 import { Sales } from "./Sales.ts"
+import { SealKey, unsealWith } from "./Seal.ts"
+import { isSignature, maxCashback } from "./Program.ts"
+import { type RawAccount, Solana } from "./Solana.ts"
 
 // The admin panel's server side. Only accounts in ADMIN_ACCOUNTS get anything; everyone else is
-// told the page doesn't exist. Nothing here moves money: reserve, proceeds, pausing and gas are
-// transactions the admin signs in their own wallet, and the contract checks the owner itself.
+// told the page doesn't exist. Nothing here moves money: the reserve, Proceeds, pausing and caps are
+// transactions prepared here for the owner to sign in their own wallet (ADR-0015), and the program checks
+// the owner itself.
 
-/** Bitrefill's purchase cap on our account, per day across all products (deploy/RUNBOOK.md). */
-const BITREFILL_DAILY_CAP = 15
-/** A purchase that gave up at a step NEAR can safely repeat: confirm and fail are idempotent onchain. */
-const GAVE_UP_AT = /^Gave up after \d+ attempts at (confirm|fail):/
+/** Customers on the users list: each costs one account read per load. */
+const USERS_SHOWN = ADMIN_LIST_LIMIT
+/** Purchases the overview lists as needing attention; the count of all of them comes with it. */
+const ATTENTION_SHOWN = 20
+/** Undelivered cards we paid for that the overview lists: those whose refund from Bitrefill hasn't arrived first, then the latest paid. */
+const UNDELIVERED_SHOWN = 50
+
+const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111")
+
+/** An upgradeable loader account: a buffer (tag 1) or a program's data (tag 3), with its authority and the build it holds. */
+const loaderAccount = (a: RawAccount | undefined, tag: 1 | 3) => {
+  if (!a?.owner.equals(LOADER) || a.data.length < 4 || a.data.readUInt32LE(0) !== tag) return undefined
+  const at = tag === 1 ? 4 : 12
+  return {
+    authority: a.data[at] === 1 ? new PublicKey(a.data.subarray(at + 1, at + 33)) : null,
+    build: a.data.subarray(at + 33)
+  }
+}
+
+/** solana-verify's executable hash: sha256 of the build without its trailing zeros. */
+const buildHash = (build: Buffer) => {
+  let n = build.length
+  while (n > 0 && build[n - 1] === 0) n--
+  return createHash("sha256").update(build.subarray(0, n)).digest("hex")
+}
+
+const keyOf = (text: string) =>
+  Effect.try({
+    try: () => new PublicKey(text),
+    catch: () => new AdminInvalid({ message: `${text} isn't a Solana address` })
+  })
+
+/** What Bitrefill said about a checkout's invoice, as kept (Purchases, Monitor: without emails). */
+type Kept = Omit<InvoiceFacts, "recipients">
+const bitrefillTimes = (b: Kept) =>
+  Object.fromEntries(
+    (["created", "detected", "confirmed", "delivered"] as const).flatMap((k) => b[k] ? [[k, b[k]]] : [])
+  )
 
 interface Row {
   id: string
@@ -30,111 +84,190 @@ interface Row {
   created_at: Date | string
 }
 
-const retryStep = (r: Pick<Row, "step" | "error">) =>
-  OPEN_STEPS.includes(r.step) ? r.step : r.step === "stuck" ? GAVE_UP_AT.exec(r.error ?? "")?.[1] : undefined
-
 export class Admin extends Context.Service<Admin, {
   isAdmin(accountId: string): boolean
   readonly overview: Effect.Effect<AdminOverview>
-  purchases(accountId?: string): Effect.Effect<ReadonlyArray<AdminPurchase>>
+  /** The latest purchases, or one account's; with `id`, only that purchase, however old. */
+  purchases(accountId?: string, id?: string): Effect.Effect<ReadonlyArray<AdminPurchase>>
   readonly users: Effect.Effect<ReadonlyArray<AdminUser>>
-  configureRelay(settings: RelaySettings, by: string): Effect.Effect<RelaySettings>
-  configureCredit(settings: CreditSettings, by: string): Effect.Effect<CreditSettings, AdminInvalid>
-  refill(amount: number | undefined, by: string): Effect.Effect<RefillView, AdminInvalid>
-  resolveRefill(id: string, note: string, by: string): Effect.Effect<void, AdminInvalid>
   /** Stops or restarts new purchases on the server (no wallet needed). */
   setSales(open: boolean, by: string): Effect.Effect<ShopStatus>
   /** Runs a purchase's next step now instead of after its backoff. Never re-buys or re-charges. */
   retry(id: string, by: string): Effect.Effect<void, PurchaseInvalid>
+  /**
+   * An owner transaction for admin `by`, unsigned: the owner pays its fee and signs it alone (the proposed owner, for
+   * `accept_owner`), and `sendOwner` sends it.
+   */
+  ownerTransaction(
+    by: string,
+    action: OwnerAction
+  ): Effect.Effect<{ readonly transaction: string; readonly token: string }, NotFound | AdminInvalid>
+  /** Sends an owner transaction as the owner's wallet signed it (it pays its own fee), and waits until it lands. */
+  sendOwner(by: string, transaction: string): Effect.Effect<{ readonly signature: string }, NotFound | AdminInvalid>
+  /** A buffer holding a build for an upgrade: its hash, to check against CI's, and whether the program can take it. */
+  buffer(by: string, address: string): Effect.Effect<AdminBuffer, NotFound | AdminInvalid>
+  /** Admin `by` saw Bitrefill's refund for checkout `id`'s undelivered cards reach the Pay Wallet, in transaction `tx`. */
+  claimed(id: string, tx: string, by: string): Effect.Effect<void, NotFound | AdminInvalid>
+  /** Admin `by` says the refund recorded for checkout `id` isn't Bitrefill's: the mark goes, and its transfer is never taken for it again. */
+  unclaimed(id: string, by: string): Effect.Effect<void, NotFound>
 }>()("luckout/Admin") {
   static readonly layer = Layer.effect(
     Admin,
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
-      const near = yield* Near
-      const relay = yield* Relay
-      const credit = yield* Credit
-      const refills = yield* Refill
+      const solana = yield* Solana
+      const sealKey = yield* SealKey
+      /** A sealed login list (Auth.ts); nothing if it's missing or can't be opened. */
+      const unsealed = <A>(aad: string, sealed: string | null): A | undefined => {
+        if (!sealed || Option.isNone(sealKey)) return undefined
+        try {
+          return unsealWith(sealKey.value, aad, sealed) as A
+        } catch {
+          return undefined
+        }
+      }
       const sales = yield* Sales
       const alerts = yield* Alerts
-      const network = yield* Network
+      const bitrefill = yield* Bitrefill
       const admins = new Set(
-        (yield* Config.String("ADMIN_ACCOUNTS").pipe(Config.withDefault(""))).split(",").map((a) => a.trim()).filter(Boolean)
+        (yield* Config.String("ADMIN_ACCOUNTS").pipe(Config.withDefault(""))).split(",").map((a) => a.trim()).filter(
+          Boolean
+        )
       )
 
+      const counted = sql.literal(GUEST_COUNTED_AT)
       const overview = Effect.gen(function*() {
-        const gasOf = (role: keyof typeof GAS_ALERT, accountId: string | undefined) =>
-          accountId
-            ? spendable(near, accountId).pipe(Effect.map((s) => [{ role, accountId, spendable: String(s), alertBelow: String(GAS_ALERT[role]) }]))
-            : Effect.succeed([])
-        const [config, reserve, stats, gas, settings, relays, top, purchases, attention, c, r, shop, held] = yield* Effect.all([
-          near.view<{ owner: string; pending_owner?: string | null; operator: string; usdc: string; paused: boolean; cashback_cap: { fixed: string | null; reserve_bps: number | null } }>("get_config"),
-          near.view<{ free: string; locked: string; max_cashback: string; proceeds: string }>("get_reserve"),
-          near.view<{ lucky_settled: number; lucky_amount_total: string; lucky_paid_total: string }>("get_stats"),
-          Effect.all([
-            gasOf("operator", near.operatorId),
-            gasOf("relayer", near.relayerId),
-            gasOf("treasury", near.treasuryId),
-            gasOf("contract", near.contractId)
-          ]).pipe(
-            Effect.map((g) => g.flat())
-          ),
-          relay.settings,
-          sql<{ n: number }>`SELECT count(*)::int AS n FROM relays WHERE created_at > now() - interval '1 day'`,
-          sql<{ account_id: string; n: number }>`
-            SELECT account_id, count(*)::int AS n FROM relays WHERE created_at > now() - interval '1 day'
-            GROUP BY account_id ORDER BY n DESC LIMIT 5`,
-          sql<{ today: number; delivered: number; ordered: number }>`
-            SELECT count(*)::int AS today,
-                   count(*) FILTER (WHERE step = 'settled')::int AS delivered,
-                   count(*) FILTER (WHERE invoice_id IS NOT NULL)::int AS ordered
+        const config = yield* solana.config
+        const [verifier, vault, payWallet, feePayerSol, purchases, attention, shop, checkout, paying, undelivered] =
+          yield* Effect.all([
+            solana.verifier,
+            solana.account(config.vault),
+            solana.account(config.pay_wallet),
+            solana.feePayer ? solana.balance(solana.feePayer) : Effect.succeed(undefined),
+            sql<{ today: number; delivered: number }>`
+            SELECT count(*)::int AS today, count(*) FILTER (WHERE step = 'settled')::int AS delivered
             FROM purchases WHERE created_at > now() - interval '1 day'`,
-          sql<Row>`
-            SELECT id, account_id, voucher_name, package_value, step, error, attempts, created_at FROM purchases
-            WHERE step IN ('stuck', 'waiting', 'restock') OR (step IN ${sql.in(OPEN_STEPS)} AND created_at < now() - interval '15 minutes')
-            ORDER BY created_at DESC LIMIT 20`,
-          credit.view,
-          refills.status,
-          sales.status,
-          near.view<string>("ft_balance_of", { account_id: near.contractId }, near.usdcId)
-        ], { concurrency: "unbounded" })
-        const p = purchases[0] ?? { today: 0, delivered: 0, ordered: 0 }
+            // Oldest first: they are the closest to the customer's Reclaim at 24 hours. `total` counts them all,
+            // before the limit, so the panel can say how many it isn't showing.
+            sql<Row & { checkout_step: string; total: number }>`
+            SELECT p.id, p.account_id, p.voucher_name, p.package_value, p.step, p.error, c.attempts, p.created_at, c.step AS checkout_step,
+                   count(*) OVER ()::int AS total
+            FROM purchases p JOIN checkouts c ON c.id = p.checkout_id
+            WHERE p.step IN ('stuck', 'waiting', 'restock') OR (p.step IN ${
+              sql.in(OPEN_STEPS)
+            } AND p.created_at < now() - interval '15 minutes')
+            ORDER BY p.created_at LIMIT ${ATTENTION_SHOWN}`,
+            sales.status,
+            // Per Checkout Email, counted the way Purchases checks Bitrefill's limits; the busiest on each figure.
+            sql<{ emails: number; connected: number; orders: number; daily: string; monthly: string }>`
+            SELECT (SELECT count(*)::int FROM checkout_emails) AS emails, (SELECT count(*)::int FROM bitrefill_connections) AS connected,
+                   COALESCE(max(orders), 0)::int AS orders, COALESCE(max(daily), 0)::text AS daily, COALESCE(max(monthly), 0)::text AS monthly
+            FROM (
+              SELECT count(*) FILTER (WHERE ${counted} > now() - interval '1 day') AS orders,
+                     COALESCE(sum(reference_price) FILTER (WHERE ${counted} > now() - interval '1 day'), 0) AS daily,
+                     COALESCE(sum(reference_price) FILTER (WHERE ${counted} > now() - interval '30 days'), 0) AS monthly
+              FROM purchases
+              WHERE email_key IS NOT NULL AND created_at > now() - interval '32 days'
+                AND step <> 'rejected' AND NOT (step = 'failed' AND invoice_id IS NULL)
+              GROUP BY email_key) per_email`,
+            payingUse(sql),
+            // Each card we paid Bitrefill for and it didn't deliver: a failed card of a checkout whose payment landed.
+            sql<{
+              id: string
+              checkout_id: string
+              account_id: string
+              voucher_name: string
+              package_value: string
+              invoice_id: string | null
+              pay_tx: { signature: string }
+              ordered_at: Date | string | null
+              reference_price: string | number
+              advance: string | number | null
+              refund_pending: string | number | null
+              refund_paid_at: Date | string | null
+              refund_tx: string | null
+              settle_tx: { signature: string } | null
+              claimed_tx: string | null
+              claimed_at: Date | string | null
+              claimed_by: string | null
+              refund_short: string | number | null
+              bitrefill: Kept | null
+              unsure: boolean
+              overdue: boolean
+            }>`
+            SELECT p.id, p.checkout_id, p.account_id, p.voucher_name, p.package_value, COALESCE(p.invoice_id, c.invoice_id) AS invoice_id, c.pay_tx,
+                   c.ordered_at, p.reference_price, c.advance, p.refund_pending, p.refund_paid_at, p.refund_tx, p.settle_tx, c.claimed_tx, c.claimed_at, c.claimed_by,
+                   c.refund_short, c.bitrefill,
+                   c.claimed_by = 'server' AND c.claimed_from IS DISTINCT FROM c.pay_to AS unsure,
+                   c.claimed_tx IS NULL AND c.ordered_at < now() - make_interval(days => ${REFUND_DUE_DAYS}) AS overdue
+            FROM purchases p JOIN checkouts c ON c.id = p.checkout_id
+            WHERE p.step = 'failed' AND c.pay_tx IS NOT NULL
+            ORDER BY c.claimed_at IS NOT NULL, c.ordered_at DESC NULLS LAST, c.id, p.position LIMIT ${UNDELIVERED_SHOWN}`
+          ], { concurrency: "unbounded" })
+        const p = purchases[0] ?? { today: 0, delivered: 0 }
+        const held = vault ? Number(vault.data.readBigUInt64LE(64)) : 0
+        const free = Number(config.free_reserve)
+        const fixed = config.cashback_cap.fixed === null ? null : Number(config.cashback_cap.fixed)
+        const today = BigInt(Math.floor(Date.now() / 86_400_000))
         return new AdminOverview({
-          network,
-          contract: {
-            id: near.contractId,
-            owner: config.owner,
-            ...(config.pending_owner ? { pendingOwner: config.pending_owner } : {}),
-            operator: config.operator,
-            usdc: config.usdc,
-            paused: config.paused
+          cluster: solana.cluster,
+          program: {
+            id: solana.program.id.toBase58(),
+            owner: config.owner.toBase58(),
+            ...(config.pending_owner ? { pendingOwner: config.pending_owner.toBase58() } : {}),
+            operator: config.operator.toBase58(),
+            usdcMint: config.usdc_mint.toBase58(),
+            vault: config.vault.toBase58(),
+            payWallet: config.pay_wallet.toBase58(),
+            paused: config.paused,
+            ...(config.guardian.equals(PublicKey.default) ? {} : { guardian: config.guardian.toBase58() }),
+            ...(verifier ? { verifier: verifier.toBase58() } : {})
           },
           salesStopped: shop.reason === "stopped",
           reserve: {
-            free: Number(reserve.free),
-            locked: Number(reserve.locked),
-            proceeds: Number(reserve.proceeds),
-            maxCashback: Number(reserve.max_cashback),
-            cashbackCap: {
-              fixed: config.cashback_cap.fixed === null ? null : Number(config.cashback_cap.fixed),
-              reserveBps: config.cashback_cap.reserve_bps
-            },
-            held: Number(held),
-            customers: Number(held) - Number(reserve.free) - Number(reserve.locked) - Number(reserve.proceeds)
+            free,
+            locked: Number(config.locked_reserve),
+            proceeds: Number(config.proceeds),
+            maxCashback: Number(maxCashback(config)),
+            cashbackCap: { fixed, reserveBps: config.cashback_cap.reserve_bps },
+            minLuckyCheckout: Number(config.min_lucky_checkout),
+            held,
+            customers: held - free - Number(config.locked_reserve) - Number(config.proceeds)
           },
-          stats: { luckySettled: stats.lucky_settled, luckyAmountTotal: Number(stats.lucky_amount_total), luckyPaidTotal: Number(stats.lucky_paid_total) },
-          gas,
-          relay: {
-            configured: near.relayerId !== undefined,
-            settings,
-            usedToday: relays[0]?.n ?? 0,
-            topAccounts: top.map((t) => ({ accountId: t.account_id, count: t.n }))
+          repay: {
+            dailyCap: Number(config.repay_daily_cap),
+            repaidToday: config.repay_day === today ? Number(config.repaid_today) : 0,
+            advanced: Number(config.advanced),
+            refundsPending: Number(config.refunds_pending)
           },
+          stats: {
+            luckySettled: Number(config.lucky_settled),
+            luckyAmountTotal: Number(config.lucky_amount_total),
+            luckyPaidTotal: Number(config.lucky_paid_total)
+          },
+          keys: [
+            ...(solana.feePayer && feePayerSol !== undefined
+              ? [{
+                role: "feePayer" as const,
+                address: solana.feePayer.toBase58(),
+                balance: String(feePayerSol),
+                alertBelow: String(LOW_LINES.feePayer)
+              }]
+              : []),
+            {
+              role: "payWallet" as const,
+              // The program keeps the Pay Wallet's USDC account; USDC is sent to the wallet that owns it.
+              address:
+                (payWallet ? new PublicKey(payWallet.data.subarray(32, 64)) : solana.payWallet ?? config.pay_wallet)
+                  .toBase58(),
+              usdcAccount: config.pay_wallet.toBase58(),
+              balance: String(payWallet ? payWallet.data.readBigUInt64LE(64) : 0n),
+              alertBelow: String(LOW_LINES.float)
+            }
+          ],
           purchases: {
             today: p.today,
             deliveredToday: p.delivered,
-            bitrefillOrders: c.ordersToday,
-            bitrefillCap: BITREFILL_DAILY_CAP,
             attention: attention.map((r) =>
               new AttentionPurchase({
                 id: r.id,
@@ -145,63 +278,103 @@ export class Admin extends Context.Service<Admin, {
                 ...(r.error ? { error: r.error } : {}),
                 attempts: r.attempts,
                 createdAt: new Date(r.created_at).toISOString(),
-                retryable: retryStep(r) !== undefined
+                retryable: retryStep(r, r.checkout_step) !== undefined
               })
-            )
+            ),
+            attentionTotal: attention[0]?.total ?? 0
           },
-          credit: {
-            settings: c.settings,
-            ...(c.snapshot ? { balance: c.snapshot.balance, readAt: c.snapshot.readAt.toISOString() } : {}),
-            room: c.snapshot?.room ?? 0,
-            free: Math.max(0, c.free),
-            held: c.held,
-            waitingCount: c.waiting.count,
-            waitingTotal: c.waiting.total,
-            avgDaily: c.avgDaily,
-            target: c.target,
-            refillBelow: c.refillBelow,
-            refilledToday: r.refilledToday,
-            ...(r.paused ? { paused: r.paused } : {}),
-            refillsAvailable: r.available
+          checkout: {
+            guest: bitrefill.guest,
+            emails: checkout[0]?.emails ?? 0,
+            connected: checkout[0]?.connected ?? 0,
+            limits: { orders: GUEST_LIMITS.orders, daily: GUEST_LIMITS.daily, monthly: GUEST_LIMITS.monthly },
+            busiest: {
+              orders: checkout[0]?.orders ?? 0,
+              daily: Number(checkout[0]?.daily ?? 0),
+              monthly: Number(checkout[0]?.monthly ?? 0)
+            }
           },
-          treasury: {
-            ...(r.treasury.accountId ? { accountId: r.treasury.accountId } : {}),
-            ...(r.treasury.contractTreasury ? { contractTreasury: r.treasury.contractTreasury } : {}),
-            dailyCap: r.treasury.dailyCap,
-            sweptToday: r.treasury.sweptToday,
-            usdc: r.treasury.usdc,
-            ...(r.needs !== undefined ? { needs: r.needs } : {}),
-            ...(r.wallet ? { wallet: { address: r.wallet.address, usdc: r.wallet.usdc, eth: String(r.wallet.eth), alertBelow: String(BASE_GAS_ALERT) } } : {})
-          },
-          refills: r.refills
+          paying: { ...paying, limits: PAYING_LIMITS },
+          undelivered: undelivered.map((r) => {
+            const pending = Number(r.refund_pending ?? 0)
+            return new UndeliveredCard({
+              purchaseId: r.id,
+              checkoutId: r.checkout_id,
+              accountId: r.account_id,
+              voucherName: r.voucher_name,
+              value: r.package_value,
+              invoiceId: r.invoice_id ?? "",
+              payTx: r.pay_tx.signature,
+              ...(r.ordered_at ? { paidAt: new Date(r.ordered_at).toISOString() } : {}),
+              amount: Number(r.reference_price),
+              advance: Number(r.advance ?? 0),
+              refund: pending === 0 ? "paid" : r.refund_paid_at ? "paidLater" : "pending",
+              ...(pending > 0 ? { refundPending: pending } : {}),
+              ...(pending === 0 && r.settle_tx
+                ? { refundTx: r.settle_tx.signature }
+                : r.refund_tx
+                ? { refundTx: r.refund_tx }
+                : {}),
+              ...(r.claimed_tx && r.claimed_at
+                ? {
+                  claimed: {
+                    tx: r.claimed_tx,
+                    at: new Date(r.claimed_at).toISOString(),
+                    by: r.claimed_by ?? "",
+                    ...(r.unsure ? { unsure: true } : {}),
+                    ...(r.refund_short ? { short: Number(r.refund_short) } : {})
+                  }
+                }
+                : {}),
+              bitrefillRefunded: r.bitrefill ? refundWord(r.bitrefill) : "unknown",
+              ...(r.bitrefill ? { paymentSeen: paymentSeen(r.bitrefill, r.pay_tx.signature) } : {}),
+              overdue: r.overdue === true
+            })
+          })
         })
       }).pipe(Effect.orDie)
 
-      const purchaseList = (accountId?: string) =>
-        sql<Row & {
-          requested_mode: AdminPurchase["mode"] | null
-          admitted: { mode: AdminPurchase["mode"]; max_price: string } | null
-          reference_price: string | number
-          draw: { final_price: string | number; cashback: string | number } | null
-          invoice_id: string | null
-          admit_tx: { hash: string } | null
-          settle_tx: { hash: string } | null
-          updated_at: Date | string
-        }>`
-          SELECT id, account_id, voucher_name, package_value, step, error, attempts, created_at, updated_at,
-                 requested_mode, admitted, reference_price, draw, invoice_id, admit_tx, settle_tx
-          FROM purchases ${accountId ? sql`WHERE account_id = ${accountId}` : sql``}
-          ORDER BY created_at DESC LIMIT 300`.pipe(
+      const purchaseList = (accountId?: string, id?: string) =>
+        sql<
+          Row & {
+            checkout_id: string
+            currency: string | null
+            requested_mode: AdminPurchase["mode"] | null
+            admitted: { mode: AdminPurchase["mode"]; max_price: string } | null
+            reference_price: string | number
+            draw: { final_price: string | number; cashback: string | number } | null
+            invoice_id: string | null
+            pay_tx: { signature: string } | null
+            pay_amount: string | number | null
+            admit_tx: { signature: string } | null
+            settle_tx: { signature: string } | null
+            ordered_at: Date | string | null
+            bitrefill: Kept | null
+            updated_at: Date | string
+          }
+        >`
+          SELECT p.id, p.checkout_id, p.account_id, p.voucher_name, p.package_value, p.currency, p.step, p.error, c.attempts, p.created_at, p.updated_at,
+                 p.requested_mode, p.admitted, p.reference_price, p.draw, p.invoice_id, c.pay_tx, c.pay_amount, p.admit_tx, p.settle_tx,
+                 CASE WHEN c.pay_tx IS NOT NULL THEN c.ordered_at END AS ordered_at, c.bitrefill
+          FROM purchases p JOIN checkouts c ON c.id = p.checkout_id
+          ${id ? sql`WHERE p.id = ${id}` : accountId ? sql`WHERE p.account_id = ${accountId}` : sql``}
+          ORDER BY p.created_at DESC LIMIT ${ADMIN_LIST_LIMIT}`.pipe(
           Effect.map((rows) =>
             rows.map((r) => {
               const mode = r.admitted?.mode ?? r.requested_mode
               // Same as the customer's own view: the Draw's final price, else the admitted maximum, else the reference price.
-              const paid = r.draw ? Number(r.draw.final_price) : r.step === "settled" ? Number(r.admitted?.max_price ?? r.reference_price) : undefined
+              const paid = r.draw
+                ? Number(r.draw.final_price)
+                : r.step === "settled"
+                ? Number(r.admitted?.max_price ?? r.reference_price)
+                : undefined
               return new AdminPurchase({
                 id: r.id,
+                checkoutId: r.checkout_id,
                 accountId: r.account_id,
                 voucherName: r.voucher_name,
                 value: r.package_value,
+                ...(r.currency ? { currency: r.currency } : {}),
                 step: r.step,
                 ...(mode ? { mode } : {}),
                 referencePrice: Number(r.reference_price),
@@ -211,9 +384,13 @@ export class Admin extends Context.Service<Admin, {
                 ...(r.error ? { error: r.error } : {}),
                 attempts: r.attempts,
                 ...(r.invoice_id ? { invoiceId: r.invoice_id } : {}),
-                ...(r.admit_tx ? { admitTx: r.admit_tx.hash } : {}),
-                ...(r.settle_tx ? { settleTx: r.settle_tx.hash } : {}),
+                ...(r.pay_tx ? { payTx: r.pay_tx.signature } : {}),
+                ...(r.pay_amount !== null ? { payAmount: Number(r.pay_amount) } : {}),
+                ...(r.admit_tx ? { admitTx: r.admit_tx.signature } : {}),
+                ...(r.settle_tx ? { settleTx: r.settle_tx.signature } : {}),
                 createdAt: new Date(r.created_at).toISOString(),
+                ...(r.ordered_at ? { paidAt: new Date(r.ordered_at).toISOString() } : {}),
+                ...(r.bitrefill ? { bitrefillTimes: bitrefillTimes(r.bitrefill) } : {}),
                 updatedAt: new Date(r.updated_at).toISOString()
               })
             })
@@ -221,7 +398,7 @@ export class Admin extends Context.Service<Admin, {
           Effect.orDie
         )
 
-      // ponytail: one get_account view per known account on every load; page or cache it past a few hundred customers.
+      // ponytail: the 300 most recent customers, one get_account view each on every load; page it when there are more.
       const users = Effect.gen(function*() {
         const rows = yield* sql<{
           account_id: string
@@ -232,8 +409,15 @@ export class Admin extends Context.Service<Admin, {
           spent: string | number
           cashback: string | number
           last_purchase_at: Date | string | null
+          checkout_email: boolean
+          bitrefill_connected: boolean
+          privy_id: string | null
+          logins: string | null
+          created_with: string | null
+          last_sign_in: Date | string | null
         }>`
-          SELECT k.account_id, k.first_seen, t.telegram_name,
+          SELECT k.account_id, k.first_seen, k.privy_id, k.logins, k.created_with, k.last_sign_in, t.telegram_name, (e.account_id IS NOT NULL) AS checkout_email,
+                 (b.account_id IS NOT NULL) AS bitrefill_connected,
                  count(p.id)::int AS purchases,
                  count(p.id) FILTER (WHERE p.step = 'settled')::int AS delivered,
                  coalesce(sum(coalesce((p.draw->>'final_price')::bigint, (p.admitted->>'max_price')::bigint, p.reference_price))
@@ -243,75 +427,253 @@ export class Admin extends Context.Service<Admin, {
           FROM known_accounts k
           LEFT JOIN purchases p ON p.account_id = k.account_id
           LEFT JOIN telegram_links t ON t.account_id = k.account_id
-          GROUP BY k.account_id, k.first_seen, t.telegram_name
-          ORDER BY max(p.created_at) DESC NULLS LAST, k.first_seen DESC`.pipe(Effect.orDie)
-        const accounts = yield* Effect.forEach(rows, (r) =>
-          near.view<{ balance: string; per_purchase_limit: string; daily_limit: string } | null>("get_account", { account_id: r.account_id }).pipe(
-            Effect.orElseSucceed(() => undefined)
-          ), { concurrency: 8 })
+          LEFT JOIN checkout_emails e ON e.account_id = k.account_id
+          LEFT JOIN bitrefill_connections b ON b.account_id = k.account_id
+          GROUP BY k.account_id, t.telegram_name, e.account_id, b.account_id
+          -- Buyers first, then accounts that deposited, then the newest sign-ups: signing in is free, so
+          -- sign-ups that never deposited can't crowd the rest out.
+          ORDER BY max(p.created_at) DESC NULLS LAST, EXISTS (SELECT 1 FROM balance_moves m WHERE m.account_id = k.account_id AND m.kind = 'deposit') DESC,
+                   k.first_seen DESC
+          LIMIT ${USERS_SHOWN}`.pipe(Effect.orDie)
+        const accounts = yield* Effect.forEach(
+          rows,
+          (r) =>
+            Effect.suspend(() => solana.customer(new PublicKey(r.account_id))).pipe(
+              Effect.map((c) =>
+                c
+                  ? {
+                    balance: c.balance,
+                    per_purchase_limit: String(c.per_purchase_limit),
+                    daily_limit: String(c.daily_limit)
+                  }
+                  : null
+              ),
+              Effect.orElseSucceed(() => undefined)
+            ),
+          { concurrency: 8 }
+        )
         return rows.map((r, i) => {
           const a = accounts[i]
+          const createdWith = unsealed<AdminLogin>(`created-with:${r.account_id}`, r.created_with)
           return new AdminUser({
             accountId: r.account_id,
             firstSeen: new Date(r.first_seen).toISOString(),
+            ...(r.privy_id ? { privyId: r.privy_id } : {}),
+            logins: (unsealed<ReadonlyArray<AdminLogin>>(`logins:${r.account_id}`, r.logins) ?? []).map((l) =>
+              new AdminLogin(l)
+            ),
+            ...(createdWith ? { createdWith: new AdminLogin(createdWith) } : {}),
+            ...(r.last_sign_in ? { lastSignIn: new Date(r.last_sign_in).toISOString() } : {}),
             // null from the contract: never deposited, so nothing held.
-            ...(a === null ? { balance: 0 } : a ? { balance: Number(a.balance), perPurchaseLimit: a.per_purchase_limit, dailyLimit: a.daily_limit } : {}),
+            ...(a === null
+              ? { balance: 0 }
+              : a
+              ? { balance: Number(a.balance), perPurchaseLimit: a.per_purchase_limit, dailyLimit: a.daily_limit }
+              : {}),
             ...(r.telegram_name ? { telegram: r.telegram_name } : {}),
             purchases: r.purchases,
             delivered: r.delivered,
             spent: Number(r.spent),
             cashback: Number(r.cashback),
-            ...(r.last_purchase_at ? { lastPurchaseAt: new Date(r.last_purchase_at).toISOString() } : {})
+            ...(r.last_purchase_at ? { lastPurchaseAt: new Date(r.last_purchase_at).toISOString() } : {}),
+            checkoutEmail: r.checkout_email,
+            bitrefillConnected: r.bitrefill_connected
           })
         })
       })
 
-      const configureRelay = (settings: RelaySettings, by: string) =>
-        relay.configure(settings, by).pipe(
-          Effect.tap((s) =>
-            alerts.admin(
-              `${by} set the relayer ${s.enabled ? "on" : "off"}: ${s.perAccountDaily} free per account, ${s.allDaily} in all per day`
-            )
-          )
+      // ponytail: one lock in memory, one process (ADR-0006). A save reads the current settings and writes them
+      // back with its own fields changed; two saves at once must not both start from the same old copy.
+      const retry = (id: string, by: string) =>
+        retryPurchase(id).pipe(
+          Effect.flatMap((at) => alerts.admin(`${by} retried purchase ${id} at ${at}`)),
+          Effect.provideService(SqlClient.SqlClient, sql)
         )
 
-      const retry = (id: string, by: string) =>
+      const upgradable = (address: string) =>
         Effect.gen(function*() {
-          const [row] = yield* sql<Pick<Row, "step" | "error">>`SELECT step, error FROM purchases WHERE id = ${id}`
-          if (!row) return yield* new PurchaseInvalid({ message: "No such purchase." })
-          const step = retryStep(row)
-          if (!step) return yield* new PurchaseInvalid({ message: "This one needs a manual check. See deploy/RUNBOOK.md." })
-          // updated_at in the past lets the reconciler pick it up on its next pass (it skips rows touched in the last 30s).
-          yield* sql`UPDATE purchases SET step = ${step}, error = NULL, attempts = 0, next_attempt_at = now(), updated_at = now() - interval '1 minute'
-                     WHERE id = ${id} AND step = ${row.step}`
-          yield* alerts.admin(`${by} retried purchase ${id} at ${step}`)
-        }).pipe(Effect.catchTag("SqlError", Effect.die))
+          const at = yield* keyOf(address)
+          const [b, pd] = yield* solana.accounts([at, solana.program.programData])
+          const buffer = loaderAccount(b, 1)
+          if (!buffer) return yield* new AdminInvalid({ message: `${address} isn't a program buffer` })
+          const live = loaderAccount(pd, 3)
+          if (!live) return yield* new AdminInvalid({ message: "The program isn't deployed" })
+          return new AdminBuffer({
+            address: at.toBase58(),
+            hash: buildHash(buffer.build),
+            size: buffer.build.length,
+            authority: buffer.authority?.toBase58() ?? null,
+            program: {
+              hash: buildHash(live.build),
+              upgradeAuthority: live.authority?.toBase58() ?? null,
+              room: live.build.length
+            }
+          })
+        }).pipe(Effect.catchTag("SolanaUnavailable", (e) => Effect.fail(new AdminInvalid({ message: e.message }))))
 
-      const usd = (micro: number) => `$${(micro / 1e6).toFixed(2)}`
-      const configureCredit = (next: CreditSettings, by: string) =>
+      const ownerTransaction = (by: string, action: OwnerAction) =>
         Effect.gen(function*() {
-          const problem = settingsProblem(next)
-          if (problem) return yield* new AdminInvalid({ message: problem })
-          const saved = yield* credit.configure(next, by)
-          yield* alerts.admin(
-            `${by} set Bitrefill credit: auto-refill ${next.autoRefill ? "on" : "off"}, top up to at least ${usd(next.floor)}, hold at most ${usd(next.ceiling)}, ` +
-              `refill when below ${next.refillBelow ? usd(next.refillBelow) : "half the target"}, ` +
-              `refill at most ${usd(next.dailyRefill)} a day, wait up to ${next.waitMinutes} min`
+          if (!admins.has(by)) return yield* new NotFound()
+          const config = yield* solana.config
+          const p = solana.program
+          const owner = config.owner
+          const key = keyOf
+          const usdc = (wallet: PublicKey) => getAssociatedTokenAddressSync(config.usdc_mint, wallet)
+          // Opened, if it has none, at the owner's cost: the owner pays for its own transactions.
+          const open = (wallet: PublicKey) =>
+            createAssociatedTokenAccountIdempotentInstruction(owner, usdc(wallet), wallet, config.usdc_mint)
+          const ix = (accounts: Readonly<Record<string, PublicKey>>, args: Readonly<Record<string, unknown>> = {}) =>
+            p.instruction(action._tag, { owner, config: p.config, ...accounts }, args)
+          const payout = (to: PublicKey, amount: number) =>
+            ix({ vault: p.vault, vault_authority: p.vaultAuthority, to }, { amount: BigInt(amount) })
+
+          let signer = owner
+          let ixs: Array<TransactionInstruction>
+          switch (action._tag) {
+            case "set_paused":
+              ixs = [ix({}, { paused: action.paused })]
+              break
+            case "set_cashback_cap":
+              ixs = [
+                ix({}, { fixed: action.fixed === null ? null : BigInt(action.fixed), reserve_bps: action.reserveBps })
+              ]
+              break
+            case "set_repay_cap":
+              ixs = [ix({}, { daily: BigInt(action.daily) })]
+              break
+            case "set_min_lucky_checkout":
+              ixs = [ix({}, { amount: BigInt(action.amount) })]
+              break
+            case "fund_reserve":
+              ixs = [ix({ from: usdc(owner), vault: p.vault }, { amount: BigInt(action.amount) })]
+              break
+            case "withdraw_reserve":
+              ixs = [open(owner), payout(usdc(owner), action.amount)]
+              break
+            case "withdraw_proceeds":
+              ixs = action.to === "payWallet"
+                ? [payout(config.pay_wallet, action.amount)]
+                : [open(owner), payout(usdc(owner), action.amount)]
+              break
+            case "set_operator":
+              ixs = [ix({}, { operator: yield* key(action.operator) })]
+              break
+            case "set_pay_wallet": {
+              const wallet = yield* key(action.payWallet)
+              ixs = [open(wallet), ix({ pay_wallet: usdc(wallet) })]
+              break
+            }
+            case "propose_owner":
+              ixs = [ix({}, { new_owner: action.newOwner === null ? null : yield* key(action.newOwner) })]
+              break
+            case "accept_owner":
+              if (!config.pending_owner) return yield* new AdminInvalid({ message: "No new owner is proposed" })
+              signer = config.pending_owner
+              ixs = [p.instruction("accept_owner", { new_owner: signer, config: p.config })]
+              break
+            case "set_guardian":
+              ixs = [ix({}, { guardian: action.guardian === null ? null : yield* key(action.guardian) })]
+              break
+            case "set_verifier":
+              ixs = [
+                ix(
+                  { verifier: p.verifier },
+                  { verifier: action.verifier === null ? null : yield* key(action.verifier) }
+                )
+              ]
+              break
+            case "upgrade": {
+              const b = yield* upgradable(action.buffer)
+              if (!b.program.upgradeAuthority) {
+                return yield* new AdminInvalid({ message: "The program can no longer be upgraded" })
+              }
+              if (b.authority !== b.program.upgradeAuthority) {
+                return yield* new AdminInvalid({
+                  message: `The buffer's authority is ${
+                    b.authority ?? "none"
+                  }, not the upgrade authority ${b.program.upgradeAuthority}`
+                })
+              }
+              if (b.size > b.program.room) {
+                return yield* new AdminInvalid({
+                  message: `The build needs ${
+                    b.size - b.program.room
+                  } more bytes than the program has: extend it first (deploy/README.md)`
+                })
+              }
+              signer = new PublicKey(b.program.upgradeAuthority)
+              ixs = [new TransactionInstruction({
+                programId: LOADER,
+                keys: [
+                  { pubkey: p.programData, isSigner: false, isWritable: true },
+                  { pubkey: p.id, isSigner: false, isWritable: true },
+                  { pubkey: new PublicKey(b.address), isSigner: false, isWritable: true },
+                  // The buffer's rent goes back to the upgrade authority.
+                  { pubkey: signer, isSigner: false, isWritable: true },
+                  { pubkey: SYSVAR_RENT_PUBKEY, isSigner: false, isWritable: false },
+                  { pubkey: SYSVAR_CLOCK_PUBKEY, isSigner: false, isWritable: false },
+                  { pubkey: signer, isSigner: true, isWritable: false }
+                ],
+                data: Buffer.from([3, 0, 0, 0])
+              })]
+              break
+            }
+          }
+          // The owner's wallet pays and signs alone, so a wallet that adds its own checks before signing (Phantom) still works.
+          return yield* solana.prepare(ixs, signer, { payer: signer })
+        }).pipe(Effect.catchTag("SolanaUnavailable", (e) => Effect.fail(new AdminInvalid({ message: e.message }))))
+
+      const sendOwner = (by: string, transaction: string) =>
+        admins.has(by)
+          ? solana.relay(transaction).pipe(
+            Effect.map((o) => ({ signature: o.signature })),
+            Effect.mapError((e) => new AdminInvalid({ message: e.message }))
           )
-          return saved
+          : Effect.fail(new NotFound())
+
+      // Only a checkout whose payment landed and whose card Bitrefill didn't deliver; marking it again replaces the record.
+      const claimed = (id: string, tx: string, by: string) =>
+        Effect.gen(function*() {
+          if (!isSignature(tx)) return yield* new AdminInvalid({ message: "That isn't a Solana transaction signature" })
+          const [row] = yield* sql<{ invoice_id: string | null }>`
+            UPDATE checkouts SET claimed_tx = ${tx}, claimed_at = now(), claimed_by = ${by}, claimed_from = NULL, refund_short = NULL
+            WHERE id = ${id} AND pay_tx IS NOT NULL AND EXISTS (SELECT 1 FROM purchases WHERE checkout_id = ${id} AND step = 'failed')
+            RETURNING invoice_id`.pipe(Effect.orDie)
+          if (!row) return yield* new NotFound()
+          yield* alerts.admin(
+            `${by} marked Bitrefill's refund for invoice ${row.invoice_id ?? "?"} (checkout ${id}) received: ${tx}`
+          )
+        })
+
+      // The server's mark or an admin's: either way its transfer is noted as not this checkout's refund, so the watch
+      // (Monitor.ts: refundWatch) never takes it for this one again, and the checkout is owed its refund once more.
+      const unclaimed = (id: string, by: string) =>
+        Effect.gen(function*() {
+          const [row] = yield* sql<{ invoice_id: string | null; tx: string }>`
+            UPDATE checkouts c SET not_refunds = array_append(c.not_refunds, o.claimed_tx), claimed_tx = NULL, claimed_at = NULL, claimed_by = NULL, claimed_from = NULL, refund_short = NULL
+            FROM (SELECT id, claimed_tx FROM checkouts WHERE id = ${id} AND claimed_tx IS NOT NULL) o
+            WHERE c.id = o.id
+            RETURNING c.invoice_id, o.claimed_tx AS tx`.pipe(Effect.orDie)
+          if (!row) return yield* new NotFound()
+          yield* alerts.admin(
+            `${by} cleared the refund mark on invoice ${
+              row.invoice_id ?? "?"
+            } (checkout ${id}): ${row.tx} isn't Bitrefill's refund for it`
+          )
         })
 
       return Admin.of({
         isAdmin: (a) => admins.has(a),
+        claimed,
+        unclaimed,
         overview,
         purchases: purchaseList,
         users,
-        configureRelay,
-        configureCredit,
-        refill: refills.request,
-        resolveRefill: refills.resolve,
         setSales: sales.setOpen,
-        retry
+        retry,
+        ownerTransaction,
+        sendOwner,
+        buffer: (by, address) => admins.has(by) ? upgradable(address) : Effect.fail(new NotFound())
       })
     })
   )

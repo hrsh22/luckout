@@ -8,40 +8,40 @@ The first mainnet Bitrefill refill ($10) paid NEAR Intents 1Click at 14:37 UTC. 
 
 ## Identifiers
 
-| What | Value |
-|---|---|
-| Refill (mainnet DB) | `7d52e4bc-ded0-4ca7-96a5-dc87ba533220`, step `stuck` |
-| Swap | 10.054603 USDC on NEAR for exactly 10.00 USDC on Base (`EXACT_OUTPUT`) |
-| Refund address | `treasury.luckout.near` |
-| Our payment (treasury → deposit address) | `DXdvKYCUjBiE34dJdEYocokf7k6tnpJcjvYFAneZqVC` |
-| 1Click's forwarding into `intents.near` | `8rPjDTUFzfYr8TECNrLbNMPNGqwhvdu2VucxMExjZ9cA` (signed by `bridge-mng.near`) |
-| Deposit address | `c144151490f8689cbc2bc035f9f22d1e3fb7a5cc06fdb2ef61875f87518c1415` |
-| Explorer | https://explorer.near-intents.org/transactions/c144151490f8689cbc2bc035f9f22d1e3fb7a5cc06fdb2ef61875f87518c1415 |
-| Quote (correlation) id | `f15881eb-9396-4d37-897d-68425e5f7fda` |
-| Where the money waited | `intents.near`, owner `727f7786b2958c65d51715ea7e639a3bbcc9efe128287ff9ce7aff0907ce1449`, 10054603 of `nep141:17208628…a1` (USDC) |
-| Delivery to Bitrefill (Base) | `0xd2b5db612f6dee4e532d4209f0fc4c864b8e8ee11b92d31493770f2da5cd1346`; 1Click's NEAR side `FCGsWiCvVpwddEuhLf5NC6nxBXQ6UbzMvXiGGyMRtxi1` |
-| Bitrefill deposit invoice | `7bb5b7cc-fd1d-4073-8882-5954b03b460f`, pays `0xC2bcB691B03e836d1Cb79210DCcec30aB720E77b`; made 14:23, `all_delivered` at 15:31:37 (Bitrefill credited it although it came 68 minutes after the invoice was made) |
-| Support | Ticket 81387 (near.com chat). We asked for a refund; they completed the swap instead. |
+| What                                     | Value                                                                                                                                                                                                             |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Refill (mainnet DB)                      | `7d52e4bc-ded0-4ca7-96a5-dc87ba533220`, step `stuck`                                                                                                                                                              |
+| Swap                                     | 10.054603 USDC on NEAR for exactly 10.00 USDC on Base (`EXACT_OUTPUT`)                                                                                                                                            |
+| Refund address                           | `treasury.luckout.near`                                                                                                                                                                                           |
+| Our payment (treasury → deposit address) | `DXdvKYCUjBiE34dJdEYocokf7k6tnpJcjvYFAneZqVC`                                                                                                                                                                     |
+| 1Click's forwarding into `intents.near`  | `8rPjDTUFzfYr8TECNrLbNMPNGqwhvdu2VucxMExjZ9cA` (signed by `bridge-mng.near`)                                                                                                                                      |
+| Deposit address                          | `c144151490f8689cbc2bc035f9f22d1e3fb7a5cc06fdb2ef61875f87518c1415`                                                                                                                                                |
+| Explorer                                 | https://explorer.near-intents.org/transactions/c144151490f8689cbc2bc035f9f22d1e3fb7a5cc06fdb2ef61875f87518c1415                                                                                                   |
+| Quote (correlation) id                   | `f15881eb-9396-4d37-897d-68425e5f7fda`                                                                                                                                                                            |
+| Where the money waited                   | `intents.near`, owner `727f7786b2958c65d51715ea7e639a3bbcc9efe128287ff9ce7aff0907ce1449`, 10054603 of `nep141:17208628…a1` (USDC)                                                                                 |
+| Delivery to Bitrefill (Base)             | `0xd2b5db612f6dee4e532d4209f0fc4c864b8e8ee11b92d31493770f2da5cd1346`; 1Click's NEAR side `FCGsWiCvVpwddEuhLf5NC6nxBXQ6UbzMvXiGGyMRtxi1`                                                                           |
+| Bitrefill deposit invoice                | `7bb5b7cc-fd1d-4073-8882-5954b03b460f`, pays `0xC2bcB691B03e836d1Cb79210DCcec30aB720E77b`; made 14:23, `all_delivered` at 15:31:37 (Bitrefill credited it although it came 68 minutes after the invoice was made) |
+| Support                                  | Ticket 81387 (near.com chat). We asked for a refund; they completed the swap instead.                                                                                                                             |
 
 Check it any time: `curl "https://1click.chaindefuser.com/v0/status?depositAddress=c144151490f8689cbc2bc035f9f22d1e3fb7a5cc06fdb2ef61875f87518c1415"`.
 
 ## Timeline (UTC)
 
-| Time | What happened |
-|---|---|
-| 14:21 | Contract and accounts deployed on mainnet. |
-| 14:23 | Mainnet server started. Credit was $0, so a $10 refill began: Bitrefill invoice, then a 1Click quote. The contract's treasury wasn't set, so it waited at `fund`. |
-| 14:36:19 | Owner set the treasury (`set_treasury`). |
-| 14:36:33 | Alert "needs $10.06 more": the treasury was still empty. |
-| 14:37:08 | Owner sent $25 USDC to the treasury. |
-| 14:37:38 | Treasury paid 10.054603 USDC to the deposit address, using the **14½-minute-old quote**. |
-| 14:37:51 | 1Click registered the deposit: `PROCESSING`. It never changed after this. |
-| 14:53:16 | Our deadline. 1Click should have started a refund; it didn't. |
-| ~15:10 | Re-submitted the deposit through `/v0/deposit/submit`: no change. The explorer showed other swaps, including some from NEAR USDC, finishing in 1–4 minutes. |
-| 15:23 | Server marked the refill `stuck`, paused automatic refills, alerted on Telegram. |
-| ~15:30 | Ticket 81387 opened; details sent, then a follow-up asking for a refund. |
-| 15:30:44 | 1Click completed the swap: 10.00 USDC to Bitrefill on Base, 0.051029 USDC back to the treasury. |
-| 15:31:37 | Bitrefill marked the deposit invoice `all_delivered`; the USD credit went from $0 to $10. |
+| Time     | What happened                                                                                                                                                     |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 14:21    | Contract and accounts deployed on mainnet.                                                                                                                        |
+| 14:23    | Mainnet server started. Credit was $0, so a $10 refill began: Bitrefill invoice, then a 1Click quote. The contract's treasury wasn't set, so it waited at `fund`. |
+| 14:36:19 | Owner set the treasury (`set_treasury`).                                                                                                                          |
+| 14:36:33 | Alert "needs $10.06 more": the treasury was still empty.                                                                                                          |
+| 14:37:08 | Owner sent $25 USDC to the treasury.                                                                                                                              |
+| 14:37:38 | Treasury paid 10.054603 USDC to the deposit address, using the **14½-minute-old quote**.                                                                          |
+| 14:37:51 | 1Click registered the deposit: `PROCESSING`. It never changed after this.                                                                                         |
+| 14:53:16 | Our deadline. 1Click should have started a refund; it didn't.                                                                                                     |
+| ~15:10   | Re-submitted the deposit through `/v0/deposit/submit`: no change. The explorer showed other swaps, including some from NEAR USDC, finishing in 1–4 minutes.       |
+| 15:23    | Server marked the refill `stuck`, paused automatic refills, alerted on Telegram.                                                                                  |
+| ~15:30   | Ticket 81387 opened; details sent, then a follow-up asking for a refund.                                                                                          |
+| 15:30:44 | 1Click completed the swap: 10.00 USDC to Bitrefill on Base, 0.051029 USDC back to the treasury.                                                                   |
+| 15:31:37 | Bitrefill marked the deposit invoice `all_delivered`; the USD credit went from $0 to $10.                                                                         |
 
 ## Why
 

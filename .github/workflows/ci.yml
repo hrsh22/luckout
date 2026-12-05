@@ -1,10 +1,10 @@
 name: CI
 on:
   push:
-    branches: [main, testnet]
+    branches: [main, staging]
   pull_request:
 
-# A new push to a PR cancels that PR's run still in progress. Pushes to main and testnet each get
+# A new push to a PR cancels that PR's run still in progress. Pushes to main and staging each get
 # their own group (head_ref is empty there), so every one of their commits is still tested and deployed.
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
@@ -17,63 +17,106 @@ permissions:
 jobs:
   apps:
     runs-on: ubuntu-latest
+    # The server's Solana tests run the program and MagicBlock's on LiteSVM: the program job builds and fetches them.
+    needs: program
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: program-for-tests
+          path: programs
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # dprint for everything but the program (dprint.json); the program job checks rustfmt.
+      - run: pnpm exec dprint check
       - run: pnpm typecheck
-      # Tests that call Bitrefill skip themselves without BITREFILL_API_KEY.
+      # Live tests (Bitrefill, 1Click) run only with LIVE_TESTS=1, never here.
       - run: pnpm test
       - run: pnpm --filter @luckout/web build
 
-  contract:
+  # Known advisories in what we ship (devDependencies left out), at high or critical. Its own job, so a newly
+  # published advisory turns the commit red without holding up a deploy. Accepted ones are listed, each with
+  # its reason, under auditConfig in pnpm-workspace.yaml. It reads only the lockfile: nothing to install.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      # The registry's audit service being down isn't a finding.
+      - run: pnpm audit --prod --audit-level high --ignore-registry-errors
+
+  # The Solana program (ADR-0015, programs/): unit tests, and LiteSVM tests that run it with MagicBlock's real VRF
+  # program, queue and oracle account copied from mainnet (programs/fixtures.sh, ADR-0017).
+  program:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: contract
+        working-directory: programs
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
-            contract/target
-          key: cargo-${{ hashFiles('contract/Cargo.lock', 'contract/rust-toolchain.toml') }}
-      # rustup reads contract/rust-toolchain.toml
-      - run: cargo test --workspace
-      - run: cargo test -p luckout --features migrate
-
-  # The contract built reproducibly (in the Docker image pinned in contract/Cargo.toml), so anyone can
-  # rebuild it byte for byte. Its code hash is what `contract/upgrade.sh` deploys and checks onchain,
-  # and what /fair shows. Download it with: gh run download <run id> -n luckout-wasm-<commit>
-  # It runs alongside the tests rather than after them (the slowest job, ~2 min); a commit whose
-  # tests fail has a red run, and only green commits reach main to be released.
-  contract-wasm:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: contract
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/near/cargo-near/releases/download/cargo-near-v0.23.0/cargo-near-installer.sh | sh
-      - run: cargo near build reproducible-wasm
-      - run: python3 code-hash.py target/near/luckout.wasm | tee -a "$GITHUB_STEP_SUMMARY"
+            ~/.cache/solana
+            programs/target
+          key: program-${{ hashFiles('programs/Cargo.lock', 'programs/rust-toolchain.toml') }}
+      # Agave's installer for this exact release, pinned by its sha256 as the actions are by commit.
+      - run: |
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/agave-install.sh" https://release.anza.xyz/v4.4.1/install
+          echo "21de1236fa39f6f0ad8b53968c6e80b530040bf88ab0557098f37e6becfadd2a  $RUNNER_TEMP/agave-install.sh" | sha256sum -c -
+          sh "$RUNNER_TEMP/agave-install.sh"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - run: cargo fmt --check
+      - run: cargo build-sbf --manifest-path luckout/Cargo.toml -- --locked
+      - run: ./fixtures.sh
+      - run: cargo test --locked
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: luckout-wasm-${{ github.sha }}
-          path: contract/target/near/luckout.wasm
+          name: program-for-tests
+          path: |
+            programs/target/deploy/luckout.so
+            programs/luckout/tests/fixtures/magicblock_vrf.so
+            programs/luckout/tests/fixtures/magicblock_queue.json
+            programs/luckout/tests/fixtures/magicblock_oracle.json
           if-no-files-found: error
 
-  # Deploys the server after both jobs pass: the testnet branch to the testnet site, main to the
-  # mainnet site. Each runs only once its repository variable is "on", and the VM's forced command
+  # The program built reproducibly, in the image pinned by digest below, so anyone can rebuild it byte for byte
+  # and compare it with the chain (`solana-verify verify-from-repo --mount-path programs`, adding
+  # `-- --features staging` or `-- --features production` for mainnet). One build per environment, each with its
+  # own program id (programs/luckout/src/lib.rs). Deploys use this job's build:
+  # gh run download <run id> -n luckout-so-<environment>-<commit>
+  program-build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        environment: [devnet, staging, production]
+    defaults:
+      run:
+        working-directory: programs
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Built from its pinned crate on every run, never restored from a cache: it builds the release and prints the hash
+      # the upgrade is checked against.
+      - run: cargo install solana-verify --version 0.5.2 --locked
+      - run: solana-verify build --library-name luckout --base-image solanafoundation/solana-verifiable-build@sha256:12fd4c0a0790f0fc41ef74b0cdb6bccc167ba6137eb1adb749bac649481c86bd ${{ matrix.environment != 'devnet' && format('-- --features {0}', matrix.environment) || '' }}
+      - run: echo "luckout.so (${{ matrix.environment }}) executable hash $(solana-verify get-executable-hash target/deploy/luckout.so)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: luckout-so-${{ matrix.environment }}-${{ github.sha }}
+          path: programs/target/deploy/luckout.so
+          if-no-files-found: error
+
+  # Deploys the server once the apps pass: staging to the staging site, main to the mainnet site. Each runs only
+  # once its repository variable is "on", and the VM's forced command
   # fixes the branch per site, so this key can't deploy anything else (deploy/remote-deploy.sh).
   deploy:
-    if: github.event_name == 'push' && ((github.ref == 'refs/heads/testnet' && vars.DEPLOY_TESTNET == 'on') || (github.ref == 'refs/heads/main' && vars.DEPLOY_MAINNET == 'on'))
-    needs: [apps, contract]
+    if: github.event_name == 'push' && ((github.ref == 'refs/heads/main' && vars.DEPLOY_MAINNET == 'on') || (github.ref == 'refs/heads/staging' && vars.DEPLOY_STAGING == 'on'))
+    needs: apps
     runs-on: ubuntu-latest
     concurrency: deploy-${{ github.ref_name }}
     steps:
@@ -85,8 +128,8 @@ jobs:
           tags: tag:ci
       - name: Deploy over SSH
         env:
-          KEY: ${{ github.ref == 'refs/heads/main' && secrets.MAINNET_DEPLOY_KEY || secrets.TESTNET_DEPLOY_KEY }}
-          TARGET: ${{ github.ref == 'refs/heads/main' && vars.MAINNET_SSH_TARGET || vars.TESTNET_SSH_TARGET }}
+          KEY: ${{ github.ref == 'refs/heads/main' && secrets.MAINNET_DEPLOY_KEY || secrets.STAGING_DEPLOY_KEY }}
+          TARGET: ${{ github.ref == 'refs/heads/main' && vars.MAINNET_SSH_TARGET || vars.STAGING_SSH_TARGET }}
           KNOWN_HOSTS: ${{ vars.VM_KNOWN_HOSTS }}
           # The commit the jobs above tested: the VM refuses to deploy anything else.
           SHA: ${{ github.sha }}
@@ -96,3 +139,28 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$TARGET" "$SHA"
 
+  # The web goes live only once the API it calls has: apps/web/vercel.json turns off Vercel's own deploys of
+  # main and staging, and this calls that branch's Vercel Deploy Hook. A hook URL lets anyone deploy, so it's a
+  # secret. Its own job, off the tailnet: the deploy job takes the tailnet's DNS, which doesn't resolve
+  # api.vercel.com there.
+  web:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging')
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy the web
+        env:
+          HOOK_MAIN: ${{ secrets.VERCEL_DEPLOY_HOOK_MAIN }}
+          HOOK_STAGING: ${{ secrets.VERCEL_DEPLOY_HOOK_STAGING }}
+        run: |
+          case "$GITHUB_REF_NAME" in
+            main) hook=$HOOK_MAIN ;;
+            staging) hook=$HOOK_STAGING ;;
+          esac
+          if [ -z "$hook" ]; then
+            echo "::error::No Vercel Deploy Hook secret for $GITHUB_REF_NAME, so the web was not deployed (deploy/README.md)"
+            exit 1
+          fi
+          # --retry retries transient errors, timeouts included; a second build of the same commit is harmless.
+          curl -fsS -m 30 --retry 3 -X POST -o /dev/null "$hook"
+          echo "Vercel is building the web for $GITHUB_REF_NAME"

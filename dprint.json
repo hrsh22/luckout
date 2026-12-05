@@ -1,0 +1,27 @@
+{
+  "lineWidth": 120,
+  "indentWidth": 2,
+  "typescript": {
+    "semicolons": "asi",
+    "quoteStyle": "preferDouble",
+    "trailingCommas": "never",
+    "operatorPosition": "maintain",
+    "arrowFunction.useParentheses": "force",
+    "module.sortImportDeclarations": "maintain",
+    "module.sortExportDeclarations": "maintain",
+    "importDeclaration.sortNamedImports": "maintain",
+    "exportDeclaration.sortNamedExports": "maintain"
+  },
+  "malva": {
+    "singleLineBlockThreshold": 4
+  },
+  "excludes": ["pnpm-lock.yaml", "programs/idl/**", "**/fixtures/**"],
+  "plugins": [
+    "npm:@dprint/typescript@0.101.0",
+    "npm:@dprint/json@0.26.0",
+    "npm:@dprint/markdown@0.29.0",
+    "npm:@dprint/toml@0.10.0",
+    "npm:dprint-plugin-malva@0.16.1",
+    "npm:dprint-plugin-yaml@0.6.0"
+  ]
+}
