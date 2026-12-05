@@ -2,10 +2,12 @@ import { type NextRequest, NextResponse } from "next/server"
 import { contentSecurityPolicy, privyAppOrigin, reportingEndpoints } from "./lib/csp.ts"
 
 /**
- * Report-only while staging walks every flow under it; enforced once nothing it reports is ours. Until then the
- * old, smaller policy in next.config.ts stays enforced.
+ * Enforced since staging walked every flow under it report-only (sign-in by email, Telegram and wallet, Add funds,
+ * Withdraw, signing by both kinds of wallet, cart, Settings, Admin, docs) and reported nothing of ours. Set it false to
+ * go back to report-only; then send no other Content-Security-Policy: on Vercel a response's is also written onto the
+ * request, and one without this nonce would hide it from Next.js, whose scripts would go without one.
  */
-const ENFORCE = false
+const ENFORCE = true
 
 /**
  * A fresh nonce for every page view (lib/csp.ts). Next.js reads it from the request's Content-Security-Policy and puts
