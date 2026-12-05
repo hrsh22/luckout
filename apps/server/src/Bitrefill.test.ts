@@ -8,6 +8,7 @@ import {
   Bitrefill,
   flag,
   guestPollGap,
+  limitWait,
   isTestMerchant,
   matchOrders,
   nextGuestPoll,
@@ -517,6 +518,84 @@ test("search is answered from the copy too: every word typed, in any order, bran
   }
 })
 
+test("the catalog copy: a page turned away for Bitrefill's limit is asked again after the wait it gave, never at once; a restart keeps a copy under 12 hours old", async () => {
+  const product = (i: number) => ({
+    id: `card-${i}`,
+    name: `Card ${i}`,
+    country_code: "IN",
+    country_name: "India",
+    currency: "INR",
+    categories: ["games"],
+    recipient_type: "none",
+    in_stock: true
+  })
+  const asked: Array<{ start: string; at: number }> = []
+  let refuse = 1
+  const realFetch = globalThis.fetch
+  globalThis.fetch = (async (input: unknown) => {
+    const url = new URL(String(input instanceof Request ? input.url : input))
+    const start = url.searchParams.get("start") ?? ""
+    asked.push({ start, at: Date.now() })
+    if (start === "50" && refuse-- > 0) {
+      return new Response("rate_limit_reached", {
+        status: 429,
+        headers: { "retry-after": "1", "ratelimit-policy": "120;w=60" }
+      })
+    }
+    return Response.json({
+      meta: {},
+      data: start === "0" ? Array.from({ length: 50 }, (_, i) => product(i)) : [product(100)]
+    })
+  }) as typeof fetch
+  const started = Effect.flatMap(Layer.build(bitrefillLayer), () => Effect.sleep("300 millis"))
+  try {
+    const r = await Effect.runPromise(
+      Effect.gen(function*() {
+        // The first start, nothing saved: copied at once.
+        yield* Effect.scoped(
+          Effect.flatMap(Layer.build(bitrefillLayer), (ctx) =>
+            Context.get(ctx, Bitrefill).browse({}).pipe(
+              Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 200 })
+            ))
+        )
+        const first = [...asked]
+        // A restart (a deploy) with that copy: Bitrefill isn't asked.
+        asked.length = 0
+        yield* Effect.scoped(started)
+        const fresh = asked.length
+        // A restart with a copy 13 hours old: copied at once.
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE settings SET updated_at = now() - interval '13 hours' WHERE key = 'catalog'`
+        yield* Effect.scoped(started)
+        return { first, fresh, old: asked.length }
+      }).pipe(
+        Effect.provide(DbMemory),
+        Effect.provideService(FetchHttpClient.Fetch, (input, init) => globalThis.fetch(input, init)),
+        Effect.provide(mainnetKey)
+      )
+    )
+    assert.deepEqual(r.first.map((a) => a.start), ["0", "50", "50"], "the same page again, once")
+    assert.ok(
+      r.first[2]!.at - r.first[1]!.at >= 950,
+      `after the second it asked for: ${r.first[2]!.at - r.first[1]!.at} ms`
+    )
+    assert.equal(r.fresh, 0, "a deploy doesn't copy the catalog again")
+    assert.ok(r.old >= 1, "a copy 12 hours old is copied again at once")
+  } finally {
+    globalThis.fetch = realFetch
+  }
+})
+
+test("a 429's wait: Retry-After in seconds or as a date, else until its window resets, else a minute; a second to an hour", () => {
+  const now = Date.parse("2026-12-05T10:00:00Z")
+  assert.equal(limitWait({ "retry-after": "30" }, now), 30_000)
+  assert.equal(limitWait({ "retry-after": "Sat, 05 Dec 2026 10:02:00 GMT" }, now), 120_000)
+  assert.equal(limitWait({ "ratelimit-reset": "45" }, now), 45_000)
+  assert.equal(limitWait({}, now), 60_000)
+  assert.equal(limitWait({ "retry-after": "0" }, now), 1_000)
+  assert.equal(limitWait({ "retry-after": "86400" }, now), 3_600_000)
+})
+
 test("before the first copy, browsing and search say the shop is loading, not that nothing matched", async () => {
   const realFetch = globalThis.fetch
   globalThis.fetch = (async () => new Response("", { status: 500 })) as typeof fetch
@@ -1011,9 +1090,10 @@ test("a mistyped card Bitrefill said it doesn't have answers 404 again unasked, 
     const r = await Effect.runPromise(
       Effect.gen(function*() {
         const sql = yield* SqlClient.SqlClient
-        yield* sql`INSERT INTO settings (key, value, updated_by) VALUES ('catalog', ${
+        // Saved 13 hours before the test clock starts, so it's due again at once.
+        yield* sql`INSERT INTO settings (key, value, updated_by, updated_at) VALUES ('catalog', ${
           JSON.stringify([{ id: "amazon-us", name: "Amazon", country_code: "US", currency: "USD" }])
-        }::jsonb, 'server')`
+        }::jsonb, 'server', to_timestamp(${-13 * 3600}))`
         const b = Context.get(yield* Layer.build(bitrefillLayer), Bitrefill)
         const refused = (id: string) => b.voucher(id, { page: true }).pipe(Effect.flip, Effect.map((e) => e.message))
         const typo = yield* refused("amazn-us")
@@ -1026,10 +1106,10 @@ test("a mistyped card Bitrefill said it doesn't have answers 404 again unasked, 
         // Remembered for 10 minutes only: Bitrefill may have added it since.
         yield* TestClock.adjust("10 minutes")
         const later = yield* refused("amazn-us")
-        // Bitrefill adds it and the next copy (a failed one is tried again 5 minutes on) has it: a card a listing knows is
+        // Bitrefill adds it and the next copy (a failed one is tried again 10 minutes on) has it: a card a listing knows is
         // asked about again, memory or not.
         added = true
-        yield* TestClock.adjust("5 minutes")
+        yield* TestClock.adjust("10 minutes")
         const listed = yield* b.voucher("amazn-us", { page: true })
         return { typo, again, unseen, later, listed }
       }).pipe(
