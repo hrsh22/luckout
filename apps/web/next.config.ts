@@ -24,8 +24,7 @@ if (process.env.VERCEL_ENV === "production" && !process.env.NEXT_PUBLIC_PRIVY_AP
   throw new Error("NEXT_PUBLIC_PRIVY_APP_ID must be set for production builds")
 }
 
-// ponytail: no script-src. Privy's window loads its own scripts and iframes (auth.privy.io) and wallets' connectors;
-// lock scripts down once those can live with it.
+// The policy enforced until proxy.ts enforces the full one (lib/csp.ts), which it sends report-only meanwhile.
 const csp = ["frame-ancestors 'none'", "base-uri 'self'", "object-src 'none'", "form-action 'self'"].join("; ")
 
 // The docs (content/docs) are MDX. Turbopack takes plugins by name only.

@@ -216,6 +216,16 @@ Less than 1 USDC waits until more arrives. Only customers in `known_accounts` (e
 
   A stolen fee payer only loses its SOL: replace its key in `.env`.
 
+## A CSP report
+
+`🛡️ The site's security policy blocked <what> (<directive>) on <page>`: a browser refused something on our site because the Content Security Policy (`apps/web/lib/csp.ts`) doesn't allow it. Each kind is reported once a day; every one is in the server's log (`csp: …`).
+
+- **Something the site needs** (a new Privy or wallet host, a new image CDN, after an upgrade): add the host to `lib/csp.ts` and ship it. Until then that feature fails for everyone.
+- **Nothing we use**, a script or connection to a host we've never heard of, or `inline` on a page: someone may have got markup or a script into a page, the build or a dependency. The policy blocked this attempt, but treat it as an attack in progress.
+  1. Stop sales (above) until it's understood: a script that runs on our pages could sign with customers' wallets.
+  2. Find the page and what put it there: the latest deploys and dependency updates first.
+  3. Roll back the web (Vercel: promote the previous deployment) if a deploy brought it.
+
 ## Bitrefill's limits and client secret
 
 - **`Luckout's paying address reached Bitrefill's limit ($10000.00 a day, $50000.00 a month); new checkouts are refused until it frees up`.**

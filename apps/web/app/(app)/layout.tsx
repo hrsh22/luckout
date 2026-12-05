@@ -1,12 +1,15 @@
 import { AppNav } from "@/components/app-nav"
 import { ShopBanner } from "@/components/shop-banner"
 import { SiteFooter } from "@/components/site-chrome"
+import { headers } from "next/headers"
 import { AppProviders } from "./providers"
 
 // Privy and the API client load only in the app, never on the landing or proof pages.
-export default function AppLayout({ children }: { children: React.ReactNode }) {
+export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  // This page view's nonce (proxy.ts), for the scripts Privy loads itself.
+  const nonce = (await headers()).get("x-nonce") ?? undefined
   return (
-    <AppProviders>
+    <AppProviders nonce={nonce}>
       <div className="relative flex min-h-dvh flex-col">
         {/* The blobs sit partly off the page: clipped here, so the page never gets wider than the screen. */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
