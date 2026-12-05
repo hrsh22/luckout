@@ -33,6 +33,7 @@ import { Deposits, DepositsWebhook } from "./Deposits.ts"
 import { edge } from "./Edge.ts"
 import { GuestClient, PriceClient } from "./GuestClient.ts"
 import { Lookups } from "./Lookups.ts"
+import { OrderLogins } from "./OrderLogins.ts"
 import { McpRoute } from "./Mcp.ts"
 import { Monitor } from "./Monitor.ts"
 import { decodeEvents, type DrawEvent, isSignature, maxCashback, VRF_PROGRAM } from "./Program.ts"
@@ -424,6 +425,7 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
   Effect.gen(function*() {
     const admin = yield* Admin
     const lookups = yield* Lookups
+    const orderLogins = yield* OrderLogins
     const signedInAdmin = Effect.gen(function*() {
       const { accountId } = yield* CurrentAccount
       if (!admin.isAdmin(accountId)) return yield* new NotFound()
@@ -444,6 +446,8 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
       sales: ({ payload }) => Effect.flatMap(signedInAdmin, (by) => admin.setSales(payload.open, by)),
       lookups: () => Effect.andThen(signedInAdmin, lookups.view),
       setLookups: ({ payload }) => Effect.flatMap(signedInAdmin, (by) => lookups.save(payload, by)),
+      orderLogins: () => Effect.andThen(signedInAdmin, orderLogins.view),
+      setOrderLogins: ({ payload }) => Effect.flatMap(signedInAdmin, (by) => orderLogins.save(payload, by)),
       retry: ({ params }) =>
         Effect.flatMap(
           signedInAdmin,
@@ -486,6 +490,8 @@ const Services = Layer.mergeAll(Telegram.layer, Monitor, Admin.layer).pipe(
   ),
   // Each visitor's price lookups on a login of their own, from the price client (Lookups.ts).
   Layer.provideMerge(Lookups.layer),
+  // Each customer's guest orders and delivery checks on a login of their own, from the order client (OrderLogins.ts).
+  Layer.provideMerge(OrderLogins.layer),
   // Bitrefill buys with the newest guest client, and Connect refreshes each Connection with its own. Visitors' price
   // logins come from a second client of their own.
   Layer.provideMerge(Layer.mergeAll(GuestClient.layer, PriceClient.layer)),

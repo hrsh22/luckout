@@ -256,18 +256,18 @@ const clientsOf = (o: Clients) =>
 
     /**
      * A new login of its own for each caller, with the newest client, registering the first one if there's none yet.
-     * Bitrefill gives every login its own 30 calls a minute (Lookups.ts).
+     * Bitrefill gives every login its own 30 calls a minute (LoginPool.ts).
      */
     const mint = () =>
       Effect.gen(function*() {
-        const c = clients.at(-1) ?? (yield* renew("the first price lookup", () => true))
+        const c = clients.at(-1) ?? (yield* renew("the first login asked for", () => true))
         const t = yield* tokenFor(c)
         const got = t !== "invalid_client" ? t : yield* Effect.flatMap(
           renew("Bitrefill refused the newest client", (n) => n.id === c.id),
           tokenFor
         )
         if (got === "invalid_client") {
-          return yield* new BitrefillUnavailable({ message: "Bitrefill refused the price client's login" })
+          return yield* new BitrefillUnavailable({ message: `Bitrefill refused the newest client's login (${o.what})` })
         }
         return { token: got.access_token, expiresIn: got.expires_in }
       })
@@ -300,12 +300,14 @@ export class GuestClient extends Context.Service<GuestClient, {
    * after Bitrefill stopped taking it). A client Bitrefill refuses is renewed at once, at most once an hour.
    */
   token(renew?: boolean): Effect.Effect<string, BitrefillUnavailable>
+  /** A new guest login of its own, and how many seconds it lasts: a customer's, for their orders (OrderLogins.ts). */
+  mint(): Effect.Effect<{ readonly token: string; readonly expiresIn: number }, BitrefillUnavailable>
 }>()("luckout/GuestClient") {
   static readonly layer = Layer.effect(
     GuestClient,
     Effect.map(
       clientsOf({ setting: "bitrefill_clients", suffix: "", fromEnv: true, what: "Bitrefill login" }),
-      (c) => GuestClient.of({ newest: c.newest, byId: c.byId, token: c.token })
+      (c) => GuestClient.of({ newest: c.newest, byId: c.byId, token: c.token, mint: c.mint })
     )
   ).pipe(Layer.provide(FetchHttpClient.layer))
 }

@@ -264,7 +264,7 @@ test("the price client registers itself the first time a lookup needs it, apart 
   assert.deepEqual(r.rows, ["bitrefill_price_clients"], "kept on its own; the seed from the .env stays the buyer's")
   assert.equal(r.buyer, "client-seed")
   assert.deepEqual(said, [
-    `Bitrefill's price client registered (the first price lookup): the new client lasts until ${
+    `Bitrefill's price client registered (the first login asked for): the new client lasts until ${
       new Date(days(90) * 1000).toISOString().slice(0, 10)
     }`
   ])
