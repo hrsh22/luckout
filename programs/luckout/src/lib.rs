@@ -2,7 +2,7 @@
 //! the Cashback Reserve, Checkouts of up to 15 cards, Draws from MagicBlock's VRF that can't be re-rolled (ADR-0017), and
 //! advances of a Checkout's own money to the Pay Wallet when its float is short (ADR-0016), co-signed by a verifier off
 //! our VM once the owner names one (ADR-0018).
-//! See CONTEXT.md for the domain language. All amounts are USDC base units; all rates are basis points.
+//! All amounts are USDC base units; all rates are basis points.
 
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::invoke_signed;
