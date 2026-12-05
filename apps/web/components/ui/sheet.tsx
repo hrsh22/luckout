@@ -25,7 +25,10 @@ export function Sheet({ open, onOpenChange, title, description, children }: {
               <Dialog.Title className="font-display text-[28px] leading-tight font-extrabold">{title}</Dialog.Title>
               {description && <Dialog.Description className="mt-1 text-ink-soft">{description}</Dialog.Description>}
             </div>
-            <Dialog.Close className="-mt-1 -mr-2 grid size-10 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-soft hover:text-ink" aria-label="Close">
+            <Dialog.Close
+              className="-mt-1 -mr-2 grid size-10 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-soft hover:text-ink"
+              aria-label="Close"
+            >
               <X size={20} />
             </Dialog.Close>
           </div>

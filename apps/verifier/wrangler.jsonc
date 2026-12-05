@@ -19,12 +19,18 @@
   "env": {
     "staging": {
       "name": "luckout-verifier-staging",
-      "vars": { "PROGRAM_ID": "FM2mRU3R8jtCArHTK4fYiSseDmR9vjhJfPa9D5A2sv3F", "BITREFILL_CLIENT_NAME": "Luckout verifier (staging)" },
+      "vars": {
+        "PROGRAM_ID": "FM2mRU3R8jtCArHTK4fYiSseDmR9vjhJfPa9D5A2sv3F",
+        "BITREFILL_CLIENT_NAME": "Luckout verifier (staging)"
+      },
       "kv_namespaces": [{ "binding": "BITREFILL" }]
     },
     "production": {
       "name": "luckout-verifier",
-      "vars": { "PROGRAM_ID": "GCeZ67ann5G1hzNijYtqFiHyAJ4dJy2mwFA6g2eQfssr", "BITREFILL_CLIENT_NAME": "Luckout verifier" },
+      "vars": {
+        "PROGRAM_ID": "GCeZ67ann5G1hzNijYtqFiHyAJ4dJy2mwFA6g2eQfssr",
+        "BITREFILL_CLIENT_NAME": "Luckout verifier"
+      },
       "kv_namespaces": [{ "binding": "BITREFILL" }]
     }
   }

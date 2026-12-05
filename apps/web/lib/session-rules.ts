@@ -18,13 +18,16 @@ export interface LinkedAccounts {
  * one too; Phantom only pays in. Undefined until Privy has made it.
  */
 export const privyWallet = (user: LinkedAccounts | null | undefined) =>
-  user?.linkedAccounts.find((a) => a.type === "wallet" && a.chainType === "solana" && a.walletClientType === "privy")?.address
+  user?.linkedAccounts.find((a) => a.type === "wallet" && a.chainType === "solana" && a.walletClientType === "privy")
+    ?.address
 
 /**
  * Privy says who is signed in (`wallet`, or none): the session saved in this browser comes back only if it is theirs
  * and still good. Otherwise Privy's sign-in makes a new one, and one left behind (another person, or none) ends.
  */
-export const onPrivy = (o: { saved: Saved | undefined; wallet: string | undefined; now: number }): "restore" | "sign in" | "end" =>
+export const onPrivy = (
+  o: { saved: Saved | undefined; wallet: string | undefined; now: number }
+): "restore" | "sign in" | "end" =>
   o.wallet === undefined
     ? "end"
     : o.saved?.accountId === o.wallet && o.saved.expiresAt > o.now

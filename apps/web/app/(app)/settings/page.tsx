@@ -38,7 +38,9 @@ export default function SettingsPage() {
   }
 
   // Still loading: no mode is shown as theirs until the program has answered.
-  const chosen = account === undefined ? undefined : account?.default_mode ?? (accountId ? pendingMode(accountId) : undefined) ?? "normal"
+  const chosen = account === undefined
+    ? undefined
+    : account?.default_mode ?? (accountId ? pendingMode(accountId) : undefined) ?? "normal"
   const pickMode = async (m: Mode) => {
     if (!accountId || !chosen || sameMode(m, chosen)) return
     // Before the one-time approval there's no account to save it on; the approval opens it on this mode.
@@ -61,18 +63,30 @@ export default function SettingsPage() {
       <section id="mode" className="flex scroll-mt-28 flex-col gap-4">
         <div>
           <h2 className="font-display text-3xl font-extrabold">Default mode</h2>
-          <p className="mt-1 max-w-[60ch] text-ink-soft"><HelpLink href="/docs/modes">Compare modes</HelpLink></p>
+          <p className="mt-1 max-w-[60ch] text-ink-soft">
+            <HelpLink href="/docs/modes">Compare modes</HelpLink>
+          </p>
         </div>
-        <ModePicker value={saving ?? chosen} onChange={pickMode} saving={saving} savedDefault={account?.default_mode} label="Default mode" />
+        <ModePicker
+          value={saving ?? chosen}
+          onChange={pickMode}
+          saving={saving}
+          savedDefault={account?.default_mode}
+          label="Default mode"
+        />
       </section>
 
-      {account && <Limits per={account.per_purchase_limit} daily={account.daily_limit ?? String(DEFAULT_LIMITS.daily)} />}
+      {account && (
+        <Limits per={account.per_purchase_limit} daily={account.daily_limit ?? String(DEFAULT_LIMITS.daily)} />
+      )}
 
       {checkout?.needed && (
         <section id="email" className="flex scroll-mt-28 flex-col gap-4">
           <div>
             <h2 className="font-display text-3xl font-extrabold">Email for your cards</h2>
-            {!checkout.email && <p className="mt-1 max-w-[60ch] text-ink-soft">Bitrefill needs one before your first card.</p>}
+            {!checkout.email && (
+              <p className="mt-1 max-w-[60ch] text-ink-soft">Bitrefill needs one before your first card.</p>
+            )}
           </div>
           <div className="card p-6">
             <CheckoutEmailForm titled onSaved={() => toast.success("Email saved")} />
@@ -124,7 +138,8 @@ function Limits({ per, daily }: { per: string; daily: string }) {
       <div>
         <h2 className="font-display text-3xl font-extrabold">Spending limits</h2>
         <p className="mt-1 max-w-[60ch] text-ink-soft">
-          Enforced on Solana, even for Telegram. <HelpLink href="/docs/limits#your-spending-limits">How limits work</HelpLink>
+          Enforced on Solana, even for Telegram.{" "}
+          <HelpLink href="/docs/limits#your-spending-limits">How limits work</HelpLink>
         </p>
       </div>
       <div className="card flex flex-col gap-5 p-6">
@@ -142,7 +157,11 @@ function Limits({ per, daily }: { per: string; daily: string }) {
                 </span>
               </div>
               <span className="relative">
-                {!f.off && <span className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 font-semibold text-muted">$</span>}
+                {!f.off && (
+                  <span className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 font-semibold text-muted">
+                    $
+                  </span>
+                )}
                 <input
                   id={f.id}
                   className="field !pl-8 disabled:opacity-60"

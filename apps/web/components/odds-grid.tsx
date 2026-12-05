@@ -2,7 +2,15 @@
 
 import { Spacers } from "@/components/odds"
 import { usdDown, usdUp } from "@/lib/format"
-import { AMPLE_RESERVE, cashbackChanceBps, MODES, type PricedOutcome, pricedOutcomes, RECOMMENDED, simpleQuote } from "@/lib/modes"
+import {
+  AMPLE_RESERVE,
+  cashbackChanceBps,
+  MODES,
+  type PricedOutcome,
+  pricedOutcomes,
+  RECOMMENDED,
+  simpleQuote
+} from "@/lib/modes"
 import { modePalette, slabColor } from "@/lib/palette"
 import { motion } from "motion/react"
 import { useState } from "react"
@@ -49,10 +57,20 @@ export function ModeOdds() {
                 <span className="font-display text-2xl font-extrabold @3xl:text-[30px]">{x.name}</span>
                 {x.name === RECOMMENDED && <span className="pill">Recommended</span>}
               </span>
-              <span className="font-display mt-3 text-4xl font-extrabold @3xl:mt-4 @3xl:text-5xl">{usdUp(simpleQuote(x, PRICE, AMPLE_RESERVE).maxPrice)}</span>
-              <span className="opacity-75">{x.premiumBps ? `up front, +${x.premiumBps / 100}%` : "exactly the price"}</span>
+              <span className="font-display mt-3 text-4xl font-extrabold @3xl:mt-4 @3xl:text-5xl">
+                {usdUp(simpleQuote(x, PRICE, AMPLE_RESERVE).maxPrice)}
+              </span>
+              <span className="opacity-75">
+                {x.premiumBps ? `up front, +${x.premiumBps / 100}%` : "exactly the price"}
+              </span>
               <span className="mt-auto pt-4 text-[15px]">
-                {x.premiumBps ? <><b>{cashbackChanceBps(x) / 100}%</b> get cashback</> : <span className="opacity-80">No Draw</span>}
+                {x.premiumBps
+                  ? (
+                    <>
+                      <b>{cashbackChanceBps(x) / 100}%</b> get cashback
+                    </>
+                  )
+                  : <span className="opacity-80">No Draw</span>}
               </span>
             </button>
           )
@@ -73,18 +91,27 @@ export function ModeOdds() {
         </div>
 
         <div className="flex flex-col gap-5">
-          <figcaption className="font-display text-3xl font-extrabold">100 people buy a $20 card on {m.name}</figcaption>
+          <figcaption className="font-display text-3xl font-extrabold">
+            100 people buy a $20 card on {m.name}
+          </figcaption>
           <ul className="grid gap-2 text-[15px] sm:grid-cols-2" aria-live="polite">
             {outcomes.map((o) => (
               <li key={`${o.pct}-${o.cashback === 0}`} className="flex items-center gap-2">
-                <span className="size-3 shrink-0 rounded-full" style={{ background: slabColor(o) }} aria-hidden="true" />
-                <span><b>{o.chanceBps / 100}</b> {label(o, q.luckyAmount === PRICE)}</span>
+                <span
+                  className="size-3 shrink-0 rounded-full"
+                  style={{ background: slabColor(o) }}
+                  aria-hidden="true"
+                />
+                <span>
+                  <b>{o.chanceBps / 100}</b> {label(o, q.luckyAmount === PRICE)}
+                </span>
               </li>
             ))}
             <Spacers used={outcomes.length} />
           </ul>
           <p className="rounded-2xl p-4 text-[15px]" style={{ background: pal.soft, color: pal.ink }}>
-            {m.premiumBps ? `All pay +${m.premiumBps / 100}% up front.` : "All pay exactly the price."} All get the card.
+            {m.premiumBps ? `All pay +${m.premiumBps / 100}% up front.` : "All pay exactly the price."}{" "}
+            All get the card.
           </p>
         </div>
       </figure>

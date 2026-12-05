@@ -5,7 +5,18 @@ import { Money } from "@/components/money"
 import { Quantity } from "@/components/quantity"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Sheet } from "@/components/ui/sheet"
-import { cartCount, cartRoom, cartUnits, clearCart, closeCart, openCart, removeLine, setQuantity, useCart, useCartDrawer } from "@/lib/cart"
+import {
+  cartCount,
+  cartRoom,
+  cartUnits,
+  clearCart,
+  closeCart,
+  openCart,
+  removeLine,
+  setQuantity,
+  useCart,
+  useCartDrawer
+} from "@/lib/cart"
 import { useCartQuote } from "@/lib/checkout"
 import { pricedLines, totals } from "@/lib/checkout-terms"
 import { cartCents } from "@/lib/format"
@@ -36,10 +47,17 @@ export function CartDrawer() {
           {/* One line on a 390px phone: the title, its count and Clear cart don't wrap. */}
           <div className="flex items-center justify-between gap-2 px-6 pt-4 sm:gap-4 sm:pt-6">
             <Dialog.Title className="font-display text-2xl leading-tight font-extrabold whitespace-nowrap sm:text-[28px]">
-              Your cart{count > 0 && <span className="ml-2 align-middle text-base font-semibold text-muted">{count} {count === 1 ? "card" : "cards"}</span>}
+              Your cart{count > 0 && (
+                <span className="ml-2 align-middle text-base font-semibold text-muted">
+                  {count} {count === 1 ? "card" : "cards"}
+                </span>
+              )}
             </Dialog.Title>
             {count > 0 && <ClearCart className="ml-auto" />}
-            <Dialog.Close className="-mr-2 grid size-10 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-soft hover:text-ink" aria-label="Close">
+            <Dialog.Close
+              className="-mr-2 grid size-10 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-soft hover:text-ink"
+              aria-label="Close"
+            >
               <X size={20} />
             </Dialog.Close>
           </div>
@@ -55,20 +73,43 @@ export function CartDrawer() {
               <>
                 <ul className="scroll-soft mt-4 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3">
                   {priced.map(({ line }, i) => (
-                    <li key={line.id} className={`flex items-center gap-3 rounded-3xl p-3 transition-colors ${line.id === justAdded ? "bg-gold-soft/60" : ""}`}>
+                    <li
+                      key={line.id}
+                      className={`flex items-center gap-3 rounded-3xl p-3 transition-colors ${
+                        line.id === justAdded ? "bg-gold-soft/60" : ""
+                      }`}
+                    >
                       <GiftCard v={line} className="w-16 shrink-0" notch={5} />
                       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                         <p className="truncate leading-tight font-semibold">{line.name}</p>
                         <p className="flex flex-wrap items-center gap-1.5 text-sm text-ink-soft">
                           {line.value} {line.currency}
                           <ModeChip mode={line.mode} />
-                          {line.id === justAdded && <span className="text-xs font-semibold text-gold-ink">Just added</span>}
+                          {line.id === justAdded && (
+                            <span className="text-xs font-semibold text-gold-ink">Just added</span>
+                          )}
                         </p>
-                        <Quantity size="sm" className="self-start" label={`Quantity of ${line.name} ${line.value}`} value={line.keys.length} max={line.keys.length + room} onChange={(n) => setQuantity(line.id, n)} />
+                        <Quantity
+                          size="sm"
+                          className="self-start"
+                          label={`Quantity of ${line.name} ${line.value}`}
+                          value={line.keys.length}
+                          max={line.keys.length + room}
+                          onChange={(n) => setQuantity(line.id, n)}
+                        />
                       </div>
                       <div className="flex flex-col items-end gap-2">
-                        <p className="font-semibold tabular-nums">{shown ? <Money micro={shown[i]!.cents * 10_000} up /> : <span className="skeleton block h-5 w-12 rounded-full" />}</p>
-                        <button type="button" onClick={() => removeLine(line.id)} aria-label={`Remove ${line.name} ${line.value}`} className="grid size-8 place-items-center rounded-full text-muted hover:bg-soft hover:text-bad">
+                        <p className="font-semibold tabular-nums">
+                          {shown
+                            ? <Money micro={shown[i]!.cents * 10_000} up />
+                            : <span className="skeleton block h-5 w-12 rounded-full" />}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => removeLine(line.id)}
+                          aria-label={`Remove ${line.name} ${line.value}`}
+                          className="grid size-8 place-items-center rounded-full text-muted hover:bg-soft hover:text-bad"
+                        >
                           <Trash2 size={16} />
                         </button>
                       </div>
@@ -78,7 +119,11 @@ export function CartDrawer() {
                 <div className="flex flex-col gap-3 border-t border-line px-6 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
                   <div className="flex items-baseline justify-between">
                     <span className="text-ink-soft">You pay</span>
-                    <span className="font-display text-3xl font-extrabold">{quotes ? <Money micro={totals(quotes).pay} up /> : <span className="skeleton inline-block h-8 w-24 rounded-full align-middle" />}</span>
+                    <span className="font-display text-3xl font-extrabold">
+                      {quotes
+                        ? <Money micro={totals(quotes).pay} up />
+                        : <span className="skeleton inline-block h-8 w-24 rounded-full align-middle" />}
+                    </span>
                   </div>
                   {room === 0 && <p className="text-sm text-muted">Cart full: 15 cards at most.</p>}
                   <Link href="/cart" onClick={closeCart} className={buttonVariants({ size: "lg" })}>Checkout</Link>
@@ -98,10 +143,20 @@ export function ClearCart({ disabled, className = "" }: { disabled?: boolean; cl
   const count = cartCount(useCart())
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} disabled={disabled} className={`inline-flex h-10 items-center gap-1.5 rounded-full px-3 text-sm font-medium whitespace-nowrap text-muted hover:bg-soft hover:text-bad disabled:opacity-45 ${className}`}>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        disabled={disabled}
+        className={`inline-flex h-10 items-center gap-1.5 rounded-full px-3 text-sm font-medium whitespace-nowrap text-muted hover:bg-soft hover:text-bad disabled:opacity-45 ${className}`}
+      >
         <Trash2 size={16} />Clear cart
       </button>
-      <Sheet open={open} onOpenChange={setOpen} title="Clear your cart?" description={`${count === 1 ? "The card" : `All ${count} cards`} will be taken out.`}>
+      <Sheet
+        open={open}
+        onOpenChange={setOpen}
+        title="Clear your cart?"
+        description={`${count === 1 ? "The card" : `All ${count} cards`} will be taken out.`}
+      >
         <div className="flex flex-col gap-2">
           <Button variant="danger" size="lg" onClick={() => (clearCart(), setOpen(false))}>Clear cart</Button>
           <Button variant="ghost" onClick={() => setOpen(false)}>Keep them</Button>
@@ -114,8 +169,12 @@ export function ClearCart({ disabled, className = "" }: { disabled?: boolean; cl
 export function ModeChip({ mode }: { mode: Mode }) {
   const pal = modePalette(mode)
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-semibold" style={{ background: pal.soft, color: pal.ink }}>
-      <span className="size-2 rounded-full" style={{ background: pal.solid }} />{modeName(mode)}
+    <span
+      className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-semibold"
+      style={{ background: pal.soft, color: pal.ink }}
+    >
+      <span className="size-2 rounded-full" style={{ background: pal.solid }} />
+      {modeName(mode)}
     </span>
   )
 }

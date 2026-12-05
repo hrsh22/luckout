@@ -75,17 +75,38 @@ test("the raw numbers also read plainly", () => {
 })
 
 test("a tampered outcome is caught", async () => {
-  assert.deepEqual(await failing({ ...card9, roll: 12, finalPrice: 0, cashback: 7_200_000 }), ["Roll", "Final Price", "Cashback"])
-  assert.deepEqual(await failing({ ...card9, card: 6 }), ["Random value", "Roll", "Final Price share", "Final Price", "Cashback"], "another card's draw")
+  assert.deepEqual(await failing({ ...card9, roll: 12, finalPrice: 0, cashback: 7_200_000 }), [
+    "Roll",
+    "Final Price",
+    "Cashback"
+  ])
+  assert.deepEqual(await failing({ ...card9, card: 6 }), [
+    "Random value",
+    "Roll",
+    "Final Price share",
+    "Final Price",
+    "Cashback"
+  ], "another card's draw")
 })
 
 test("a Draw tied to another Checkout, round or program, or to a value MagicBlock's answer didn't give, is caught", async () => {
   assert.deepEqual(await failing({ ...card9, round: 1 }), ["Seed", "Randomness account"])
   assert.deepEqual(await failing({ ...card9, checkout: card9.customer }), ["Seed", "Randomness account"])
-  assert.deepEqual((await proofChecks(card9, card9.customer)).filter((c) => !c.ok).map((c) => c.label), ["Randomness account"])
+  assert.deepEqual((await proofChecks(card9, card9.customer)).filter((c) => !c.ok).map((c) => c.label), [
+    "Randomness account"
+  ])
   const answer = card9.request.answer
-  assert.deepEqual(await failing({ ...card9, request: { ...card9.request, answer: { ...answer, output: "00".repeat(32) } } }), ["MagicBlock's value"])
-  assert.deepEqual(await failing({ ...card9, request: { ...card9.request, answer: { ...answer, input: "00".repeat(32) } } }), ["VRF input answered"])
+  assert.deepEqual(
+    await failing({ ...card9, request: { ...card9.request, answer: { ...answer, output: "00".repeat(32) } } }),
+    ["MagicBlock's value"]
+  )
+  assert.deepEqual(
+    await failing({ ...card9, request: { ...card9.request, answer: { ...answer, input: "00".repeat(32) } } }),
+    ["VRF input answered"]
+  )
   const { answer: _, ...unanswered } = card9.request
-  assert.deepEqual(await failing({ ...card9, request: unanswered } as never), ["VRF input answered", "MagicBlock's value"], "no answer found")
+  assert.deepEqual(await failing({ ...card9, request: unanswered } as never), [
+    "VRF input answered",
+    "MagicBlock's value"
+  ], "no answer found")
 })

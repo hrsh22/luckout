@@ -27,24 +27,37 @@ export const RENEW_AHEAD_MS = 60 * 86_400_000
 /** At most one registration an hour, whatever asks for it, so a Bitrefill outage can't set off a storm. */
 const TRY_GAP_MS = 60 * 60_000
 
-const Saved = Schema.Array(Schema.Struct({ id: Schema.String, secret: Schema.String, expiresAt: Schema.NullOr(Schema.Number) }))
-const Registered = Schema.Struct({ client_id: Schema.String, client_secret: Schema.String, client_secret_expires_at: Schema.Number })
+const Saved = Schema.Array(
+  Schema.Struct({ id: Schema.String, secret: Schema.String, expiresAt: Schema.NullOr(Schema.Number) })
+)
+const Registered = Schema.Struct({
+  client_id: Schema.String,
+  client_secret: Schema.String,
+  client_secret_expires_at: Schema.Number
+})
 const Token = Schema.Struct({ access_token: Schema.String, expires_in: Schema.Number })
 
 const lapsed = (c: Client, now: number) => !!c.expiresAt && c.expiresAt * 1000 <= now
 const day = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0, 10)
 /** The newest client wants renewing: its end isn't known, or it's 60 days or less away. */
-export const renewalDue = (c: Client, now: number) => c.expiresAt === undefined || (c.expiresAt !== 0 && c.expiresAt * 1000 - now <= RENEW_AHEAD_MS)
+export const renewalDue = (c: Client, now: number) =>
+  c.expiresAt === undefined || (c.expiresAt !== 0 && c.expiresAt * 1000 - now <= RENEW_AHEAD_MS)
 const why = (c: Client, now: number) =>
-  c.expiresAt === undefined ? "the newest client's end isn't known" : `the newest client ends in ${Math.max(0, Math.ceil((c.expiresAt * 1000 - now) / 86_400_000))} day(s)`
+  c.expiresAt === undefined
+    ? "the newest client's end isn't known"
+    : `the newest client ends in ${Math.max(0, Math.ceil((c.expiresAt * 1000 - now) / 86_400_000))} day(s)`
 
 /** What the admins hear when renewing failed: why, and how long the newest client still lasts. */
 export const renewalFailed = (reason: string, newest: Client, now: number) => {
   const failed = `renewing the Bitrefill login failed (${reason})`
   if (!newest.expiresAt) return `${failed}. Tried again tomorrow (deploy/RUNBOOK.md)`
   return lapsed(newest, now)
-    ? `${failed}, and the newest client's secret expired on ${day(newest.expiresAt)}: no card can be bought until it renews (deploy/RUNBOOK.md)`
-    : `${failed}. The newest client lasts until ${day(newest.expiresAt)}, in ${Math.ceil((newest.expiresAt * 1000 - now) / 86_400_000)} day(s); tried again tomorrow (deploy/RUNBOOK.md)`
+    ? `${failed}, and the newest client's secret expired on ${
+      day(newest.expiresAt)
+    }: no card can be bought until it renews (deploy/RUNBOOK.md)`
+    : `${failed}. The newest client lasts until ${day(newest.expiresAt)}, in ${
+      Math.ceil((newest.expiresAt * 1000 - now) / 86_400_000)
+    } day(s); tried again tomorrow (deploy/RUNBOOK.md)`
 }
 
 export class GuestClient extends Context.Service<GuestClient, {
@@ -78,26 +91,51 @@ export class GuestClient extends Context.Service<GuestClient, {
       const http = (yield* HttpClient.HttpClient).pipe(HttpClient.timeout("15 seconds"))
       const aad = (id: string) => `bitrefill-client:${id}`
 
-      const saved = Option.isSome(key) ? yield* readSetting("bitrefill_clients", Saved, []).pipe(Effect.provideService(SqlClient.SqlClient, sql)) : []
+      const saved = Option.isSome(key)
+        ? yield* readSetting("bitrefill_clients", Saved, []).pipe(Effect.provideService(SqlClient.SqlClient, sql))
+        : []
       /** Oldest first, the newest last. */
       let clients: ReadonlyArray<Client> = saved.length > 0
-        ? saved.map((c) => ({ id: c.id, secret: String(unsealWith(Option.getOrThrow(key), aad(c.id), c.secret)), expiresAt: c.expiresAt ?? undefined }))
+        ? saved.map((c) => ({
+          id: c.id,
+          secret: String(unsealWith(Option.getOrThrow(key), aad(c.id), c.secret)),
+          expiresAt: c.expiresAt ?? undefined
+        }))
         : Option.isSome(seedId)
-        ? [{ id: seedId.value, secret: Option.match(seedSecret, { onNone: () => "", onSome: Redacted.value }), expiresAt: Option.getOrUndefined(seedExpiry) }]
+        ? [{
+          id: seedId.value,
+          secret: Option.match(seedSecret, { onNone: () => "", onSome: Redacted.value }),
+          expiresAt: Option.getOrUndefined(seedExpiry)
+        }]
         : []
 
       /** A guest login with `c`, or "invalid_client" once Bitrefill no longer takes it. Never the reply in an error: it holds the token. */
       const tokenFor = (c: Client) =>
         HttpClientRequest.post(new URL("/oauth/mcp/token", restUrl).href).pipe(
-          HttpClientRequest.bodyUrlParams({ grant_type: "client_credentials", client_id: c.id, client_secret: c.secret, scope: "mcp", resource: MCP_RESOURCE }),
+          HttpClientRequest.bodyUrlParams({
+            grant_type: "client_credentials",
+            client_id: c.id,
+            client_secret: c.secret,
+            scope: "mcp",
+            resource: MCP_RESOURCE
+          }),
           http.execute,
           Effect.flatMap((r): Effect.Effect<typeof Token.Type | "invalid_client", unknown> =>
             r.status === 200
               ? Effect.mapError(Effect.flatMap(r.json, Schema.decodeUnknownEffect(Token)), () => "an unreadable reply")
-              : Effect.flatMap(Effect.orElseSucceed(r.json, () => undefined), (body) =>
-                (body as { error?: unknown } | undefined)?.error === "invalid_client" ? Effect.succeed("invalid_client" as const) : Effect.fail(`HTTP ${r.status}`))
+              : Effect.flatMap(
+                Effect.orElseSucceed(r.json, () => undefined),
+                (body) =>
+                  (body as { error?: unknown } | undefined)?.error === "invalid_client"
+                    ? Effect.succeed("invalid_client" as const)
+                    : Effect.fail(`HTTP ${r.status}`)
+              )
           ),
-          Effect.mapError((e) => new BitrefillUnavailable({ message: `Bitrefill guest login failed: ${typeof e === "string" ? e : "no answer"}` }))
+          Effect.mapError((e) =>
+            new BitrefillUnavailable({
+              message: `Bitrefill guest login failed: ${typeof e === "string" ? e : "no answer"}`
+            })
+          )
         )
 
       const register = HttpClientRequest.post(new URL("/oauth/mcp/register", restUrl).href).pipe(
@@ -106,21 +144,36 @@ export class GuestClient extends Context.Service<GuestClient, {
           token_endpoint_auth_method: "client_secret_post",
           // With our callback registered, customers can connect their own Bitrefill accounts through it (Connect.ts).
           ...(Option.isSome(redirectUri)
-            ? { grant_types: ["client_credentials", "authorization_code", "refresh_token"], redirect_uris: [redirectUri.value] }
+            ? {
+              grant_types: ["client_credentials", "authorization_code", "refresh_token"],
+              redirect_uris: [redirectUri.value]
+            }
             : { grant_types: ["client_credentials"], redirect_uris: [] })
         }),
         http.execute,
         Effect.flatMap((r) =>
           r.status >= 200 && r.status < 300
-            ? Effect.mapError(Effect.flatMap(r.json, Schema.decodeUnknownEffect(Registered)), () => "an unreadable reply")
+            ? Effect.mapError(
+              Effect.flatMap(r.json, Schema.decodeUnknownEffect(Registered)),
+              () => "an unreadable reply"
+            )
             : Effect.fail(`HTTP ${r.status}`)
         ),
-        Effect.map((r): Client => ({ id: r.client_id, secret: r.client_secret, expiresAt: r.client_secret_expires_at })),
-        Effect.mapError((e) => new BitrefillUnavailable({ message: `Bitrefill's registration failed: ${typeof e === "string" ? e : "no answer"}` }))
+        Effect.map((r): Client => ({
+          id: r.client_id,
+          secret: r.client_secret,
+          expiresAt: r.client_secret_expires_at
+        })),
+        Effect.mapError((e) =>
+          new BitrefillUnavailable({
+            message: `Bitrefill's registration failed: ${typeof e === "string" ? e : "no answer"}`
+          })
+        )
       )
 
       let login: { readonly client: string; readonly token: string; readonly until: number } | undefined
-      const keepLogin = (client: string, t: typeof Token.Type) => void (login = { client, token: t.access_token, until: Date.now() + (t.expires_in - 300) * 1000 })
+      const keepLogin = (client: string, t: typeof Token.Type) =>
+        void (login = { client, token: t.access_token, until: Date.now() + (t.expires_in - 300) * 1000 })
 
       // One renewal at a time; one that finds the newest already renewed by another (`wanted` no longer holds) does nothing.
       // ponytail: the hourly gate is in memory, so a restart may try again sooner; one server process (ADR-0006).
@@ -130,24 +183,40 @@ export class GuestClient extends Context.Service<GuestClient, {
         lock.withPermits(1)(Effect.gen(function*() {
           const newest = clients.at(-1)!
           if (!wanted(newest)) return newest
-          if (Date.now() - triedAt < TRY_GAP_MS) return yield* new BitrefillUnavailable({ message: `renewing the Bitrefill login was tried within the hour (${reason})` })
+          if (Date.now() - triedAt < TRY_GAP_MS) {
+            return yield* new BitrefillUnavailable({
+              message: `renewing the Bitrefill login was tried within the hour (${reason})`
+            })
+          }
           triedAt = Date.now()
           return yield* Effect.gen(function*() {
-            if (Option.isNone(key)) return yield* new BitrefillUnavailable({ message: "REDEMPTION_KEY isn't set, so a new client can't be kept" })
+            if (Option.isNone(key)) {
+              return yield* new BitrefillUnavailable({
+                message: "REDEMPTION_KEY isn't set, so a new client can't be kept"
+              })
+            }
             const next = yield* register
             const t = yield* tokenFor(next)
-            if (t === "invalid_client") return yield* new BitrefillUnavailable({ message: "Bitrefill refused the new client's login" })
+            if (t === "invalid_client") {
+              return yield* new BitrefillUnavailable({ message: "Bitrefill refused the new client's login" })
+            }
             // Saved before it's used, with every client not yet lapsed: Connections made under them still refresh with them.
             const kept = [...clients.filter((c) => !lapsed(c, Date.now())), next]
             yield* writeSetting(
               "bitrefill_clients",
               Saved,
-              kept.map((c) => ({ id: c.id, secret: sealWith(key.value, aad(c.id), c.secret), expiresAt: c.expiresAt ?? null })),
+              kept.map((c) => ({
+                id: c.id,
+                secret: sealWith(key.value, aad(c.id), c.secret),
+                expiresAt: c.expiresAt ?? null
+              })),
               "server"
             ).pipe(Effect.provideService(SqlClient.SqlClient, sql))
             clients = kept
             keepLogin(next.id, t)
-            yield* alerts.admin(`Bitrefill login renewed (${reason}): the new client lasts until ${day(next.expiresAt!)}`)
+            yield* alerts.admin(
+              `Bitrefill login renewed (${reason}): the new client lasts until ${day(next.expiresAt!)}`
+            )
             return next
           }).pipe(Effect.tapError((e) => alerts.admin(renewalFailed(e.message, newest, Date.now()))))
         }))
@@ -155,13 +224,19 @@ export class GuestClient extends Context.Service<GuestClient, {
       const token = (renew_ = false) =>
         Effect.suspend(() => {
           const c = clients.at(-1)
-          if (!c) return Effect.fail(new BitrefillUnavailable({ message: "There's no Bitrefill guest client (BITREFILL_CLIENT_ID)" }))
+          if (!c) {
+            return Effect.fail(
+              new BitrefillUnavailable({ message: "There's no Bitrefill guest client (BITREFILL_CLIENT_ID)" })
+            )
+          }
           if (!renew_ && login?.client === c.id && login.until > Date.now()) return Effect.succeed(login.token)
           return tokenFor(c).pipe(
             Effect.flatMap((t) =>
-              t !== "invalid_client" ? Effect.succeed([c, t] as const) : renew("Bitrefill refused the newest client", (n) => n.id === c.id).pipe(
-                Effect.flatMap((next) => Effect.map(tokenFor(next), (t) => [next, t] as const))
-              )
+              t !== "invalid_client" ?
+                Effect.succeed([c, t] as const) :
+                renew("Bitrefill refused the newest client", (n) => n.id === c.id).pipe(
+                  Effect.flatMap((next) => Effect.map(tokenFor(next), (t) => [next, t] as const))
+                )
             ),
             Effect.flatMap(([used, t]) =>
               t === "invalid_client"
@@ -174,7 +249,9 @@ export class GuestClient extends Context.Service<GuestClient, {
       // Daily, and at each start: the newest is renewed once it has 60 days or less left. A failure has told the admins.
       const check = Effect.suspend(() => {
         const newest = clients.at(-1)
-        return newest && renewalDue(newest, Date.now()) ? Effect.ignore(renew(why(newest, Date.now()), (n) => renewalDue(n, Date.now()))) : Effect.void
+        return newest && renewalDue(newest, Date.now())
+          ? Effect.ignore(renew(why(newest, Date.now()), (n) => renewalDue(n, Date.now())))
+          : Effect.void
       })
       if (clients.length > 0) yield* check.pipe(Effect.repeat(Schedule.spaced("1 day")), Effect.forkScoped)
 

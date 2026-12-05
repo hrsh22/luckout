@@ -9,7 +9,8 @@ const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f)
 const read = (f: string) => readFileSync(new URL(f, dir), "utf8")
 
 // Words no customer may read for a purchase, a Draw, our margin, our keys or a card marked Used.
-const AVOIDED = /\b(bets?|betting|wagers?|gambl\w*|lotter(y|ies)|winnings?|prizes?|spins?|house edge|RTP|stakes?|hot wallet|treasury|redeemed)\b/i
+const AVOIDED =
+  /\b(bets?|betting|wagers?|gambl\w*|lotter(y|ies)|winnings?|prizes?|spins?|house edge|RTP|stakes?|hot wallet|treasury|redeemed)\b/i
 
 // The app's code and the bot's (its prompt, replies and MCP tool texts), by name.
 const web = new URL("../", import.meta.url)
@@ -31,7 +32,10 @@ test("titles and descriptions are unique, fit a search result, and leave Bitrefi
   assert.equal(new Set(DOCS.map((d) => d.title)).size, DOCS.length)
   assert.equal(new Set(DOCS.map((d) => d.description)).size, DOCS.length)
   for (const d of DOCS) {
-    assert.ok(d.description.length >= 70 && d.description.length <= 160, `${d.title}: ${d.description.length} characters`)
+    assert.ok(
+      d.description.length >= 70 && d.description.length <= 160,
+      `${d.title}: ${d.description.length} characters`
+    )
     // A search result or llms.txt shows these alone, with no room for the note.
     assert.doesNotMatch(`${d.title} ${d.description}`, /bitrefill/i, d.title)
   }
@@ -42,15 +46,21 @@ const anchors = (d: (typeof DOCS)[number]) => {
   const text = read(`${docFile(d)}.mdx`)
   return new Set([
     "in-this-part",
-    ...[...text.matchAll(/^#{2,3} (.+)$/gm)].map((m) => m[1]!.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-")),
-    ...[...text.matchAll(/<Q q="(.+?)"/g)].map((m) => m[1]!.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))
+    ...[...text.matchAll(/^#{2,3} (.+)$/gm)].map((m) =>
+      m[1]!.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-")
+    ),
+    ...[...text.matchAll(/<Q q="(.+?)"/g)].map((m) =>
+      m[1]!.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+    )
   ])
 }
 
 test("every /docs link, in the app, the bot and the pages, reaches a page and a section that exist", () => {
   const links = [
     // A whole path after a quote or a `${...}`; `/docs/${d.slug}` is skipped. The Agent's prompt gives pages as `${web}/docs/modes`.
-    ...code.flatMap(({ text: t }) => [...t.matchAll(/["'`}](\/docs[\w/-]*(?:#[\w-]+)?)(?![\w/#$-])/g)].map((m) => m[1]!)),
+    ...code.flatMap(({ text: t }) =>
+      [...t.matchAll(/["'`}](\/docs[\w/-]*(?:#[\w-]+)?)(?![\w/#$-])/g)].map((m) => m[1]!)
+    ),
     ...files.flatMap((f) => [...read(f).matchAll(/\]\((\/docs[^)\s]*)\)/g)].map((m) => m[1]!))
   ]
   assert.ok(links.length > 50, `found only ${links.length} links`)

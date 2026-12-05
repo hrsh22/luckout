@@ -21,7 +21,11 @@ test("a purchase's timeline puts our times and Bitrefill's in order, in seconds 
     timeline({
       createdAt,
       paidAt: "2026-12-01T10:00:04.200Z",
-      bitrefillTimes: { created: "2026-12-01T10:00:00.800Z", detected: "2026-12-01T10:00:06.000Z", delivered: "2026-12-01T10:00:06.250Z" }
+      bitrefillTimes: {
+        created: "2026-12-01T10:00:00.800Z",
+        detected: "2026-12-01T10:00:06.000Z",
+        delivered: "2026-12-01T10:00:06.250Z"
+      }
     }),
     "Bitrefill invoice 0.8 s · we paid 4.2 s · Bitrefill saw it 6.0 s · delivered 6.3 s"
   )

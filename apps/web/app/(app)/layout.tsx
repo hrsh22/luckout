@@ -15,7 +15,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         </div>
         <AppNav />
         <ShopBanner />
-        <main id="main" className="relative mx-auto flex w-full max-w-[1240px] flex-1 flex-col px-4 pt-8 pb-16 sm:px-10 sm:pt-10">
+        <main
+          id="main"
+          className="relative mx-auto flex w-full max-w-[1240px] flex-1 flex-col px-4 pt-8 pb-16 sm:px-10 sm:pt-10"
+        >
           {children}
         </main>
         <SiteFooter compact />

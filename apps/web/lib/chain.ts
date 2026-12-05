@@ -19,7 +19,8 @@ export const cluster: ProgramInfo["cluster"] = process.env.NEXT_PUBLIC_SOLANA_CL
  */
 export const USDC_MINT = cluster === "mainnet"
   ? "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
-  : process.env.NEXT_PUBLIC_SOLANA_USDC_MINT || (cluster === "devnet" ? "2k5BQxpUq4cQEcveXcaeN2t7vTJJdWHf5LosGexd17uD" : "")
+  : process.env.NEXT_PUBLIC_SOLANA_USDC_MINT ||
+    (cluster === "devnet" ? "2k5BQxpUq4cQEcveXcaeN2t7vTJJdWHf5LosGexd17uD" : "")
 
 /** Solana Explorer takes every cluster, a local validator too (Solscan doesn't). */
 const explorerCluster = cluster === "mainnet"
@@ -31,9 +32,11 @@ export const explorer = (signature: string) => `https://explorer.solana.com/tx/$
 export const explorerAccount = (address: string) => `https://explorer.solana.com/address/${address}${explorerCluster}`
 
 /** The program's Game Versions, reserve, Cashback Cap, smallest Lucky Checkout and Live Average figures. Needs no sign-in. */
-export const programInfo = (timeout: "10 seconds" | "30 seconds" = "30 seconds") => api((c) => c.program(), undefined, timeout)
+export const programInfo = (timeout: "10 seconds" | "30 seconds" = "30 seconds") =>
+  api((c) => c.program(), undefined, timeout)
 
 export type Stats = ProgramInfo["stats"]
 
 /** Live Average: what lucky buyers paid per 100 of price, across every settled Lucky Buy. */
-export const liveAverage = (s: Stats) => s.luckyAmountTotal > 0 ? (s.luckyPaidTotal / s.luckyAmountTotal) * 100 : undefined
+export const liveAverage = (s: Stats) =>
+  s.luckyAmountTotal > 0 ? (s.luckyPaidTotal / s.luckyAmountTotal) * 100 : undefined

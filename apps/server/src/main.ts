@@ -1,5 +1,22 @@
 import { NodeHttpServer, NodeRuntime } from "@effect/platform-node"
-import { type AdminInvalid, Api, BitrefillUnavailable, CatalogPage, ChainUnavailable, CurrentAccount, DepositAddress, DrawProof, HeldToken, NotFound, PopularCards, PreparedTransaction, ProgramInfo, PurchaseInvalid, Submitted, Voucher } from "@luckout/api"
+import {
+  type AdminInvalid,
+  Api,
+  BitrefillUnavailable,
+  CatalogPage,
+  ChainUnavailable,
+  CurrentAccount,
+  DepositAddress,
+  DrawProof,
+  HeldToken,
+  NotFound,
+  PopularCards,
+  PreparedTransaction,
+  ProgramInfo,
+  PurchaseInvalid,
+  Submitted,
+  Voucher
+} from "@luckout/api"
 import { Admin } from "./Admin.ts"
 import { OneClick } from "./OneClick.ts"
 import { Config, Effect, Layer } from "effect"
@@ -28,7 +45,9 @@ import { Verifier } from "./Verifier.ts"
 
 /** Chain trouble, said without its details (RPC URLs, upstream text), which stay in our logs. */
 const chainUnavailable = (e: { readonly message: string }) =>
-  Effect.logWarning(e.message).pipe(Effect.as(new ChainUnavailable({ message: "Solana isn't answering right now. Try again in a moment." })))
+  Effect.logWarning(e.message).pipe(
+    Effect.as(new ChainUnavailable({ message: "Solana isn't answering right now. Try again in a moment." }))
+  )
 
 /** The program's public state, from its Config (ADR-0015): what the landing page, the shop and Fairness show. */
 export const readProgram = Effect.gen(function*() {
@@ -47,10 +66,17 @@ export const readProgram = Effect.gen(function*() {
       free: Number(c.free_reserve),
       locked: Number(c.locked_reserve),
       maxCashback: Number(maxCashback(c)),
-      cashbackCap: { fixed: c.cashback_cap.fixed === null ? null : Number(c.cashback_cap.fixed), reserveBps: c.cashback_cap.reserve_bps }
+      cashbackCap: {
+        fixed: c.cashback_cap.fixed === null ? null : Number(c.cashback_cap.fixed),
+        reserveBps: c.cashback_cap.reserve_bps
+      }
     },
     minLuckyCheckout: Number(c.min_lucky_checkout),
-    stats: { luckySettled: Number(c.lucky_settled), luckyAmountTotal: Number(c.lucky_amount_total), luckyPaidTotal: Number(c.lucky_paid_total) }
+    stats: {
+      luckySettled: Number(c.lucky_settled),
+      luckyAmountTotal: Number(c.lucky_amount_total),
+      luckyPaidTotal: Number(c.lucky_paid_total)
+    }
   })
 })
 
@@ -69,47 +95,55 @@ export const readDrawProof = (signature: string) =>
     const solana = yield* Solana
     const ran = yield* solana.landed(signature)
     // Only our program's own records count (Program.decodeEvents).
-    const draws = ran && !ran.error ? decodeEvents(ran.logs, ran.inner).filter((e) => e.name === "Drawn").map((e) => e.data as unknown as DrawEvent) : []
+    const draws = ran && !ran.error
+      ? decodeEvents(ran.logs, ran.inner).filter((e) => e.name === "Drawn").map((e) => e.data as unknown as DrawEvent)
+      : []
     if (draws.length === 0) return undefined
     const { versions } = yield* solana.config
     const program = `Program ${solana.program.id.toBase58()} invoke [1]`
     const vrf = `Program ${VRF_PROGRAM.toBase58()} invoke [2]`
     // One request per settle, so a Checkout's Draws share one: each is read once.
-    const requests = yield* Effect.forEach(new Map(draws.map((d) => [d.request.toBase58(), d])), ([address, d]) =>
-      Effect.gen(function*() {
-        const found = yield* solana.vrfAnswer(d.request, d.input)
-        // Our settle or request_again, which asked MagicBlock for it and opened the account.
-        let requestedBy: string | undefined
-        for (const s of yield* solana.signatures(d.request, 10)) {
-          const t = s === signature || s === found?.signature ? undefined : yield* solana.landed(s)
-          const asked = t && !t.error && succeeded(t.logs, program) && succeeded(t.logs, vrf) &&
-            decodeEvents(t.logs, t.inner).some((e) => e.name === "DrawRequested" && Buffer.from(e.data.input as Uint8Array).equals(d.input))
-          if (asked) {
-            requestedBy = s
-            break
+    const requests = yield* Effect.forEach(
+      new Map(draws.map((d) => [d.request.toBase58(), d])),
+      ([address, d]) =>
+        Effect.gen(function*() {
+          const found = yield* solana.vrfAnswer(d.request, d.input)
+          // Our settle or request_again, which asked MagicBlock for it and opened the account.
+          let requestedBy: string | undefined
+          for (const s of yield* solana.signatures(d.request, 10)) {
+            const t = s === signature || s === found?.signature ? undefined : yield* solana.landed(s)
+            const asked = t && !t.error && succeeded(t.logs, program) && succeeded(t.logs, vrf) &&
+              decodeEvents(t.logs, t.inner).some((e) =>
+                e.name === "DrawRequested" && Buffer.from(e.data.input as Uint8Array).equals(d.input)
+              )
+            if (asked) {
+              requestedBy = s
+              break
+            }
           }
-        }
-        return [address, {
-          address,
-          input: hex(d.input),
-          ...(requestedBy ? { requestedBy } : {}),
-          ...(found
-            ? {
-              answer: {
-                signature: found.signature,
-                oracle: found.answer.oracle.toBase58(),
-                input: hex(found.answer.input),
-                output: hex(found.answer.output),
-                proof: {
-                  commitmentBase: hex(found.answer.proof.commitmentBase),
-                  commitmentHash: hex(found.answer.proof.commitmentHash),
-                  scalar: hex(found.answer.proof.scalar)
+          return [address, {
+            address,
+            input: hex(d.input),
+            ...(requestedBy ? { requestedBy } : {}),
+            ...(found
+              ? {
+                answer: {
+                  signature: found.signature,
+                  oracle: found.answer.oracle.toBase58(),
+                  input: hex(found.answer.input),
+                  output: hex(found.answer.output),
+                  proof: {
+                    commitmentBase: hex(found.answer.proof.commitmentBase),
+                    commitmentHash: hex(found.answer.proof.commitmentHash),
+                    scalar: hex(found.answer.proof.scalar)
+                  }
                 }
               }
-            }
-            : {})
-        }] as const
-      }), { concurrency: 2 }).pipe(Effect.map((entries) => new Map(entries)))
+              : {})
+          }] as const
+        }),
+      { concurrency: 2 }
+    ).pipe(Effect.map((entries) => new Map(entries)))
     return new DrawProof({
       cluster: solana.cluster,
       programId: solana.program.id.toBase58(),
@@ -134,7 +168,11 @@ export const readDrawProof = (signature: string) =>
           finalPrice: Number(d.final_price),
           cashback: Number(d.cashback),
           request: requests.get(d.request.toBase58())!,
-          version: { name: v.name, premiumBps: v.premium_bps, outcomes: v.outcomes.map((o) => ({ finalBps: o.final_bps, chanceBps: o.chance_bps })) }
+          version: {
+            name: v.name,
+            premiumBps: v.premium_bps,
+            outcomes: v.outcomes.map((o) => ({ finalBps: o.final_bps, chanceBps: o.chance_bps }))
+          }
         }
       })
     })
@@ -165,19 +203,22 @@ export const SystemHandlers = HttpApiBuilder.group(Api, "system", (handlers) =>
     return handlers.handleAll({
       health: () => sql`select 1`.pipe(Effect.orDie, Effect.asVoid),
       status: () => sales.status,
-      program: () => program.pipe(Effect.catchTag("SolanaUnavailable", (e) => Effect.flatMap(chainUnavailable(e), Effect.fail))),
+      program: () =>
+        program.pipe(Effect.catchTag("SolanaUnavailable", (e) => Effect.flatMap(chainUnavailable(e), Effect.fail))),
       drawProof: ({ params, query }) =>
         Effect.gen(function*() {
           if (!isSignature(params.signature)) return yield* new NotFound()
           const all = yield* proof(params.signature)
           if (query.checkout === undefined && query.card === undefined) return all
-          const draws = all.draws.filter((d) => (query.checkout === undefined || d.checkout === query.checkout) && (query.card === undefined || d.card === query.card))
+          const draws = all.draws.filter((d) =>
+            (query.checkout === undefined || d.checkout === query.checkout) &&
+            (query.card === undefined || d.card === query.card)
+          )
           return draws.length > 0 ? new DrawProof({ ...all, draws }) : yield* new NotFound()
         }).pipe(Effect.catchTag("SolanaUnavailable", (e) => Effect.flatMap(chainUnavailable(e), Effect.fail))),
       attestation: () => telegram.attestation
     })
-  })
-)
+  }))
 
 /** Where Cloudflare says the visitor is ("XX" unknown, "T1" Tor). It only picks which cards to suggest. */
 const visitorCountry = Effect.gen(function*() {
@@ -211,14 +252,19 @@ export const CatalogHandlers = HttpApiBuilder.group(Api, "catalog", (handlers) =
           return new PopularCards({ ...(country ? { country } : {}), items })
         }),
       voucher: ({ params }) =>
-        quiet(Effect.zipWith(bitrefill.voucher(params.id, { page: true }), purchases.useBy(params.id), (v, useBy) => useBy ? new Voucher({ ...v, useBy }) : v)).pipe(
+        quiet(
+          Effect.zipWith(
+            bitrefill.voucher(params.id, { page: true }),
+            purchases.useBy(params.id),
+            (v, useBy) => useBy ? new Voucher({ ...v, useBy }) : v
+          )
+        ).pipe(
           Effect.mapError((e) => e.message === NO_SUCH_VOUCHER ? new NotFound() : e)
         ),
       quote: ({ query }) => quiet(purchases.quote(query.voucherId, query.value, query.game)),
       quoteCart: ({ payload }) => quiet(purchases.quoteCart(payload.items))
     })
-  })
-)
+  }))
 
 const AuthHandlers = HttpApiBuilder.group(Api, "auth", (handlers) =>
   Effect.gen(function*() {
@@ -230,11 +276,14 @@ const AuthHandlers = HttpApiBuilder.group(Api, "auth", (handlers) =>
       privy: ({ payload }) =>
         startSession(Effect.tap(auth.privy(payload), (s) =>
           s.linked.email
-            ? Effect.flatMap(purchases.checkoutEmail(s.accountId), (c) => c.email ? Effect.void : purchases.setCheckoutEmail(s.accountId, s.linked.email!).pipe(Effect.ignore))
+            ? Effect.flatMap(
+              purchases.checkoutEmail(s.accountId),
+              (c) =>
+                c.email ? Effect.void : purchases.setCheckoutEmail(s.accountId, s.linked.email!).pipe(Effect.ignore)
+            )
             : Effect.void))
     })
-  })
-)
+  }))
 
 // Deposits (ADR-0015): the customer's Deposit Address, their one-time approval, and any transaction they sign that we
 // pay for, co-signed only if it's the one we prepared.
@@ -244,36 +293,64 @@ const DepositsHandlers = HttpApiBuilder.group(Api, "deposits", (handlers) =>
     const solana = yield* Solana
     const swap = yield* Swap
     const invalid = (e: { readonly message: string }) => new PurchaseInvalid({ message: e.message })
-    const prepared = <E extends { readonly message: string }>(f: (accountId: string) => Effect.Effect<{ transaction: string; token: string }, E>) =>
-      CurrentAccount.use((a) => f(a.accountId)).pipe(Effect.map((p) => new PreparedTransaction(p)), Effect.mapError(invalid))
+    const prepared = <E extends { readonly message: string }>(
+      f: (accountId: string) => Effect.Effect<{ transaction: string; token: string }, E>
+    ) =>
+      CurrentAccount.use((a) => f(a.accountId)).pipe(
+        Effect.map((p) => new PreparedTransaction(p)),
+        Effect.mapError(invalid)
+      )
     return handlers.handleAll({
-      account: () => CurrentAccount.use((a) => deposits.account(a.accountId)).pipe(Effect.catchTag("SolanaUnavailable", (e) => Effect.flatMap(chainUnavailable(e), Effect.fail))),
+      account: () =>
+        CurrentAccount.use((a) => deposits.account(a.accountId)).pipe(
+          Effect.catchTag("SolanaUnavailable", (e) => Effect.flatMap(chainUnavailable(e), Effect.fail))
+        ),
       address: () =>
-        CurrentAccount.use((a) => Effect.all([deposits.status(a.accountId), swap.held(a.accountId)], { concurrency: 2 })).pipe(
+        CurrentAccount.use((a) =>
+          Effect.all([deposits.status(a.accountId), swap.held(a.accountId)], { concurrency: 2 })
+        ).pipe(
           Effect.map(([d, held]) =>
             new DepositAddress({
               ...d,
-              held: held.map((h) => new HeldToken({ assetId: swapAssetId(h.token), symbol: h.token.symbol, amount: String(h.amount), decimals: h.token.decimals }))
+              held: held.map((h) =>
+                new HeldToken({
+                  assetId: swapAssetId(h.token),
+                  symbol: h.token.symbol,
+                  amount: String(h.amount),
+                  decimals: h.token.decimals
+                })
+              )
             })
           ),
           Effect.mapError(invalid)
         ),
       approval: ({ payload }) =>
-        CurrentAccount.use((a) => deposits.approval(a.accountId, payload.mode)).pipe(Effect.map((p) => new PreparedTransaction(p)), Effect.mapError(invalid)),
+        CurrentAccount.use((a) => deposits.approval(a.accountId, payload.mode)).pipe(
+          Effect.map((p) => new PreparedTransaction(p)),
+          Effect.mapError(invalid)
+        ),
       submit: ({ payload }) =>
-        CurrentAccount.use((a) => solana.cosign(payload.transaction, payload.token, a.accountId).pipe(Effect.tap((o) => deposits.record(a.accountId, o)))).pipe(
+        CurrentAccount.use((a) =>
+          solana.cosign(payload.transaction, payload.token, a.accountId).pipe(
+            Effect.tap((o) => deposits.record(a.accountId, o))
+          )
+        ).pipe(
           Effect.tap(() => deposits.nudge),
           Effect.map((o) => new Submitted({ signature: o.signature })),
           Effect.mapError(invalid)
         ),
-      withdrawalFee: ({ query }) => CurrentAccount.use((a) => deposits.withdrawalFee(a.accountId, query.to)).pipe(Effect.map((fee) => ({ fee })), Effect.mapError(invalid)),
-      withdrawal: ({ payload }) => prepared((a) => deposits.withdrawal(a, payload.amount, payload.to, payload.fee ?? 0)),
+      withdrawalFee: ({ query }) =>
+        CurrentAccount.use((a) => deposits.withdrawalFee(a.accountId, query.to)).pipe(
+          Effect.map((fee) => ({ fee })),
+          Effect.mapError(invalid)
+        ),
+      withdrawal: ({ payload }) =>
+        prepared((a) => deposits.withdrawal(a, payload.amount, payload.to, payload.fee ?? 0)),
       limits: ({ payload }) => prepared((a) => deposits.limits(a, BigInt(payload.perPurchase), BigInt(payload.daily))),
       defaultMode: ({ payload }) => prepared((a) => deposits.defaultMode(a, payload.mode)),
       reclaim: ({ payload }) => prepared((a) => deposits.reclaim(a, payload.purchaseId))
     })
-  })
-)
+  }))
 
 const SessionHandlers = HttpApiBuilder.group(Api, "session", (handlers) =>
   Effect.gen(function*() {
@@ -281,10 +358,10 @@ const SessionHandlers = HttpApiBuilder.group(Api, "session", (handlers) =>
     return handlers.handleAll({
       // The session to end is the one this request came with; this browser drops its cookie either way.
       signOut: () => Effect.flatMap(sessionToken, auth.signOut).pipe(Effect.andThen(dropCookie)),
-      signOutEverywhere: () => CurrentAccount.use((a) => auth.signOutEverywhere(a.accountId)).pipe(Effect.andThen(dropCookie))
+      signOutEverywhere: () =>
+        CurrentAccount.use((a) => auth.signOutEverywhere(a.accountId)).pipe(Effect.andThen(dropCookie))
     })
-  })
-)
+  }))
 
 const PurchaseHandlers = HttpApiBuilder.group(Api, "purchases", (handlers) =>
   Effect.gen(function*() {
@@ -295,18 +372,24 @@ const PurchaseHandlers = HttpApiBuilder.group(Api, "purchases", (handlers) =>
       createCart: ({ payload }) => CurrentAccount.use((a) => purchases.createCart(a.accountId, payload.items)),
       list: ({ query }) => CurrentAccount.use((a) => purchases.list(a.accountId, { before: query.before })),
       activity: ({ query }) => CurrentAccount.use((a) => purchases.activity(a.accountId, { before: query.before })),
-      activitySeen: ({ payload }) => CurrentAccount.use((a) => purchases.activitySeen(a.accountId, payload.at, payload.part)),
+      activitySeen: ({ payload }) =>
+        CurrentAccount.use((a) => purchases.activitySeen(a.accountId, payload.at, payload.part)),
       get: ({ params }) => CurrentAccount.use((a) => purchases.get(a.accountId, params.id)),
       cancel: ({ params }) => CurrentAccount.use((a) => purchases.cancel(a.accountId, params.id)),
-      setUsed: ({ params, payload }) => CurrentAccount.use((a) => purchases.setUsed(a.accountId, params.id, payload.used)),
+      setUsed: ({ params, payload }) =>
+        CurrentAccount.use((a) => purchases.setUsed(a.accountId, params.id, payload.used)),
       checkoutEmail: () => CurrentAccount.use((a) => purchases.checkoutEmail(a.accountId)),
-      setCheckoutEmail: ({ payload }) => CurrentAccount.use((a) => purchases.setCheckoutEmail(a.accountId, payload.email)),
+      setCheckoutEmail: ({ payload }) =>
+        CurrentAccount.use((a) => purchases.setCheckoutEmail(a.accountId, payload.email)),
       connectBitrefill: () => CurrentAccount.use((a) => Effect.map(connect.url(a.accountId), (url) => ({ url }))),
-      finishBitrefill: ({ payload }) => CurrentAccount.use((a) => Effect.andThen(connect.finish(a.accountId, payload.code, payload.state), purchases.checkoutEmail(a.accountId))),
-      disconnectBitrefill: () => CurrentAccount.use((a) => Effect.andThen(connect.disconnect(a.accountId), purchases.checkoutEmail(a.accountId)))
+      finishBitrefill: ({ payload }) =>
+        CurrentAccount.use((a) =>
+          Effect.andThen(connect.finish(a.accountId, payload.code, payload.state), purchases.checkoutEmail(a.accountId))
+        ),
+      disconnectBitrefill: () =>
+        CurrentAccount.use((a) => Effect.andThen(connect.disconnect(a.accountId), purchases.checkoutEmail(a.accountId)))
     })
-  })
-)
+  }))
 
 const TelegramHandlers = HttpApiBuilder.group(Api, "telegram", (handlers) =>
   Effect.gen(function*() {
@@ -315,15 +398,17 @@ const TelegramHandlers = HttpApiBuilder.group(Api, "telegram", (handlers) =>
       status: () => CurrentAccount.use((a) => telegram.status(a.accountId)),
       unlink: () => CurrentAccount.use((a) => telegram.unlink(a.accountId))
     })
-  })
-)
+  }))
 
 const TopUpHandlers = HttpApiBuilder.group(Api, "topup", (handlers) =>
   Effect.gen(function*() {
     const topup = yield* TopUp
     return handlers.handleAll({
       assets: () => topup.assets,
-      quote: ({ payload }) => CurrentAccount.use((a) => topup.quote(a.accountId, payload.originAsset, payload.usdc, payload.refundTo, payload.dry ?? false)),
+      quote: ({ payload }) =>
+        CurrentAccount.use((a) =>
+          topup.quote(a.accountId, payload.originAsset, payload.usdc, payload.refundTo, payload.dry ?? false)
+        ),
       status: ({ query }) => CurrentAccount.use((a) => topup.status(a.accountId, query.depositAddress)),
       // The transaction it answers is signed in the app and sent to /transactions/submit, like any the customer signs.
       swap: ({ payload }) => CurrentAccount.use((a) => topup.swap(a.accountId, payload.assetId, payload.amount)),
@@ -331,8 +416,7 @@ const TopUpHandlers = HttpApiBuilder.group(Api, "topup", (handlers) =>
       sent: ({ payload }) => CurrentAccount.use((a) => topup.sent(a.accountId, payload.depositAddress, payload.txHash)),
       dismiss: ({ payload }) => CurrentAccount.use((a) => topup.dismiss(a.accountId, payload.depositAddress))
     })
-  })
-)
+  }))
 
 // Admins only; to anyone else the endpoints answer NotFound, and /openapi.json leaves them out.
 const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
@@ -348,26 +432,44 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
       overview: () => Effect.andThen(signedInAdmin, admin.overview),
       // An id that isn't a UUID matches nothing (Postgres would refuse to compare it).
       purchases: ({ query }) =>
-        Effect.andThen(signedInAdmin, query.id !== undefined && !isPurchaseId(query.id) ? Effect.succeed([]) : admin.purchases(query.account, query.id)),
+        Effect.andThen(
+          signedInAdmin,
+          query.id !== undefined && !isPurchaseId(query.id)
+            ? Effect.succeed([])
+            : admin.purchases(query.account, query.id)
+        ),
       users: () => Effect.andThen(signedInAdmin, admin.users),
       sales: ({ payload }) => Effect.flatMap(signedInAdmin, (by) => admin.setSales(payload.open, by)),
       retry: ({ params }) =>
-        Effect.flatMap(signedInAdmin, (by): Effect.Effect<void, NotFound | PurchaseInvalid> =>
-          isPurchaseId(params.id) ? admin.retry(params.id, by) : Effect.fail(new NotFound())),
+        Effect.flatMap(
+          signedInAdmin,
+          (by): Effect.Effect<void, NotFound | PurchaseInvalid> =>
+            isPurchaseId(params.id) ? admin.retry(params.id, by) : Effect.fail(new NotFound())
+        ),
       buffer: ({ params }) => CurrentAccount.use((a) => admin.buffer(a.accountId, params.address)),
       claimed: ({ params, payload }) =>
-        Effect.flatMap(signedInAdmin, (by): Effect.Effect<void, NotFound | AdminInvalid> =>
-          isPurchaseId(params.id) ? admin.claimed(params.id, payload.tx, by) : Effect.fail(new NotFound())),
+        Effect.flatMap(
+          signedInAdmin,
+          (by): Effect.Effect<void, NotFound | AdminInvalid> =>
+            isPurchaseId(params.id) ? admin.claimed(params.id, payload.tx, by) : Effect.fail(new NotFound())
+        ),
       unclaimed: ({ params }) =>
-        Effect.flatMap(signedInAdmin, (by): Effect.Effect<void, NotFound> =>
-          isPurchaseId(params.id) ? admin.unclaimed(params.id, by) : Effect.fail(new NotFound())),
+        Effect.flatMap(
+          signedInAdmin,
+          (by): Effect.Effect<void, NotFound> =>
+            isPurchaseId(params.id) ? admin.unclaimed(params.id, by) : Effect.fail(new NotFound())
+        ),
       // Admin.ownerTransaction refuses non-admins itself.
       owner: ({ payload }) =>
-        CurrentAccount.use((a) => admin.ownerTransaction(a.accountId, payload)).pipe(Effect.map((p) => new PreparedTransaction(p))),
-      ownerSend: ({ payload }) => CurrentAccount.use((a) => admin.sendOwner(a.accountId, payload.transaction)).pipe(Effect.map((s) => new Submitted(s)))
+        CurrentAccount.use((a) => admin.ownerTransaction(a.accountId, payload)).pipe(
+          Effect.map((p) => new PreparedTransaction(p))
+        ),
+      ownerSend: ({ payload }) =>
+        CurrentAccount.use((a) => admin.sendOwner(a.accountId, payload.transaction)).pipe(
+          Effect.map((s) => new Submitted(s))
+        )
     })
-  })
-)
+  }))
 
 const Services = Layer.mergeAll(Telegram.layer, Monitor, Admin.layer).pipe(
   // The bot makes 1Click Top-Ups as the app does.
@@ -375,7 +477,9 @@ const Services = Layer.mergeAll(Telegram.layer, Monitor, Admin.layer).pipe(
   Layer.provideMerge(Layer.mergeAll(Auth.layer, Purchases.layer, Deposits.layer)),
   // Swap builds on Solana (prepare, simulate), as Deposits does, which prices a new USDC account at Swap's SOL price.
   Layer.provideMerge(Layer.mergeAll(Sales.layer, Connect.layer, Swap.layer)),
-  Layer.provideMerge(Layer.mergeAll(Bitrefill.layer, Solana.layer.pipe(Layer.provide(Chain.layer)), OneClick.layer, Verifier.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(Bitrefill.layer, Solana.layer.pipe(Layer.provide(Chain.layer)), OneClick.layer, Verifier.layer)
+  ),
   // Bitrefill buys and prices with the newest guest client, and Connect refreshes each Connection with its own.
   Layer.provideMerge(GuestClient.layer),
   Layer.provideMerge(Alerts.layer),
@@ -412,13 +516,25 @@ const MAINNET_REQUIRES = [
 const mainnetProblems = (env: Record<string, string | undefined>) => [
   ...MAINNET_REQUIRES.filter((k) => !env[k]),
   // Purchases decodes it as hex and can't seal codes unless that gives 32 bytes.
-  ...(env.REDEMPTION_KEY && Buffer.from(env.REDEMPTION_KEY, "hex").length !== 32 ? ["REDEMPTION_KEY as 64 hex characters"] : []),
+  ...(env.REDEMPTION_KEY && Buffer.from(env.REDEMPTION_KEY, "hex").length !== 32
+    ? ["REDEMPTION_KEY as 64 hex characters"]
+    : []),
   ...(env.SESSION_SECRET && env.SESSION_SECRET.length < 32 ? ["SESSION_SECRET of at least 32 characters"] : [])
 ]
 
 const Routes = Layer.mergeAll(
   HttpApiBuilder.layer(Api, { openapiPath: "/openapi.json" }).pipe(
-    Layer.provide([SystemHandlers, CatalogHandlers, AuthHandlers, SessionHandlers, PurchaseHandlers, TelegramHandlers, TopUpHandlers, AdminHandlers, DepositsHandlers]),
+    Layer.provide([
+      SystemHandlers,
+      CatalogHandlers,
+      AuthHandlers,
+      SessionHandlers,
+      PurchaseHandlers,
+      TelegramHandlers,
+      TopUpHandlers,
+      AdminHandlers,
+      DepositsHandlers
+    ]),
     Layer.provide(AuthorizationLive)
   ),
   // Read-only tools for other AI agents (Mcp.ts).
@@ -427,8 +543,15 @@ const Routes = Layer.mergeAll(
   // forwards the code to the Settings page, which finishes connecting in the customer's own session.
   Layer.unwrap(Effect.gen(function*() {
     const connect = yield* Connect
-    return HttpRouter.add("GET", "/bitrefill/callback", (request) =>
-      Effect.map(connect.callback(new URL(request.url, "http://callback").searchParams), (to) => HttpServerResponse.redirect(to)))
+    return HttpRouter.add(
+      "GET",
+      "/bitrefill/callback",
+      (request) =>
+        Effect.map(
+          connect.callback(new URL(request.url, "http://callback").searchParams),
+          (to) => HttpServerResponse.redirect(to)
+        )
+    )
   })),
   DepositsWebhook
 ).pipe(Layer.provide(Services))
@@ -438,13 +561,16 @@ const Server = Layer.unwrap(
     const missing = (yield* Cluster) === "mainnet" ? mainnetProblems(process.env) : []
     if (missing.length > 0) return yield* Effect.die(`SOLANA_CLUSTER=mainnet also needs ${missing.join(", ")}`)
     // Refuses to start with keys that aren't the program's: every admission, settlement and payment would fail.
-    if (process.env.SOLANA_OPERATOR_SECRET_KEY) yield* checkKeys.pipe(Effect.provide(Solana.layer.pipe(Layer.provide(Chain.layer))))
+    if (process.env.SOLANA_OPERATOR_SECRET_KEY) {
+      yield* checkKeys.pipe(Effect.provide(Solana.layer.pipe(Layer.provide(Chain.layer))))
+    }
     const port = yield* Config.Port("PORT").pipe(Config.withDefault(8787))
     // On the VM, HOST=127.0.0.1 so only nginx can reach the server.
     const host = yield* Config.String("HOST").pipe(Config.option)
     const webOrigin = yield* Config.String("WEB_ORIGIN").pipe(Config.withDefault("http://localhost:3000"))
     // More sites that may call this server (exact origins, comma-separated), e.g. testnet's own domain.
-    const more = (yield* Config.String("CORS_ORIGINS").pipe(Config.withDefault(""))).split(",").map((o) => o.trim()).filter(Boolean)
+    const more = (yield* Config.String("CORS_ORIGINS").pipe(Config.withDefault(""))).split(",").map((o) => o.trim())
+      .filter(Boolean)
     return HttpRouter.serve(Layer.mergeAll(Routes, edge([webOrigin, ...more]))).pipe(
       Layer.provide(NodeHttpServer.layer(createServer, { port, ...(host._tag === "Some" ? { host: host.value } : {}) }))
     )

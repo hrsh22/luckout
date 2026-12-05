@@ -2,8 +2,6 @@
   "name": "luckout",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@11.22.0",
-  "engines": { "node": ">=24" },
   "scripts": {
     "dev": "pnpm --parallel -r dev",
     "typecheck": "pnpm -r typecheck",
@@ -15,5 +13,7 @@
   },
   "devDependencies": {
     "dprint": "0.65.0"
-  }
+  },
+  "packageManager": "pnpm@11.22.0",
+  "engines": { "node": ">=24" }
 }

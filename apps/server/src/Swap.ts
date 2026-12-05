@@ -1,6 +1,18 @@
 import { MIN_DEPOSIT } from "@luckout/api"
-import { AccountLayout, ASSOCIATED_TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token"
-import { AddressLookupTableAccount, ComputeBudgetProgram, PACKET_DATA_SIZE, PublicKey, TransactionInstruction } from "@solana/web3.js"
+import {
+  AccountLayout,
+  ASSOCIATED_TOKEN_PROGRAM_ID,
+  getAssociatedTokenAddressSync,
+  TOKEN_2022_PROGRAM_ID,
+  TOKEN_PROGRAM_ID
+} from "@solana/spl-token"
+import {
+  AddressLookupTableAccount,
+  ComputeBudgetProgram,
+  PACKET_DATA_SIZE,
+  PublicKey,
+  TransactionInstruction
+} from "@solana/web3.js"
 import { Cache, Config, Context, Data, Effect, Exit, Layer, Option, Redacted, Schedule, Schema } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { formatUnits } from "viem"
@@ -57,7 +69,9 @@ export const JUPITER_PROGRAM = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4"
 const OUR_UNITS = 60_000
 
 /** `busy`: Jupiter's rate limit, worth asking again in a few seconds. */
-export class SwapUnavailable extends Data.TaggedError("SwapUnavailable")<{ readonly message: string; readonly busy?: boolean }> {}
+export class SwapUnavailable
+  extends Data.TaggedError("SwapUnavailable")<{ readonly message: string; readonly busy?: boolean }>
+{}
 
 /** Whether `address` is a Solana wallet: a key on the curve, which can sign (an account a program owns can't). */
 export const isWallet = (address: string) => {
@@ -84,7 +98,9 @@ export type JupiterQuote = typeof JupiterQuote.Type
 
 const Instruction = Schema.Struct({
   programId: Schema.String,
-  accounts: Schema.Array(Schema.Struct({ pubkey: Schema.String, isSigner: Schema.Boolean, isWritable: Schema.Boolean })),
+  accounts: Schema.Array(
+    Schema.Struct({ pubkey: Schema.String, isSigner: Schema.Boolean, isWritable: Schema.Boolean })
+  ),
   data: Schema.String
 })
 type Instruction = typeof Instruction.Type
@@ -105,11 +121,19 @@ const tooLittle = (symbol: string) => `That's less than 1 USDC of ${symbol}. Swa
  * to `usdcMint`), not move the market too much, pay near Jupiter's market price `usdPrice` (else a bad route, or a pool
  * being pushed), and promise at least the program's smallest deposit.
  */
-export const quoteProblem = (q: JupiterQuote, o: { token: SwapToken; spend: bigint; usdPrice: number; usdcMint: string }): string | undefined => {
-  if (q.swapMode !== "ExactIn" || q.inputMint !== o.token.mint || q.outputMint !== o.usdcMint || BigInt(q.inAmount) !== o.spend) {
+export const quoteProblem = (
+  q: JupiterQuote,
+  o: { token: SwapToken; spend: bigint; usdPrice: number; usdcMint: string }
+): string | undefined => {
+  if (
+    q.swapMode !== "ExactIn" || q.inputMint !== o.token.mint || q.outputMint !== o.usdcMint ||
+    BigInt(q.inAmount) !== o.spend
+  ) {
     return "Jupiter quoted a different swap. Nothing was sent: try again."
   }
-  if (!(Number(q.priceImpactPct) <= MAX_IMPACT)) return `That's a big swap for ${o.token.symbol}'s market right now. Try a smaller amount.`
+  if (!(Number(q.priceImpactPct) <= MAX_IMPACT)) {
+    return `That's a big swap for ${o.token.symbol}'s market right now. Try a smaller amount.`
+  }
   const paid = Number(q.outAmount) / 10 ** USDC_DECIMALS / (Number(q.inAmount) / 10 ** o.token.decimals)
   if (!(o.usdPrice > 0) || !(paid >= o.usdPrice * (1 - MAX_PRICE_GAP))) {
     return `Jupiter's price for ${o.token.symbol} is off the market right now. Nothing was sent: try again in a minute.`
@@ -135,21 +159,34 @@ export interface JupiterInstructions {
  * whatever the simulation shows: a delegate set on the wallet's account would leave its balances unchanged today and
  * empty them later.
  */
-export const jupiterProblem = (j: JupiterInstructions, o: { wallet: PublicKey; feePayer: PublicKey }): string | undefined => {
-  const refuse = (i: TransactionInstruction) => `Jupiter's route asks for something Luckout doesn't allow (${i.programId.toBase58()}). Nothing was sent.`
+export const jupiterProblem = (
+  j: JupiterInstructions,
+  o: { wallet: PublicKey; feePayer: PublicKey }
+): string | undefined => {
+  const refuse = (i: TransactionInstruction) =>
+    `Jupiter's route asks for something Luckout doesn't allow (${i.programId.toBase58()}). Nothing was sent.`
   if (j.setup[0]) return refuse(j.setup[0])
-  if (j.swap.programId.toBase58() !== JUPITER_PROGRAM || j.swap.keys.some((k) => k.pubkey.equals(o.feePayer))) return refuse(j.swap)
+  if (j.swap.programId.toBase58() !== JUPITER_PROGRAM || j.swap.keys.some((k) => k.pubkey.equals(o.feePayer))) {
+    return refuse(j.swap)
+  }
   return j.rest[0] ? refuse(j.rest[0]) : undefined
 }
 
 /** The compute the transaction asks for: Jupiter's own limit and room for `deposit_for`, at most Solana's 1,400,000. */
 export const unitsFor = (budget: ReadonlyArray<TransactionInstruction>) => {
-  const limit = budget.find((i) => i.programId.equals(ComputeBudgetProgram.programId) && i.data[0] === 2 && i.data.length === 5)
+  const limit = budget.find((i) =>
+    i.programId.equals(ComputeBudgetProgram.programId) && i.data[0] === 2 && i.data.length === 5
+  )
   return limit ? Math.min(1_400_000, Buffer.from(limit.data).readUInt32LE(1) + OUR_UNITS) : 1_400_000
 }
 
 /** The transaction's instructions: Jupiter's setup and swap, then `deposit_for` of the wallet's USDC account. */
-export const swapInstructions = (program: Program, j: Pick<JupiterInstructions, "setup" | "swap">, wallet: PublicKey, usdc: PublicKey) => [
+export const swapInstructions = (
+  program: Program,
+  j: Pick<JupiterInstructions, "setup" | "swap">,
+  wallet: PublicKey,
+  usdc: PublicKey
+) => [
   ...j.setup,
   j.swap,
   program.instruction("deposit_for", {
@@ -162,17 +199,23 @@ export const swapInstructions = (program: Program, j: Pick<JupiterInstructions, 
 ]
 
 type Account = RawAccount | undefined
-const tokenAccount = (a: Account) => a && a.data.length >= AccountLayout.span ? AccountLayout.decode(Uint8Array.from(a.data).subarray(0, AccountLayout.span)) : undefined
+const tokenAccount = (a: Account) =>
+  a && a.data.length >= AccountLayout.span
+    ? AccountLayout.decode(Uint8Array.from(a.data).subarray(0, AccountLayout.span))
+    : undefined
 /** A token account's balance (base units), or 0 when it doesn't exist. */
 const tokenBalance = (a: Account) => tokenAccount(a)?.amount ?? 0n
 /** Who besides the owner may move a token account's balance or close it: a delegate, a close authority. */
 const authorities = (a: Account) => {
   const t = tokenAccount(a)
-  return `${t?.delegateOption ? t.delegate.toBase58() : "-"} ${t?.closeAuthorityOption ? t.closeAuthority.toBase58() : "-"}`
+  return `${t?.delegateOption ? t.delegate.toBase58() : "-"} ${
+    t?.closeAuthorityOption ? t.closeAuthority.toBase58() : "-"
+  }`
 }
 /** Whether this account is a token account (either token program's) that `owner` holds. */
 const heldBy = (a: Account, owner: PublicKey) =>
-  !!a && (a.owner.equals(TOKEN_PROGRAM_ID) || a.owner.equals(TOKEN_2022_PROGRAM_ID)) && !!tokenAccount(a)?.owner.equals(owner)
+  !!a && (a.owner.equals(TOKEN_PROGRAM_ID) || a.owner.equals(TOKEN_2022_PROGRAM_ID)) &&
+  !!tokenAccount(a)?.owner.equals(owner)
 
 /**
  * The wallet's SOL and our fee payer's (lamports); the wallet's token, its USDC and its Luckout Balance; the balances
@@ -198,20 +241,36 @@ export interface Balances {
  * own; its SOL isn't spent; and our fee payer spends at most
  * MAX_FEE_PAYER_SPEND.
  */
-export const outcomeProblem = (before: Balances, after: Balances, expect: { spend: bigint; minOut: bigint; wallet: string }) => {
-  if (before.token - after.token !== expect.spend) return "The swap wouldn't take exactly the amount shown. Nothing was sent: try again."
-  if (!(after.balance > before.balance) || after.balance + after.usdc - (before.balance + before.usdc) < expect.minOut) {
+export const outcomeProblem = (
+  before: Balances,
+  after: Balances,
+  expect: { spend: bigint; minOut: bigint; wallet: string }
+) => {
+  if (before.token - after.token !== expect.spend) {
+    return "The swap wouldn't take exactly the amount shown. Nothing was sent: try again."
+  }
+  if (
+    !(after.balance > before.balance) || after.balance + after.usdc - (before.balance + before.usdc) < expect.minOut
+  ) {
     return "The swap wouldn't put at least its minimum into your Balance. Nothing was sent: try again."
   }
-  if (after.others.some((b, i) => b < (before.others[i] ?? 0n))) return "The swap would take another token from your wallet. Nothing was sent: try again."
+  if (after.others.some((b, i) => b < (before.others[i] ?? 0n))) {
+    return "The swap would take another token from your wallet. Nothing was sent: try again."
+  }
   // Closing one, even empty, sends its rent wherever the swap says.
   if (after.owners.some((o, i) => o === undefined && before.owners[i] !== undefined)) {
     return "The swap would close one of your wallet's token accounts. Nothing was sent: try again."
   }
-  if (after.owners.some((o) => o !== undefined && o !== expect.wallet)) return "The swap would hand one of your wallet's token accounts to someone else. Nothing was sent: try again."
-  if (after.authorities.some((a, i) => a !== before.authorities[i])) return "The swap would let someone else spend from your wallet. Nothing was sent: try again."
+  if (after.owners.some((o) => o !== undefined && o !== expect.wallet)) {
+    return "The swap would hand one of your wallet's token accounts to someone else. Nothing was sent: try again."
+  }
+  if (after.authorities.some((a, i) => a !== before.authorities[i])) {
+    return "The swap would let someone else spend from your wallet. Nothing was sent: try again."
+  }
   if (after.lamports < before.lamports) return "The swap would spend your wallet's SOL. Nothing was sent: try again."
-  if (before.feePayer - after.feePayer > MAX_FEE_PAYER_SPEND) return "The swap would cost more in fees than expected. Nothing was sent: try again in a minute."
+  if (before.feePayer - after.feePayer > MAX_FEE_PAYER_SPEND) {
+    return "The swap would cost more in fees than expected. Nothing was sent: try again in a minute."
+  }
   return undefined
 }
 
@@ -221,7 +280,9 @@ export const simulationProblem = (logs: ReadonlyArray<string>, symbol: string) =
   // Jupiter's SlippageToleranceExceeded (6001).
   if (/0x1771\b|SlippageToleranceExceeded/.test(text)) return moved(symbol)
   // The program's DepositTooSmall (6024).
-  if (/0x1788\b|Deposit at least 1 USDC/.test(text)) return `That's less than 1 USDC of ${symbol}. Swap at least 1 USDC's worth.`
+  if (/0x1788\b|Deposit at least 1 USDC/.test(text)) {
+    return `That's less than 1 USDC of ${symbol}. Swap at least 1 USDC's worth.`
+  }
   if (/insufficient funds/i.test(text)) return `This wallet doesn't hold enough ${symbol} for this. Nothing was sent.`
   // Our fee payer's SOL, not the customer's: they need none.
   if (/insufficient lamports|no record of a prior credit|InsufficientFundsForRent/i.test(text)) {
@@ -248,7 +309,9 @@ export class Swap extends Context.Service<Swap, {
    * The transaction for `wallet` to sign: swaps exactly `spend` of the token (by default all they hold) into their USDC
    * account, then moves that account's USDC into their Balance. It is simulated and checked first.
    */
-  transaction(o: { token: SwapToken; wallet: string; spend?: bigint | undefined }): Effect.Effect<SwapTransaction, SwapUnavailable>
+  transaction(
+    o: { token: SwapToken; wallet: string; spend?: bigint | undefined }
+  ): Effect.Effect<SwapTransaction, SwapUnavailable>
   /**
    * The swap-paid tokens `wallet` holds (base units), for the app to offer the tap. None when swaps are off, or when
    * Solana doesn't answer: it's only a hint, and the swap itself reads the chain again.
@@ -274,7 +337,12 @@ export class Swap extends Context.Service<Swap, {
       )
       const read = <A, I>(schema: Schema.Codec<A, I>) => (res: HttpClientResponse.HttpClientResponse) =>
         Effect.gen(function*() {
-          if (res.status === 429) return yield* new SwapUnavailable({ message: "Jupiter is busy. Nothing was sent: try again in a few seconds.", busy: true })
+          if (res.status === 429) {
+            return yield* new SwapUnavailable({
+              message: "Jupiter is busy. Nothing was sent: try again in a few seconds.",
+              busy: true
+            })
+          }
           if (res.status >= 400) {
             const text = yield* res.text
             yield* Effect.logWarning("Jupiter refused", res.status, text.slice(0, 500))
@@ -288,15 +356,21 @@ export class Swap extends Context.Service<Swap, {
         e.pipe(Effect.catch((err) =>
           err instanceof SwapUnavailable
             ? Effect.fail(err)
-            : Effect.logWarning("Jupiter unavailable", err).pipe(Effect.andThen(Effect.fail(fail("Jupiter didn't answer. Nothing was sent: try again in a minute."))))
+            : Effect.logWarning("Jupiter unavailable", err).pipe(
+              Effect.andThen(Effect.fail(fail("Jupiter didn't answer. Nothing was sent: try again in a minute.")))
+            )
         ))
       const patiently = <A, R>(e: Effect.Effect<A, SwapUnavailable, R>) =>
         e.pipe(Effect.retry({ times: 4, schedule: Schedule.spaced("2500 millis"), while: (err) => err.busy === true }))
       const wrap = <A, E, R>(e: Effect.Effect<A, E, R>) => patiently(told(e))
       const onChain = <A, E extends { readonly message: string }>(what: string, e: Effect.Effect<A, E>) =>
-        e.pipe(Effect.catch((err) =>
-          Effect.logWarning(`Solana: ${what}`, err.message).pipe(Effect.andThen(Effect.fail(fail("Solana didn't answer. Nothing was sent: try again in a minute."))))
-        ))
+        e.pipe(
+          Effect.catch((err) =>
+            Effect.logWarning(`Solana: ${what}`, err.message).pipe(
+              Effect.andThen(Effect.fail(fail("Solana didn't answer. Nothing was sent: try again in a minute.")))
+            )
+          )
+        )
 
       const prices = yield* Cache.makeWith(
         (_: "all") =>
@@ -309,10 +383,15 @@ export class Swap extends Context.Service<Swap, {
         { capacity: 1, timeToLive: (exit) => Exit.isSuccess(exit) ? "15 seconds" : "1 second" }
       )
       const priceOf = (t: SwapToken) =>
-        Cache.get(prices, "all").pipe(patiently, Effect.flatMap((p) => {
-          const usd = p[t.mint]?.usdPrice
-          return usd && usd > 0 ? Effect.succeed(usd) : Effect.fail(fail(`Jupiter has no price for ${t.symbol} right now.`))
-        }))
+        Cache.get(prices, "all").pipe(
+          patiently,
+          Effect.flatMap((p) => {
+            const usd = p[t.mint]?.usdPrice
+            return usd && usd > 0
+              ? Effect.succeed(usd)
+              : Effect.fail(fail(`Jupiter has no price for ${t.symbol} right now.`))
+          })
+        )
 
       // Both the raw quote (Jupiter wants it back verbatim to build the swap) and the fields we check.
       const quote = (t: SwapToken, spend: bigint, usdcMint: string, exclude: ReadonlyArray<string>) =>
@@ -331,24 +410,42 @@ export class Swap extends Context.Service<Swap, {
             }
           }).pipe(
             Effect.flatMap((res) =>
-              read(Schema.Unknown)(res).pipe(Effect.flatMap((raw) => Schema.decodeUnknownEffect(JupiterQuote)(raw).pipe(Effect.map((q) => ({ q, raw })))))
+              read(Schema.Unknown)(res).pipe(
+                Effect.flatMap((raw) =>
+                  Schema.decodeUnknownEffect(JupiterQuote)(raw).pipe(Effect.map((q) => ({ q, raw })))
+                )
+              )
             )
           )
         )
 
       const tokens = Option.isNone(key)
         ? Effect.succeed([])
-        : Effect.forEach(SWAP_TOKENS, (t) => priceOf(t).pipe(Effect.map((price) => [{ ...t, price }]), Effect.orElseSucceed(() => [])))
+        : Effect.forEach(
+          SWAP_TOKENS,
+          (t) => priceOf(t).pipe(Effect.map((price) => [{ ...t, price }]), Effect.orElseSucceed(() => []))
+        )
           .pipe(Effect.map((ts) => ts.flat()))
 
       const toInstruction = (i: Instruction) =>
         new TransactionInstruction({
           programId: new PublicKey(i.programId),
-          keys: i.accounts.map((a) => ({ pubkey: new PublicKey(a.pubkey), isSigner: a.isSigner, isWritable: a.isWritable })),
+          keys: i.accounts.map((a) => ({
+            pubkey: new PublicKey(a.pubkey),
+            isSigner: a.isSigner,
+            isWritable: a.isWritable
+          })),
           data: Buffer.from(i.data, "base64")
         })
 
-      type Order = { token: SwapToken; wallet: PublicKey; feePayer: PublicKey; spend: bigint; usdcMint: PublicKey; before: Array<Account> }
+      type Order = {
+        token: SwapToken
+        wallet: PublicKey
+        feePayer: PublicKey
+        spend: bigint
+        usdcMint: PublicKey
+        before: Array<Account>
+      }
       /**
        * One try: a route, the transaction around it, and its simulation. A route that fails our slippage in the
        * simulation (a market whose quote was already stale) comes back as the markets to leave out next time.
@@ -359,7 +456,9 @@ export class Swap extends Context.Service<Swap, {
         const source = getAssociatedTokenAddressSync(new PublicKey(o.token.mint), o.wallet)
         const usdPrice = yield* priceOf(o.token)
         // Worth less than the smallest deposit at Jupiter's price: refused before it costs a quote on our key.
-        if (Number(o.spend) / 10 ** o.token.decimals * usdPrice < Number(MIN_DEPOSIT) / 10 ** USDC_DECIMALS) return yield* fail(tooLittle(o.token.symbol))
+        if (Number(o.spend) / 10 ** o.token.decimals * usdPrice < Number(MIN_DEPOSIT) / 10 ** USDC_DECIMALS) {
+          return yield* fail(tooLittle(o.token.symbol))
+        }
         const { q, raw } = yield* quote(o.token, o.spend, o.usdcMint.toBase58(), exclude)
         const problem = quoteProblem(q, { token: o.token, spend: o.spend, usdPrice, usdcMint: o.usdcMint.toBase58() })
         if (problem) return yield* fail(problem)
@@ -383,14 +482,19 @@ export class Swap extends Context.Service<Swap, {
           budget: built.computeBudgetInstructions.map(toInstruction),
           setup: built.setupInstructions.map(toInstruction),
           swap: toInstruction(built.swapInstruction),
-          rest: [...(built.cleanupInstruction ? [built.cleanupInstruction] : []), ...(built.otherInstructions ?? [])].map(toInstruction)
+          rest: [...(built.cleanupInstruction ? [built.cleanupInstruction] : []), ...(built.otherInstructions ?? [])]
+            .map(toInstruction)
         }
         const markets = q.routePlan.map((r) => r.swapInfo.label)
         // Jupiter opens only accounts the wallet lacks, and its USDC and the token it swaps are open (checked before):
         // this route passes through a token, on an account our fee payer would fund and the wallet could close and keep
         // the rent of, swap after swap. Another route is asked for without these markets.
         if (jupiter.setup.length > 0 && jupiter.setup.every((i) => i.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID))) {
-          return { retryWithout: markets, why: `Jupiter has no route for that much ${o.token.symbol} right now. Nothing was sent: try another amount, or again in a minute.` }
+          return {
+            retryWithout: markets,
+            why:
+              `Jupiter has no route for that much ${o.token.symbol} right now. Nothing was sent: try another amount, or again in a minute.`
+          }
         }
         const refused = jupiterProblem(jupiter, o)
         if (refused) return yield* fail(refused)
@@ -406,22 +510,39 @@ export class Swap extends Context.Service<Swap, {
 
         const tableKeys = built.addressLookupTableAddresses.map((a) => new PublicKey(a))
         const tables = tableKeys.length === 0 ? [] : yield* onChain("lookup tables", solana.accounts(tableKeys))
-        if (tables.some((t) => !t)) return yield* fail("Jupiter's route uses a lookup table Solana doesn't have. Nothing was sent: try again.")
-        const lookupTables = tables.map((t, i) => new AddressLookupTableAccount({ key: tableKeys[i]!, state: AddressLookupTableAccount.deserialize(t!.data) }))
+        if (tables.some((t) => !t)) {
+          return yield* fail("Jupiter's route uses a lookup table Solana doesn't have. Nothing was sent: try again.")
+        }
+        const lookupTables = tables.map((t, i) =>
+          new AddressLookupTableAccount({ key: tableKeys[i]!, state: AddressLookupTableAccount.deserialize(t!.data) })
+        )
         const tooBig = fail("Jupiter's route is too big for one transaction. Nothing was sent: try a smaller amount.")
-        const prepared = yield* solana.prepare(swapInstructions(program, jupiter, o.wallet, usdc), o.wallet, { units: unitsFor(jupiter.budget), lookupTables }).pipe(
+        const prepared = yield* solana.prepare(swapInstructions(program, jupiter, o.wallet, usdc), o.wallet, {
+          units: unitsFor(jupiter.budget),
+          lookupTables
+        }).pipe(
           Effect.catch((e) => /too big/.test(e.message) ? Effect.fail(tooBig) : onChain("prepare", Effect.fail(e)))
         )
         // Signatures included: compiling only checks the message.
         if (Buffer.from(prepared.transaction, "base64").length > PACKET_DATA_SIZE) return yield* tooBig
 
         // What it does, not only what it says: the balances it leaves.
-        const sim = yield* onChain("simulation", solana.inspect(prepared.transaction, [...watched, ...others.map((x) => x.key)]))
+        const sim = yield* onChain(
+          "simulation",
+          solana.inspect(prepared.transaction, [...watched, ...others.map((x) => x.key)])
+        )
         if (sim.error) {
-          yield* Effect.logWarning("swap simulation failed", markets.join(" > "), sim.error.text, sim.logs.slice(-6).join(" | "))
+          yield* Effect.logWarning(
+            "swap simulation failed",
+            markets.join(" > "),
+            sim.error.text,
+            sim.logs.slice(-6).join(" | ")
+          )
           const problem = simulationProblem(sim.logs, o.token.symbol)
           if (problem === moved(o.token.symbol)) return { retryWithout: markets, why: problem }
-          return yield* fail(problem ?? "The swap wouldn't go through right now. Nothing was sent: try again in a minute.")
+          return yield* fail(
+            problem ?? "The swap wouldn't go through right now. Nothing was sent: try again in a minute."
+          )
         }
         const balances = (list: ReadonlyArray<Account>): Balances => {
           const wallets = [list[2], list[3], ...list.slice(5)]
@@ -449,47 +570,66 @@ export class Swap extends Context.Service<Swap, {
       // ponytail: in memory, one process (ADR-0006). One build at a time per wallet: each asks Jupiter, whose limit is
       // per key, and simulates.
       const building = new Set<string>()
-      const transaction = Effect.fn("Swap.transaction")(function*(o: { token: SwapToken; wallet: string; spend?: bigint | undefined }) {
-        if (Option.isNone(key)) return yield* fail(`${o.token.symbol} isn't taken here.`)
-        if (!isWallet(o.wallet)) return yield* fail("That isn't a Solana wallet address.")
-        const feePayer = solana.feePayer
-        if (!feePayer) return yield* fail("Swaps are resting. Nothing was sent: try again later.")
-        const wallet = new PublicKey(o.wallet)
-        if (building.has(o.wallet)) return yield* fail("Your swap is on its way. Try again in a few seconds.")
-        building.add(o.wallet)
-        return yield* Effect.gen(function*() {
-          // The chain first, before any call to Jupiter: a wallet without the token, or without its approval, ends here.
-          // These are also what the simulation's balances are compared with.
-          const config = yield* onChain("config", solana.config)
-          const usdc = getAssociatedTokenAddressSync(config.usdc_mint, wallet)
-          const source = getAssociatedTokenAddressSync(new PublicKey(o.token.mint), wallet)
-          const before = yield* onChain("balances", solana.accounts([wallet, feePayer, source, usdc, solana.program.customer(wallet)]))
-          const account = tokenAccount(before[3])
-          if (!before[4] || !account?.delegateOption || !account.delegate.equals(solana.program.vaultAuthority)) {
-            return yield* fail("Approve your Deposit Address first: open Wallet in the app. Nothing was sent.")
-          }
-          const held = tokenBalance(before[2])
-          const spend = o.spend ?? held
-          if (spend <= 0n) return yield* fail(`This wallet holds no ${o.token.symbol}. Nothing was sent.`)
-          if (held < spend) return yield* fail(`This wallet doesn't hold the ${formatUnits(spend, o.token.decimals)} ${o.token.symbol} to swap. Nothing was sent.`)
-          const order = { token: o.token, wallet, feePayer, spend, usdcMint: config.usdc_mint, before }
-          const first = yield* attempt(order, [])
-          if (!("retryWithout" in first)) return first
-          const second = yield* attempt(order, first.retryWithout)
-          if ("retryWithout" in second) return yield* fail(second.why!)
-          return second
-        }).pipe(Effect.ensuring(Effect.sync(() => building.delete(o.wallet))))
-      })
+      const transaction = Effect.fn("Swap.transaction")(
+        function*(o: { token: SwapToken; wallet: string; spend?: bigint | undefined }) {
+          if (Option.isNone(key)) return yield* fail(`${o.token.symbol} isn't taken here.`)
+          if (!isWallet(o.wallet)) return yield* fail("That isn't a Solana wallet address.")
+          const feePayer = solana.feePayer
+          if (!feePayer) return yield* fail("Swaps are resting. Nothing was sent: try again later.")
+          const wallet = new PublicKey(o.wallet)
+          if (building.has(o.wallet)) return yield* fail("Your swap is on its way. Try again in a few seconds.")
+          building.add(o.wallet)
+          return yield* Effect.gen(function*() {
+            // The chain first, before any call to Jupiter: a wallet without the token, or without its approval, ends here.
+            // These are also what the simulation's balances are compared with.
+            const config = yield* onChain("config", solana.config)
+            const usdc = getAssociatedTokenAddressSync(config.usdc_mint, wallet)
+            const source = getAssociatedTokenAddressSync(new PublicKey(o.token.mint), wallet)
+            const before = yield* onChain(
+              "balances",
+              solana.accounts([wallet, feePayer, source, usdc, solana.program.customer(wallet)])
+            )
+            const account = tokenAccount(before[3])
+            if (!before[4] || !account?.delegateOption || !account.delegate.equals(solana.program.vaultAuthority)) {
+              return yield* fail("Approve your Deposit Address first: open Wallet in the app. Nothing was sent.")
+            }
+            const held = tokenBalance(before[2])
+            const spend = o.spend ?? held
+            if (spend <= 0n) return yield* fail(`This wallet holds no ${o.token.symbol}. Nothing was sent.`)
+            if (held < spend) {
+              return yield* fail(
+                `This wallet doesn't hold the ${
+                  formatUnits(spend, o.token.decimals)
+                } ${o.token.symbol} to swap. Nothing was sent.`
+              )
+            }
+            const order = { token: o.token, wallet, feePayer, spend, usdcMint: config.usdc_mint, before }
+            const first = yield* attempt(order, [])
+            if (!("retryWithout" in first)) return first
+            const second = yield* attempt(order, first.retryWithout)
+            if ("retryWithout" in second) return yield* fail(second.why!)
+            return second
+          }).pipe(Effect.ensuring(Effect.sync(() => building.delete(o.wallet))))
+        }
+      )
 
       const held = (walletText: string) =>
         Option.isNone(key) || !isWallet(walletText)
           ? Effect.succeed([])
-          : solana.accounts(SWAP_TOKENS.map((t) => getAssociatedTokenAddressSync(new PublicKey(t.mint), new PublicKey(walletText)))).pipe(
-            Effect.map((accounts) => SWAP_TOKENS.flatMap((token, i) => tokenBalance(accounts[i]) > 0n ? [{ token, amount: tokenBalance(accounts[i]) }] : [])),
+          : solana.accounts(
+            SWAP_TOKENS.map((t) => getAssociatedTokenAddressSync(new PublicKey(t.mint), new PublicKey(walletText)))
+          ).pipe(
+            Effect.map((accounts) =>
+              SWAP_TOKENS.flatMap((token, i) =>
+                tokenBalance(accounts[i]) > 0n ? [{ token, amount: tokenBalance(accounts[i]) }] : []
+              )
+            ),
             Effect.orElseSucceed(() => [])
           )
 
-      const solPrice = Option.isNone(key) ? Effect.fail(fail("SOL's price isn't known here: Jupiter isn't set up.")) : priceOf(SOL)
+      const solPrice = Option.isNone(key)
+        ? Effect.fail(fail("SOL's price isn't known here: Jupiter isn't set up."))
+        : priceOf(SOL)
 
       return Swap.of({ tokens, transaction, held, solPrice })
     })

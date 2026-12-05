@@ -24,10 +24,13 @@ const transient = (e: unknown) => {
 
 /** One call to the server, for a read: tried once more a second later if it failed in passing (lib/api.ts `request`). */
 const call = <A, E>(f: (c: Client) => Effect.Effect<A, E>) =>
-  request(f, { endSession: true }).pipe(Effect.retry({ times: 1, schedule: Schedule.spaced("1 second"), while: transient }))
+  request(f, { endSession: true }).pipe(
+    Effect.retry({ times: 1, schedule: Schedule.spaced("1 second"), while: transient })
+  )
 
 /** The value a read has, or had before it failed or started again; undefined before its first answer. */
-export const dataOf = <A, E>(r: AsyncResult.AsyncResult<A, E>): A | undefined => Option.getOrUndefined(AsyncResult.value(r))
+export const dataOf = <A, E>(r: AsyncResult.AsyncResult<A, E>): A | undefined =>
+  Option.getOrUndefined(AsyncResult.value(r))
 
 /**
  * A write a tap starts, like react-query's useMutation: `run(arg)` runs the Effect on our API's runtime and resolves
@@ -53,8 +56,9 @@ export const useAction = <Arg, A, E>(f: (arg: Arg) => Effect.Effect<A, E, Luckou
 export const idle: Atom.Atom<AsyncResult.AsyncResult<never, never>> = Atom.make(AsyncResult.initial<never, never>())
 
 /** `atom`, or `idle` when there's nothing to read (keeps its types, which a plain `a ? atom : idle` loses). */
-export const orIdle = <A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | false | undefined | ""): Atom.Atom<AsyncResult.AsyncResult<A, E>> =>
-  atom || idle
+export const orIdle = <A, E>(
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | false | undefined | ""
+): Atom.Atom<AsyncResult.AsyncResult<A, E>> => atom || idle
 
 interface CacheOptions<A> {
   /** Read again on mount once its answer is older than this (default: always). */
@@ -71,13 +75,18 @@ interface CacheOptions<A> {
  * Keeps reading while the atom is on screen: `every(value)` ms after each answer (never while the tab is hidden: a
  * read that came due then happens on coming back) and, with `focus`, whenever the tab comes back.
  */
-export const live = <A, E>(self: Atom.Atom<AsyncResult.AsyncResult<A, E>>, o: Pick<CacheOptions<A>, "every" | "focus">) =>
+export const live = <A, E>(
+  self: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+  o: Pick<CacheOptions<A>, "every" | "focus">
+) =>
   Atom.transform(self, (get) => {
     const r = get(self)
     if (typeof document === "undefined" || r.waiting) return r
     const ms = o.every?.(dataOf(r)) ?? false
     let due = false
-    const timer = ms === false ? undefined : setTimeout(() => document.visibilityState === "visible" ? get.refresh(self) : (due = true), ms)
+    const timer = ms === false
+      ? undefined
+      : setTimeout(() => document.visibilityState === "visible" ? get.refresh(self) : (due = true), ms)
     const back = () => document.visibilityState === "visible" && (due || o.focus) && get.refresh(self)
     document.addEventListener("visibilitychange", back)
     get.addFinalizer(() => {
@@ -103,20 +112,26 @@ const shown = <A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>, o: CacheOpt
 }
 
 /** One call, cached the way react-query did it (see CacheOptions). */
-export const read = <A, E>(f: (c: Client) => Effect.Effect<A, E>, o: CacheOptions<A> = {}) => shown(kept(Luckout.runtime.atom(call(f))), o)
+export const read = <A, E>(f: (c: Client) => Effect.Effect<A, E>, o: CacheOptions<A> = {}) =>
+  shown(kept(Luckout.runtime.atom(call(f))), o)
 
 /**
  * Reads by key, each cached like `read`. Two families: the kept read, and what a screen mounts around it. The browser
  * may let go of the second once nobody shows it (Atom.family holds them weakly); one made again finds the kept read.
  */
-const cachedFamily = <K, A, E>(make: (k: K) => Atom.Atom<AsyncResult.AsyncResult<A, E>>, o: CacheOptions<A> | ((k: K) => CacheOptions<A>) = {}) => {
+const cachedFamily = <K, A, E>(
+  make: (k: K) => Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+  o: CacheOptions<A> | ((k: K) => CacheOptions<A>) = {}
+) => {
   const reads = Atom.family((k: K) => kept(make(k)))
   return Atom.family((k: K) => shown(reads(k), typeof o === "function" ? o(k) : o))
 }
 
 /** `read` by key: `readFamily((id: string) => (c) => c.catalog.voucher({ params: { id } }))`. */
-export const readFamily = <K, A, E>(f: (k: K) => (c: Client) => Effect.Effect<A, E>, o: CacheOptions<A> | ((k: K) => CacheOptions<A>) = {}) =>
-  cachedFamily((k: K) => Luckout.runtime.atom(call(f(k))), o)
+export const readFamily = <K, A, E>(
+  f: (k: K) => (c: Client) => Effect.Effect<A, E>,
+  o: CacheOptions<A> | ((k: K) => CacheOptions<A>) = {}
+) => cachedFamily((k: K) => Luckout.runtime.atom(call(f(k))), o)
 
 /**
  * Like react-query's keepPreviousData: while a new key's first read is on its way, the last key's answer stays on
@@ -153,15 +168,19 @@ const browsePages = Atom.family((k: BrowseKey) =>
             ...(start ? { start } : {})
           }
         })
-      ).pipe(Effect.map((page) => [[page], Option.fromNullishOr(page.next)] as const))
-    )),
+      ).pipe(Effect.map((page) => [[page], Option.fromNullishOr(page.next)] as const)))),
     "5 minutes"
   ))
 )
 
 /** The catalog a page at a time; the server caches pages, so scrolling back is cheap. */
 export const useBrowse = (f: ShopFilters, near = false) => {
-  const atom = browsePages({ q: f.q.trim().toLowerCase(), country: f.country, category: f.category, near: !f.country && near })
+  const atom = browsePages({
+    q: f.q.trim().toLowerCase(),
+    country: f.country,
+    category: f.category,
+    near: !f.country && near
+  })
   const { result, placeholder } = useKept(useAtomValue(atom))
   const pull = useAtomSet(atom)
   const pages = dataOf(result)?.items ?? []
@@ -177,7 +196,9 @@ export const useBrowse = (f: ShopFilters, near = false) => {
 
 const popular = readFamily(
   (k: Pick<ShopFilters, "country" | "category">) => (c) =>
-    c.catalog.popular({ query: { ...(k.country ? { country: k.country } : {}), ...(k.category ? { category: k.category } : {}) } }),
+    c.catalog.popular({
+      query: { ...(k.country ? { country: k.country } : {}), ...(k.category ? { category: k.category } : {}) }
+    }),
   { stale: "10 minutes" }
 )
 
@@ -194,14 +215,19 @@ export const viewedCards = (): Array<VoucherSummary> => {
     return []
   }
 }
-export const rememberViewed = ({ id, name, countryCode, countryName, currency, image, background, faceValues }: VoucherSummary) => {
+export const rememberViewed = (
+  { id, name, countryCode, countryName, currency, image, background, faceValues }: VoucherSummary
+) => {
   try {
     const card = { id, name, countryCode, countryName, currency, image, background, faceValues }
     localStorage.setItem(VIEWED, JSON.stringify([card, ...viewedCards().filter((v) => v.id !== id)].slice(0, 6)))
   } catch {}
 }
 
-const voucher = readFamily((id: string) => (c) => c.catalog.voucher({ params: { id } }), (id) => ({ stale: "1 minute", keys: { voucher: [id] } }))
+const voucher = readFamily(
+  (id: string) => (c) => c.catalog.voucher({ params: { id } }),
+  (id) => ({ stale: "1 minute", keys: { voucher: [id] } })
+)
 export const useVoucher = (id: string) => {
   const registry = useContext(RegistryContext)
   return { result: useAtomValue(voucher(id)), refresh: () => registry.refresh(voucher(id)) }
@@ -240,7 +266,10 @@ const liveQuote = Atom.family((k: { voucherId: string; value: string; game: numb
 export const useQuote = (voucherId: string, value: string | undefined, mode: Mode, active = true) => {
   const k = { voucherId, value: value ?? "", game: mode === "normal" ? -1 : mode.lucky }
   const registry = useContext(RegistryContext)
-  return { result: useAtomValue(orIdle(!!value && (active ? liveQuote(k) : quote(k)))), refresh: () => value && registry.refresh(quote(k)) }
+  return {
+    result: useAtomValue(orIdle(!!value && (active ? liveQuote(k) : quote(k)))),
+    refresh: () => value && registry.refresh(quote(k))
+  }
 }
 
 /**
@@ -259,15 +288,23 @@ export const useReserve = (): ReserveView | undefined => {
 // The customer's purchases. A read that started before a card was marked used or unused here mustn't put the old
 // state back, so each purchase remembers when the read that brought it started, and a mark made later wins over it.
 const readAt = new WeakMap<Purchase, number>()
-export const stamp = <A>(at: number, items: ReadonlyArray<Purchase>, a: A) => (items.forEach((p) => readAt.set(p, at)), a)
+export const stamp = <A>(
+  at: number,
+  items: ReadonlyArray<Purchase>,
+  a: A
+) => (items.forEach((p) => readAt.set(p, at)), a)
 const listPage = (before?: string) =>
   Effect.suspend(() => {
     const at = Date.now()
-    return call((c) => c.purchases.list({ query: before ? { before } : {} })).pipe(Effect.map((page) => stamp(at, page.items, page)))
+    return call((c) => c.purchases.list({ query: before ? { before } : {} })).pipe(
+      Effect.map((page) => stamp(at, page.items, page))
+    )
   })
 
 /** The server's copy of a purchase marked used or unused here, and when that answer came. */
-const marks = Atom.family((_token: string) => Atom.keepAlive(Atom.make<ReadonlyMap<string, { readonly p: Purchase; readonly at: number }>>(new Map())))
+const marks = Atom.family((_token: string) =>
+  Atom.keepAlive(Atom.make<ReadonlyMap<string, { readonly p: Purchase; readonly at: number }>>(new Map()))
+)
 export const withMarks = (m: ReadonlyMap<string, { readonly p: Purchase; readonly at: number }>) => (p: Purchase) => {
   const mark = m.get(p.id)
   return mark && mark.at > (readAt.get(p) ?? 0) ? mark.p : p
@@ -276,7 +313,8 @@ export const withMarks = (m: ReadonlyMap<string, { readonly p: Purchase; readonl
 /** Records the server's answer to marking a card used or unused, over every copy of it already on screen. */
 export const useMarkPurchase = () => {
   const registry = useContext(RegistryContext)
-  return (token: string, p: Purchase) => registry.update(marks(token), (m) => new Map(m).set(p.id, { p, at: Date.now() }))
+  return (token: string, p: Purchase) =>
+    registry.update(marks(token), (m) => new Map(m).set(p.id, { p, at: Date.now() }))
 }
 
 const pending = (p: Purchase) => p.status === "pending" || p.status === "waiting"
@@ -293,7 +331,9 @@ const newestPurchases = cachedFamily(
   (_token: string) =>
     Luckout.runtime.atom((get) =>
       listPage().pipe(Effect.map((newest) => {
-        const before = Option.getOrUndefined(Option.flatMap(get.self<AsyncResult.AsyncResult<PurchasePage>>(), AsyncResult.value))
+        const before = Option.getOrUndefined(
+          Option.flatMap(get.self<AsyncResult.AsyncResult<PurchasePage>>(), AsyncResult.value)
+        )
         return before ? withNewest([before], newest)[0]! : newest
       }))
     ),
@@ -307,9 +347,15 @@ const newestPurchases = cachedFamily(
 )
 
 const olderPurchases = Atom.family((k: { token: string; from: string }) =>
-  Atom.withServerValueInitial(Luckout.runtime.pull(Stream.paginate(k.from, (before: string) =>
-    listPage(before).pipe(Effect.map((page) => [[page], Option.fromNullishOr(page.next)] as const))
-  )))
+  Atom.withServerValueInitial(
+    Luckout.runtime.pull(
+      Stream.paginate(
+        k.from,
+        (before: string) =>
+          listPage(before).pipe(Effect.map((page) => [[page], Option.fromNullishOr(page.next)] as const))
+      )
+    )
+  )
 )
 
 type Marks = ReadonlyMap<string, { readonly p: Purchase; readonly at: number }>
@@ -365,13 +411,18 @@ export const usePolledPurchase = (p: Purchase | undefined, token: string | undef
  * The Checkout Email Bitrefill gets with each card (ADR-0012). `needed` is false where buying takes none (testnet,
  * or they connected their own Bitrefill account: `bitrefill`, missing where connecting isn't offered).
  */
-const checkoutEmail = readFamily((_token: string) => (c) => c.purchases.checkoutEmail(), { stale: "5 minutes", keys: { checkoutEmail: [] } })
+const checkoutEmail = readFamily((_token: string) => (c) => c.purchases.checkoutEmail(), {
+  stale: "5 minutes",
+  keys: { checkoutEmail: [] }
+})
 export const useCheckoutEmail = (token: string | undefined) => useAtomValue(orIdle(token && checkoutEmail(token)))
 
 /** Saves the Checkout Email; the server checks it and answers with what it kept, which the reads then show. */
 export const useSaveCheckoutEmail = (token: string | undefined) =>
   useAction((email: string) =>
-    request((c) => c.purchases.setCheckoutEmail({ payload: { email } }), { endSession: !!token }).pipe(settled({ checkoutEmail: [] }))
+    request((c) => c.purchases.setCheckoutEmail({ payload: { email } }), { endSession: !!token }).pipe(
+      settled({ checkoutEmail: [] })
+    )
   )
 
 /** Whether Telegram is linked (in Privy; the server reads it at sign-in) and the bot to open. */
@@ -404,12 +455,21 @@ export const useTransfers = (token: string | undefined) => useAtomValue(orIdle(t
 const newestActivity = readFamily((_token: string) => (c) => c.purchases.activity({ query: {} }), {
   focus: true,
   keys: { activity: [], purchases: [] },
-  every: (page) => page?.items.some((a) => a.kind === "card" && pending(a.purchase) && fresh(a.purchase)) ? 5000 : 60_000
+  every: (page) =>
+    page?.items.some((a) => a.kind === "card" && pending(a.purchase) && fresh(a.purchase)) ? 5000 : 60_000
 })
 const olderActivity = Atom.family((k: { token: string; from: string }) =>
-  Atom.withServerValueInitial(Luckout.runtime.pull(Stream.paginate(k.from, (before: string) =>
-    call((c) => c.purchases.activity({ query: { before } })).pipe(Effect.map((page) => [[page], Option.fromNullishOr(page.next)] as const))
-  )))
+  Atom.withServerValueInitial(
+    Luckout.runtime.pull(
+      Stream.paginate(
+        k.from,
+        (before: string) =>
+          call((c) => c.purchases.activity({ query: { before } })).pipe(
+            Effect.map((page) => [[page], Option.fromNullishOr(page.next)] as const)
+          )
+      )
+    )
+  )
 )
 export const useActivity = (token: string | undefined) => {
   const registry = useContext(RegistryContext)
@@ -440,15 +500,23 @@ export const useActivity = (token: string | undefined) => {
  * The customer's Deposit Address, whether its one-time approval stands, the USDC waiting there and any USDT or ORE
  * there (ADR-0015). Read again every 20 seconds while it's on screen: deposits land by themselves.
  */
-const depositAddress = readFamily((_token: string) => (c) => c.deposits.address(), { focus: true, keys: { depositAddress: [] }, every: () => 20_000 })
+const depositAddress = readFamily((_token: string) => (c) => c.deposits.address(), {
+  focus: true,
+  keys: { depositAddress: [] },
+  every: () => 20_000
+})
 export const useDepositAddress = (token: string | undefined) => useAtomValue(orIdle(token && depositAddress(token)))
 
 /**
  * What a withdrawal to `to` pays to open its USDC account (micro-USDC): 0 when it has one. It follows SOL's price, so
  * it's read again every 30 seconds while on screen; the server refuses a withdrawal whose fee rose past the one shown.
  */
-const withdrawalFee = readFamily((k: { token: string; to: string }) => (c) => c.deposits.withdrawalFee({ query: { to: k.to } }), { every: () => 30_000 })
-export const useWithdrawalFee = (token: string | undefined, to: string | undefined) => useAtomValue(orIdle(!!token && !!to && withdrawalFee({ token, to })))
+const withdrawalFee = readFamily(
+  (k: { token: string; to: string }) => (c) => c.deposits.withdrawalFee({ query: { to: k.to } }),
+  { every: () => 30_000 }
+)
+export const useWithdrawalFee = (token: string | undefined, to: string | undefined) =>
+  useAtomValue(orIdle(!!token && !!to && withdrawalFee({ token, to })))
 
 /** The tokens a Top-Up takes: 1Click's from other chains, and the swap-paid ones (USDT, ORE) at the Deposit Address. */
 const topUpAssets = readFamily((_token: string) => (c) => c.topup.assets(), { stale: "5 minutes" })
@@ -456,7 +524,11 @@ export const useTopUpAssets = (token: string | undefined) => useAtomValue(orIdle
 
 /** Whether the signed-in account may open the admin panel; decides the menu link. */
 const isAdmin = Atom.family((_token: string) =>
-  Atom.keepAlive(Atom.withServerValueInitial(Luckout.runtime.atom(call((c) => c.admin.me()).pipe(Effect.as(true), Effect.orElseSucceed(() => false)))))
+  Atom.keepAlive(
+    Atom.withServerValueInitial(
+      Luckout.runtime.atom(call((c) => c.admin.me()).pipe(Effect.as(true), Effect.orElseSucceed(() => false)))
+    )
+  )
 )
 export const useIsAdmin = (token: string | undefined) => dataOf(useAtomValue(orIdle(token && isAdmin(token)))) === true
 

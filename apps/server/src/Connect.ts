@@ -75,16 +75,27 @@ export class Connect extends Context.Service<Connect, {
        */
       const grant = (client: Client, params: Record<string, string>) =>
         HttpClientRequest.post(new URL("/oauth/mcp/token", restUrl).href).pipe(
-          HttpClientRequest.bodyUrlParams({ ...params, client_id: client.id, client_secret: client.secret, resource: MCP_RESOURCE }),
+          HttpClientRequest.bodyUrlParams({
+            ...params,
+            client_id: client.id,
+            client_secret: client.secret,
+            resource: MCP_RESOURCE
+          }),
           http.execute,
           Effect.flatMap((r): Effect.Effect<Tokens | "invalid_grant", unknown> =>
             r.status === 200
               // Never the reply itself in an error: it holds the tokens.
-              ? Effect.mapError(Effect.flatMap(r.json, Schema.decodeUnknownEffect(Tokens)), () => "an unreadable token reply")
-              : Effect.flatMap(Effect.orElseSucceed(r.json, () => undefined), (body) =>
-                ["invalid_grant", "invalid_client"].includes(String((body as { error?: unknown } | undefined)?.error))
-                  ? Effect.succeed("invalid_grant" as const)
-                  : Effect.fail(`HTTP ${r.status}`))
+              ? Effect.mapError(
+                Effect.flatMap(r.json, Schema.decodeUnknownEffect(Tokens)),
+                () => "an unreadable token reply"
+              )
+              : Effect.flatMap(
+                Effect.orElseSucceed(r.json, () => undefined),
+                (body) =>
+                  ["invalid_grant", "invalid_client"].includes(String((body as { error?: unknown } | undefined)?.error))
+                    ? Effect.succeed("invalid_grant" as const)
+                    : Effect.fail(`HTTP ${r.status}`)
+              )
           ),
           Effect.mapError((e) => new BitrefillUnavailable({ message: `Bitrefill login failed: ${e}` }))
         )
@@ -92,7 +103,9 @@ export class Connect extends Context.Service<Connect, {
       // The tokens are sealed together, bound to their account, beside the client they were issued to.
       const save = (accountId: string, client: Client, t: Tokens) =>
         sql`INSERT INTO bitrefill_connections (account_id, tokens, access_expires_at, client_id)
-            VALUES (${accountId}, ${seal(`bitrefill:${accountId}`, { access: t.access_token, refresh: t.refresh_token })},
+            VALUES (${accountId}, ${
+              seal(`bitrefill:${accountId}`, { access: t.access_token, refresh: t.refresh_token })
+            },
                     ${new Date(Date.now() + t.expires_in * 1000).toISOString()}, ${client.id})
             ON CONFLICT (account_id) DO UPDATE SET tokens = EXCLUDED.tokens, access_expires_at = EXCLUDED.access_expires_at, client_id = EXCLUDED.client_id,
               refreshed_at = now()`.pipe(Effect.orDie)
@@ -125,23 +138,32 @@ export class Connect extends Context.Service<Connect, {
       }
 
       const token = (accountId: string, renew = false) =>
-        !offered ? Effect.succeed(undefined) : locked(accountId, Effect.gen(function*() {
-          const t = yield* load(accountId)
-          if (!t) return undefined
-          // Never refreshed with another client: Bitrefill would refuse it anyway.
-          if (!t.client) return yield* Effect.as(lapse(accountId, "the client it was made under has expired"), undefined)
-          if (!renew && t.expiresAt - EARLY_MS > Date.now()) return t.access
-          const next = yield* grant(t.client, { grant_type: "refresh_token", refresh_token: t.refresh })
-          if (next === "invalid_grant") return yield* Effect.as(lapse(accountId, "Bitrefill refused its refresh"), undefined)
-          // The old refresh token is spent: the new one is saved before anything uses it.
-          yield* save(accountId, t.client, next)
-          return next.access_token
-        }))
+        !offered ? Effect.succeed(undefined) : locked(
+          accountId,
+          Effect.gen(function*() {
+            const t = yield* load(accountId)
+            if (!t) return undefined
+            // Never refreshed with another client: Bitrefill would refuse it anyway.
+            if (!t.client) {
+              return yield* Effect.as(lapse(accountId, "the client it was made under has expired"), undefined)
+            }
+            if (!renew && t.expiresAt - EARLY_MS > Date.now()) return t.access
+            const next = yield* grant(t.client, { grant_type: "refresh_token", refresh_token: t.refresh })
+            if (next === "invalid_grant") {
+              return yield* Effect.as(lapse(accountId, "Bitrefill refused its refresh"), undefined)
+            }
+            // The old refresh token is spent: the new one is saved before anything uses it.
+            yield* save(accountId, t.client, next)
+            return next.access_token
+          })
+        )
 
       const url = (accountId: string) =>
         Effect.suspend(() => {
           const client = clients.newest()
-          if (!offered || Option.isNone(redirectUri) || !client) return Effect.fail(new PurchaseInvalid({ message: "Connecting a Bitrefill account isn't available here." }))
+          if (!offered || Option.isNone(redirectUri) || !client) {
+            return Effect.fail(new PurchaseInvalid({ message: "Connecting a Bitrefill account isn't available here." }))
+          }
           const verifier = randomBytes(32).toString("base64url")
           // The client goes in the state, so a renewal while the customer logs in doesn't break the exchange.
           const state: State = { account: accountId, client: client.id, verifier, until: Date.now() + STATE_TTL_MS }
@@ -172,7 +194,8 @@ export class Connect extends Context.Service<Connect, {
       // Anyone can call this (it has no session), so it only checks the reply and hands the code to the Settings page.
       const callback = (q: URLSearchParams) =>
         Effect.suspend(() => {
-          const failed = (why: string) => Effect.as(Effect.logWarning(`Bitrefill connect failed: ${why}`), `${webOrigin}/settings?bitrefill=failed`)
+          const failed = (why: string) =>
+            Effect.as(Effect.logWarning(`Bitrefill connect failed: ${why}`), `${webOrigin}/settings?bitrefill=failed`)
           if (!offered) return failed("not offered here")
           const state = q.get("state")
           const s = openState(state)
@@ -181,61 +204,98 @@ export class Connect extends Context.Service<Connect, {
           const code = q.get("code")
           // Declined at Bitrefill (access_denied) or anything else without a code.
           if (!code) return failed(`${s.account}: ${(q.get("error") ?? "no code").slice(0, 60)}`)
-          return Effect.succeed(`${webOrigin}/settings?${new URLSearchParams({ bitrefill: "finish", code, state: state! })}`)
+          return Effect.succeed(
+            `${webOrigin}/settings?${new URLSearchParams({ bitrefill: "finish", code, state: state! })}`
+          )
         })
 
       const finish = (accountId: string, code: string, state: string) =>
         Effect.gen(function*() {
-          if (!offered || Option.isNone(redirectUri)) return yield* new PurchaseInvalid({ message: "Connecting a Bitrefill account isn't available here." })
+          if (!offered || Option.isNone(redirectUri)) {
+            return yield* new PurchaseInvalid({ message: "Connecting a Bitrefill account isn't available here." })
+          }
           const s = openState(state)
           if (!s) return yield* new PurchaseInvalid({ message: "That Bitrefill login took too long. Connect again." })
           // OAuth login CSRF: a code from someone else's link must not attach their Bitrefill login to this account.
           if (s.account !== accountId) {
             yield* Effect.logWarning(`Bitrefill connect refused: started by ${s.account}, finished by ${accountId}`)
-            return yield* new PurchaseInvalid({ message: "This Bitrefill login was started from another Luckout account. Connect again from here." })
+            return yield* new PurchaseInvalid({
+              message: "This Bitrefill login was started from another Luckout account. Connect again from here."
+            })
           }
           const client = clients.byId(s.client)
-          if (!client) return yield* new PurchaseInvalid({ message: "That Bitrefill login took too long. Connect again." })
-          const t = yield* grant(client, { grant_type: "authorization_code", code, redirect_uri: redirectUri.value, code_verifier: s.verifier }).pipe(
-            Effect.mapError(() => new PurchaseInvalid({ message: "Bitrefill didn't answer. Try connecting again in a moment." }))
+          if (!client) {
+            return yield* new PurchaseInvalid({ message: "That Bitrefill login took too long. Connect again." })
+          }
+          const t = yield* grant(client, {
+            grant_type: "authorization_code",
+            code,
+            redirect_uri: redirectUri.value,
+            code_verifier: s.verifier
+          }).pipe(
+            Effect.mapError(() =>
+              new PurchaseInvalid({ message: "Bitrefill didn't answer. Try connecting again in a moment." })
+            )
           )
-          if (t === "invalid_grant") return yield* new PurchaseInvalid({ message: "Bitrefill didn't accept that login. Connect again." })
+          if (t === "invalid_grant") {
+            return yield* new PurchaseInvalid({ message: "Bitrefill didn't accept that login. Connect again." })
+          }
           yield* locked(accountId, save(accountId, client, t))
           yield* Effect.log(`${accountId} connected their Bitrefill account`)
         })
 
       // One whose client has lapsed isn't: the app asks the customer to connect again, and buys as a guest meanwhile.
       const connected = (accountId: string) =>
-        !offered ? Effect.succeed(false) : sql<{ client_id: string | null }>`SELECT client_id FROM bitrefill_connections WHERE account_id = ${accountId}`.pipe(
-          Effect.orDie,
-          Effect.map(([r]) => !!r && clients.byId(r.client_id ?? "") !== undefined)
-        )
+        !offered ?
+          Effect.succeed(false) :
+          sql<{ client_id: string | null }>`SELECT client_id FROM bitrefill_connections WHERE account_id = ${accountId}`
+            .pipe(
+              Effect.orDie,
+              Effect.map(([r]) => !!r && clients.byId(r.client_id ?? "") !== undefined)
+            )
 
       const disconnect = (accountId: string) =>
-        locked(accountId, Effect.gen(function*() {
-          const t = yield* load(accountId)
-          if (!t) return
-          // Revoking the refresh token ends its access tokens too. If Bitrefill doesn't answer, the login is
-          // still forgotten here, and its refresh token lapses unused within 7 days. One whose client lapsed is over already.
-          if (t.client) {
-            yield* HttpClientRequest.post(new URL("/oauth/mcp/revoke", restUrl).href).pipe(
-              HttpClientRequest.bodyUrlParams({ token: t.refresh, token_type_hint: "refresh_token", client_id: t.client.id, client_secret: t.client.secret }),
-              http.execute,
-              Effect.flatMap((r) => r.status === 200 ? Effect.void : Effect.fail(`HTTP ${r.status}`)),
-              Effect.catch((e) => Effect.logWarning(`revoking ${accountId}'s Bitrefill login failed: ${e}`))
-            )
-          }
-          yield* sql`DELETE FROM bitrefill_connections WHERE account_id = ${accountId}`.pipe(Effect.orDie)
-        }))
+        locked(
+          accountId,
+          Effect.gen(function*() {
+            const t = yield* load(accountId)
+            if (!t) return
+            // Revoking the refresh token ends its access tokens too. If Bitrefill doesn't answer, the login is
+            // still forgotten here, and its refresh token lapses unused within 7 days. One whose client lapsed is over already.
+            if (t.client) {
+              yield* HttpClientRequest.post(new URL("/oauth/mcp/revoke", restUrl).href).pipe(
+                HttpClientRequest.bodyUrlParams({
+                  token: t.refresh,
+                  token_type_hint: "refresh_token",
+                  client_id: t.client.id,
+                  client_secret: t.client.secret
+                }),
+                http.execute,
+                Effect.flatMap((r) => r.status === 200 ? Effect.void : Effect.fail(`HTTP ${r.status}`)),
+                Effect.catch((e) => Effect.logWarning(`revoking ${accountId}'s Bitrefill login failed: ${e}`))
+              )
+            }
+            yield* sql`DELETE FROM bitrefill_connections WHERE account_id = ${accountId}`.pipe(Effect.orDie)
+          })
+        )
 
       // Daily: a connection unused for 5 days is renewed, so an idle customer's refresh token (7 days) never lapses, and one
       // whose client has lapsed is forgotten.
-      const sweep = sql<{ account_id: string }>`SELECT account_id FROM bitrefill_connections WHERE refreshed_at < now() - interval '5 days'`.pipe(
+      const sweep = sql<
+        { account_id: string }
+      >`SELECT account_id FROM bitrefill_connections WHERE refreshed_at < now() - interval '5 days'`.pipe(
         Effect.orDie,
         Effect.flatMap((rows) =>
-          Effect.forEach(rows, (r) => token(r.account_id, true).pipe(Effect.catch((e) => Effect.logWarning(`renewing ${r.account_id}'s Bitrefill login: ${e.message}`))), {
-            discard: true
-          })
+          Effect.forEach(
+            rows,
+            (r) =>
+              token(r.account_id, true).pipe(
+                Effect.catch((e) => Effect.logWarning(`renewing ${r.account_id}'s Bitrefill login: ${e.message}`))
+              ),
+            {
+              discard: true
+            }
+          )
         ),
         Effect.catchCause((cause) => Effect.logError("renewing Bitrefill logins failed", cause))
       )

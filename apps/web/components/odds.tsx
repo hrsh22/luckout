@@ -6,10 +6,13 @@ import { slabColor } from "@/lib/palette"
 import { motion } from "motion/react"
 
 /** The outcomes as every view shows them (shownOutcomes): each outcome's price plus its cashback is the Maximum Price. */
-const shown = (outcomes: ReadonlyArray<PricedOutcome>) => shownOutcomes(outcomes[0]!.price + outcomes[0]!.cashback, outcomes)
+const shown = (outcomes: ReadonlyArray<PricedOutcome>) =>
+  shownOutcomes(outcomes[0]!.price + outcomes[0]!.cashback, outcomes)
 
 /** One bar, every outcome as the list shows it, widths exactly their chances. */
-export function OddsBar({ outcomes, className = "h-3" }: { outcomes: ReadonlyArray<PricedOutcome>; className?: string }) {
+export function OddsBar(
+  { outcomes, className = "h-3" }: { outcomes: ReadonlyArray<PricedOutcome>; className?: string }
+) {
   return (
     <div className={`flex gap-[3px] overflow-hidden rounded-full ${className}`} aria-hidden="true">
       {shown(outcomes).map((o) => (
@@ -42,10 +45,23 @@ export function OddsList({ outcomes, whole }: { outcomes: ReadonlyArray<PricedOu
           <span className="size-3 shrink-0 rounded-full" style={{ background: slabColor(o) }} aria-hidden="true" />
           <span className="min-w-0 flex-1">
             {o.cashback === 0
-              ? <>No cashback, you pay <b>{usdCents(o.price)}</b></>
+              ? (
+                <>
+                  No cashback, you pay <b>{usdCents(o.price)}</b>
+                </>
+              )
               : o.free
-              ? <><b>100% off</b>: all of it back</>
-              : <>{whole && o.samePct ? `${o.pct}% back, ` : `${usdCents(o.cashback)} back, `}you pay <b>{usdCents(o.price)}</b></>}
+              ? (
+                <>
+                  <b>100% off</b>: all of it back
+                </>
+              )
+              : (
+                <>
+                  {whole && o.samePct ? `${o.pct}% back, ` : `${usdCents(o.cashback)} back, `}you pay{" "}
+                  <b>{usdCents(o.price)}</b>
+                </>
+              )}
             {o === likely && <span className="ml-2 text-sm text-muted">most likely</span>}
           </span>
           <span className="font-semibold tabular-nums">{o.chanceBps / 100}%</span>

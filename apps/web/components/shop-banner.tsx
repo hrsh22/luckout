@@ -34,8 +34,20 @@ export function ShopBanner() {
           className="relative mx-auto mt-4 flex w-[calc(100%-2rem)] max-w-[1160px] items-center gap-3 rounded-[1.25rem] bg-warn-soft px-5 py-3 text-[15px] font-medium text-warn sm:w-[calc(100%-5rem)]"
         >
           {limit !== undefined
-            ? <><Clock size={18} className="shrink-0" aria-hidden="true" /><span>Daily order limit reached. <span className="whitespace-nowrap">Back at {clock(limit)}</span></span></>
-            : <><PauseCircle size={18} className="shrink-0" aria-hidden="true" />Purchases are paused. Your balance is safe.</>}
+            ? (
+              <>
+                <Clock size={18} className="shrink-0" aria-hidden="true" />
+                <span>
+                  Daily order limit reached. <span className="whitespace-nowrap">Back at {clock(limit)}</span>
+                </span>
+              </>
+            )
+            : (
+              <>
+                <PauseCircle size={18} className="shrink-0" aria-hidden="true" />Purchases are paused. Your balance is
+                safe.
+              </>
+            )}
         </motion.div>
       )}
     </AnimatePresence>
@@ -46,8 +58,13 @@ export function ShopBanner() {
 export function ReopensAt({ at }: { at: number }) {
   const left = useLeft(at)
   return (
-    <div role="status" className="flex h-14 items-center justify-between gap-3 rounded-full bg-warn-soft pr-6 pl-5 font-semibold text-warn">
-      <span className="flex items-center gap-2.5 whitespace-nowrap"><Clock size={20} aria-hidden="true" />Back at {clock(at)}</span>
+    <div
+      role="status"
+      className="flex h-14 items-center justify-between gap-3 rounded-full bg-warn-soft pr-6 pl-5 font-semibold text-warn"
+    >
+      <span className="flex items-center gap-2.5 whitespace-nowrap">
+        <Clock size={20} aria-hidden="true" />Back at {clock(at)}
+      </span>
       <span className="text-sm whitespace-nowrap tabular-nums opacity-75">{left}</span>
     </div>
   )

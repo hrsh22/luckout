@@ -6,10 +6,15 @@ import type { Purchase, PurchasePage } from "@luckout/api"
  * it waits for the float, and once a minute after 15 minutes (stuck). A failed card whose refund is still on its way
  * from our Pay Wallet (ADR-0016) is checked every 30 s, until it lands.
  */
-export const purchasePollMs = (p: Pick<Purchase, "status" | "createdAt" | "refund" | "mode" | "draw"> | undefined, now = Date.now()): number | false =>
+export const purchasePollMs = (
+  p: Pick<Purchase, "status" | "createdAt" | "refund" | "mode" | "draw"> | undefined,
+  now = Date.now()
+): number | false =>
   p?.status === "failed" && p.refund && !p.refund.paidAt
     ? 30_000
-    : !p || (p.status !== "pending" && p.status !== "waiting" && !(p.status === "delivered" && !p.draw && typeof p.mode === "object"))
+    : !p ||
+        (p.status !== "pending" && p.status !== "waiting" &&
+          !(p.status === "delivered" && !p.draw && typeof p.mode === "object"))
     ? false
     : now - new Date(p.createdAt).getTime() > 15 * 60_000
     ? 60_000

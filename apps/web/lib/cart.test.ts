@@ -1,8 +1,26 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { addToCart, type CartCard, type CartLine, cartCount, cartRoom, cartUnits, claimCart, releaseCart, withAdded, withMode, withQuantity } from "./cart.ts"
+import {
+  addToCart,
+  type CartCard,
+  type CartLine,
+  cartCount,
+  cartRoom,
+  cartUnits,
+  claimCart,
+  releaseCart,
+  withAdded,
+  withMode,
+  withQuantity
+} from "./cart.ts"
 
-const swiggy: CartCard = { voucherId: "swiggy-money-india", value: "50", mode: { lucky: 1 }, name: "Swiggy", currency: "INR" }
+const swiggy: CartCard = {
+  voucherId: "swiggy-money-india",
+  value: "50",
+  mode: { lucky: 1 },
+  name: "Swiggy",
+  currency: "INR"
+}
 const amazon: CartCard = { voucherId: "amazon-in", value: "100", mode: "normal", name: "Amazon", currency: "INR" }
 
 test("the same card, amount and mode is one line with a quantity; each copy has its own key", () => {
@@ -13,7 +31,14 @@ test("the same card, amount and mode is one line with a quantity; each copy has 
   assert.equal(lines.length, 2)
   assert.equal(lines[0]!.keys.length, 5)
   assert.equal(new Set(cartUnits(lines).map((u) => u.key)).size, 6, "one key per card")
-  assert.deepEqual(cartUnits(lines).map((u) => u.line.name), ["Swiggy", "Swiggy", "Swiggy", "Swiggy", "Swiggy", "Amazon"])
+  assert.deepEqual(cartUnits(lines).map((u) => u.line.name), [
+    "Swiggy",
+    "Swiggy",
+    "Swiggy",
+    "Swiggy",
+    "Swiggy",
+    "Amazon"
+  ])
   // Another mode is another line.
   assert.equal(withAdded(lines, { ...swiggy, mode: "normal" }, 1).length, 3)
 })
@@ -52,7 +77,11 @@ test("the Cart belongs to one account: another account or a sign-out empties it,
   const store = new Map<string, string>()
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) }
+    value: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k)
+    }
   })
   const count = () => cartCount(JSON.parse(store.get("luckout.cart") ?? "[]"))
   addToCart(swiggy, 2)

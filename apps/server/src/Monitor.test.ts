@@ -12,7 +12,15 @@ import { decodeAccount, encode } from "./Program.ts"
 import { sealWith } from "./Seal.ts"
 import { CHECKOUT_OPEN_STEPS, OPEN_STEPS } from "./Purchases.ts"
 import { Chain, Solana, SolanaUnavailable } from "./Solana.ts"
-import { fakeBitrefill, paidCheckout, sendUsdc, solanaLayer, solanaWorld, type SolanaWorld, usdcWallet } from "./testing.ts"
+import {
+  fakeBitrefill,
+  paidCheckout,
+  sendUsdc,
+  solanaLayer,
+  solanaWorld,
+  type SolanaWorld,
+  usdcWallet
+} from "./testing.ts"
 
 // The Monitor on an in-memory database and the real program on LiteSVM. Its first round runs as soon as its layer is
 // built: seed the database, build it, read the alerts.
@@ -59,13 +67,22 @@ const down = (world: SolanaWorld) => {
   return Chain.of({ ...world.chain, accounts: () => Effect.fail(e), balance: () => Effect.fail(e) })
 }
 
-const monitorWith = (world: SolanaWorld, alerts: Array<string>, chain: Chain["Service"] = world.chain, cosigns?: Array<[string, number]>) =>
+const monitorWith = (
+  world: SolanaWorld,
+  alerts: Array<string>,
+  chain: Chain["Service"] = world.chain,
+  cosigns?: Array<[string, number]>
+) =>
   Monitor.pipe(Layer.provide(Layer.mergeAll(
     cosigns
-      ? Layer.effect(Solana, Effect.map(Solana, (s) => Solana.of({ ...s, cosignsToday: Effect.succeed(cosigns) }))).pipe(Layer.provide(solanaLayer({ ...world, chain })))
+      ? Layer.effect(Solana, Effect.map(Solana, (s) => Solana.of({ ...s, cosignsToday: Effect.succeed(cosigns) })))
+        .pipe(Layer.provide(solanaLayer({ ...world, chain })))
       : solanaLayer({ ...world, chain }),
     Layer.succeed(Bitrefill, fakeBitrefill()),
-    Layer.succeed(Alerts, Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(t)), customer: () => Effect.succeed(true) }))
+    Layer.succeed(
+      Alerts,
+      Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(t)), customer: () => Effect.succeed(true) })
+    )
   )))
 
 const round = (
@@ -91,34 +108,52 @@ const round = (
 const healthy = healthyWorld()
 
 const purchaseAt = (step: string, minutesAgo: number) =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql`WITH co AS (INSERT INTO checkouts (account_id, step) VALUES ('test', 'done') RETURNING id) INSERT INTO purchases (checkout_id, account_id, idempotency_key, voucher_id, voucher_name, package_value, reference_price, step, created_at)
-        VALUES ((SELECT id FROM co), 'alice', ${crypto.randomUUID()}, 'amazon-us', 'Card', '10', 10000000, ${step}, now() - make_interval(mins => ${minutesAgo}))`)
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (
+      sql
+    ) => sql`WITH co AS (INSERT INTO checkouts (account_id, step) VALUES ('test', 'done') RETURNING id) INSERT INTO purchases (checkout_id, account_id, idempotency_key, voucher_id, voucher_name, package_value, reference_price, step, created_at)
+        VALUES ((SELECT id FROM co), 'alice', ${crypto.randomUUID()}, 'amazon-us', 'Card', '10', 10000000, ${step}, now() - make_interval(mins => ${minutesAgo}))`
+  )
 
 test("a purchase unfinished after 15 minutes raises an alert at every open step, `pay` included", async () => {
   for (const step of OPEN_STEPS) {
     const alerts = await round(healthy, purchaseAt(step, 20))
-    assert.ok(alerts.some((a) => a.includes("1 purchase(s) still unfinished after 15 minutes")), `${step}: ${JSON.stringify(alerts)}`)
+    assert.ok(
+      alerts.some((a) => a.includes("1 purchase(s) still unfinished after 15 minutes")),
+      `${step}: ${JSON.stringify(alerts)}`
+    )
   }
   assert.deepEqual(await round(healthy, purchaseAt("pay", 5)), [], "a young one is left alone")
 })
 
 test("Solana being unreachable never hides the purchase alerts", async () => {
-  const alerts = await round(healthy, Effect.all([purchaseAt("pay", 20), purchaseAt("stuck", 1)]), { chain: down(healthy) })
+  const alerts = await round(healthy, Effect.all([purchaseAt("pay", 20), purchaseAt("stuck", 1)]), {
+    chain: down(healthy)
+  })
   assert.ok(alerts.some((a) => a.includes("1 purchase(s) stuck")), JSON.stringify(alerts))
   assert.ok(alerts.some((a) => a.includes("1 purchase(s) still unfinished after 15 minutes")), JSON.stringify(alerts))
 })
 
 test("a Draw still unfinished after 10 minutes raises an alert; a younger one doesn't", async () => {
   const drawing = (minutesAgo: number) =>
-    Effect.flatMap(SqlClient.SqlClient, (sql) => sql`INSERT INTO checkouts (account_id, step, updated_at) VALUES ('alice', 'draw', now() - make_interval(mins => ${minutesAgo}))`)
+    Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) =>
+        sql`INSERT INTO checkouts (account_id, step, updated_at) VALUES ('alice', 'draw', now() - make_interval(mins => ${minutesAgo}))`
+    )
   assert.deepEqual(await round(healthy, drawing(5)), [])
-  assert.deepEqual(await round(healthy, Effect.all([drawing(11), drawing(5)])), ["1 checkout(s) have a Draw still unfinished after 10 minutes"])
+  assert.deepEqual(await round(healthy, Effect.all([drawing(11), drawing(5)])), [
+    "1 checkout(s) have a Draw still unfinished after 10 minutes"
+  ])
 })
 
 test("the reconciler's index covers every open step", async () => {
   const def = await Effect.runPromise(
-    Effect.flatMap(SqlClient.SqlClient, (sql) => sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes WHERE indexname = 'purchases_open'`).pipe(
+    Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes WHERE indexname = 'purchases_open'`
+    ).pipe(
       Effect.map((r) => r[0]!.indexdef),
       Effect.provide(DbMemory)
     )
@@ -128,7 +163,10 @@ test("the reconciler's index covers every open step", async () => {
 
 test("the checkout reconciler's index covers every open checkout step", async () => {
   const def = await Effect.runPromise(
-    Effect.flatMap(SqlClient.SqlClient, (sql) => sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes WHERE indexname = 'checkouts_open'`).pipe(
+    Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes WHERE indexname = 'checkouts_open'`
+    ).pipe(
       Effect.map((r) => r[0]!.indexdef),
       Effect.provide(DbMemory)
     )
@@ -143,15 +181,31 @@ test("the Vault must hold every Balance, the reserve and the Proceeds: drained b
   const alice = world.shopper()
   world.give(alice.usdc, 120n * USDC)
   const p = world.program
-  world.send([
-    p.instruction("deposit_for", { config: p.config, customer: p.customer(alice.wallet.publicKey), source: alice.usdc, vault: p.vault, vault_authority: p.vaultAuthority })
-  ], [])
-  const known = Effect.flatMap(SqlClient.SqlClient, (sql) => sql`INSERT INTO known_accounts (account_id) VALUES (${alice.wallet.publicKey.toBase58()}), ('not-a-wallet')`)
+  world.send(
+    [
+      p.instruction("deposit_for", {
+        config: p.config,
+        customer: p.customer(alice.wallet.publicKey),
+        source: alice.usdc,
+        vault: p.vault,
+        vault_authority: p.vaultAuthority
+      })
+    ],
+    []
+  )
+  const known = Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) =>
+      sql`INSERT INTO known_accounts (account_id) VALUES (${alice.wallet.publicKey.toBase58()}), ('not-a-wallet')`
+  )
   assert.deepEqual(await round(world, known), [], "the reserve's $1,000 and alice's $120, all there")
   setTokens(world, p.vault, 1_100n * USDC)
   const alerts = await round(world, known)
   assert.equal(alerts.length, 1)
-  assert.match(alerts[0]!, /^the Vault holds 1100 USDC, less than the program owes: 1120 \(Balances 120, reserve and Proceeds 1000, open Checkouts 0 less 0 advanced\)\. Pause the program/)
+  assert.match(
+    alerts[0]!,
+    /^the Vault holds 1100 USDC, less than the program owes: 1120 \(Balances 120, reserve and Proceeds 1000, open Checkouts 0 less 0 advanced\)\. Pause the program/
+  )
 })
 
 test("an open Checkout's advance is its own money gone to the Pay Wallet, never a hole in the Vault", async () => {
@@ -161,24 +215,59 @@ test("an open Checkout's advance is its own money gone to the Pay Wallet, never 
   const p = world.program
   const wallet = alice.wallet.publicKey
   const checkout = p.checkout(wallet, 0n)
-  world.send([
-    p.instruction("deposit_for", { config: p.config, customer: p.customer(wallet), source: alice.usdc, vault: p.vault, vault_authority: p.vaultAuthority }),
-    p.instruction("admit", { operator: world.operator.publicKey, payer: world.feePayer.publicKey, config: p.config, customer: p.customer(wallet), checkout }, {
-      number: 0n,
-      cards: [{ reference_price: 50n * USDC, mode: { kind: "Normal" }, max_debit: 50n * USDC, lucky_amount: null }]
-    }),
-    p.instruction("advance", { operator: world.operator.publicKey, config: p.config, checkout, vault: p.vault, vault_authority: p.vaultAuthority, pay_wallet: world.payWalletUsdc }, {
-      amount: 30n * USDC
-    })
-  ], [world.operator])
+  world.send(
+    [
+      p.instruction("deposit_for", {
+        config: p.config,
+        customer: p.customer(wallet),
+        source: alice.usdc,
+        vault: p.vault,
+        vault_authority: p.vaultAuthority
+      }),
+      p.instruction(
+        "admit",
+        {
+          operator: world.operator.publicKey,
+          payer: world.feePayer.publicKey,
+          config: p.config,
+          customer: p.customer(wallet),
+          checkout
+        },
+        {
+          number: 0n,
+          cards: [{ reference_price: 50n * USDC, mode: { kind: "Normal" }, max_debit: 50n * USDC, lucky_amount: null }]
+        }
+      ),
+      p.instruction(
+        "advance",
+        {
+          operator: world.operator.publicKey,
+          config: p.config,
+          checkout,
+          vault: p.vault,
+          vault_authority: p.vaultAuthority,
+          pay_wallet: world.payWalletUsdc
+        },
+        { amount: 30n * USDC }
+      )
+    ],
+    [world.operator]
+  )
   const seed = Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.andThen(
       sql`INSERT INTO known_accounts (account_id) VALUES (${wallet.toBase58()})`,
       sql`INSERT INTO checkouts (account_id, step, address) VALUES (${wallet.toBase58()}, 'pay', ${checkout.toBase58()})`
     ))
-  assert.deepEqual(await round(world, seed), [], "Balances 70, the card's 50 less 30 advanced, and the reserve's 1,000: all there")
+  assert.deepEqual(
+    await round(world, seed),
+    [],
+    "Balances 70, the card's 50 less 30 advanced, and the reserve's 1,000: all there"
+  )
   setTokens(world, p.vault, 1_089n * USDC)
-  assert.match((await round(world, seed))[0]!, /less than the program owes: 1090 \(Balances 70, reserve and Proceeds 1000, open Checkouts 50 less 30 advanced\)/)
+  assert.match(
+    (await round(world, seed))[0]!,
+    /less than the program owes: 1090 \(Balances 70, reserve and Proceeds 1000, open Checkouts 50 less 30 advanced\)/
+  )
 })
 
 test("the fee payer's SOL and the Pay Wallet's float: said when they drop and once a day while they last, not at each restart; recovered, the next drop is said again", async () => {
@@ -191,7 +280,10 @@ test("the fee payer's SOL and the Pay Wallet's float: said when they drop and on
     yield* Layer.build(monitorWith(world, alerts))
     yield* Effect.sleep("300 millis")
   }))
-  const said = () => [alerts.filter((a) => a.startsWith("the fee payer")).length, alerts.filter((a) => a.startsWith("the Pay Wallet's float")).length]
+  const said = () => [
+    alerts.filter((a) => a.startsWith("the fee payer")).length,
+    alerts.filter((a) => a.startsWith("the Pay Wallet's float")).length
+  ]
   const r = await Effect.runPromise(
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
@@ -246,12 +338,18 @@ const refundWorld = () => {
   world.warp(Math.floor(Date.now() / 1000))
   const alerts: Array<string> = []
   const reads = { landed: 0 }
-  const chain = Chain.of({ ...world.chain, landed: (s) => Effect.suspend(() => (reads.landed++, world.chain.landed(s))) })
+  const chain = Chain.of({
+    ...world.chain,
+    landed: (s) => Effect.suspend(() => (reads.landed++, world.chain.landed(s)))
+  })
   const run = <A>(body: Effect.Effect<A, unknown, SqlClient.SqlClient | Solana | Alerts>) =>
     Effect.runPromise(body.pipe(
       Effect.provide(Layer.mergeAll(
         solanaLayer({ ...world, chain }),
-        Layer.succeed(Alerts, Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(t)), customer: () => Effect.succeed(true) })),
+        Layer.succeed(
+          Alerts,
+          Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(t)), customer: () => Effect.succeed(true) })
+        ),
         DbMemory
       ))
     ))
@@ -259,17 +357,27 @@ const refundWorld = () => {
 }
 
 const claimOf = (id: string) =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql<{ claimed_tx: string | null; claimed_by: string | null; claimed_from: string | null }>`SELECT claimed_tx, claimed_by, claimed_from FROM checkouts WHERE id = ${id}`).pipe(
-      Effect.map((r) => r[0]!)
-    )
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) =>
+      sql<
+        { claimed_tx: string | null; claimed_by: string | null; claimed_from: string | null }
+      >`SELECT claimed_tx, claimed_by, claimed_from FROM checkouts WHERE id = ${id}`
+  ).pipe(
+    Effect.map((r) => r[0]!)
+  )
 
 test("Bitrefill's refund from the address we paid is found and said once; an owner's top-up of another amount isn't taken, and nothing is read twice", async () => {
   const { world, alerts, reads, run } = refundWorld()
   const bitrefill = usdcWallet(world)
   const owner = usdcWallet(world, 100n * USDC)
   const r = await run(Effect.gen(function*() {
-    const co = yield* paidCheckout(world, { invoice: "inv-1", payTo: bitrefill, amount: 10n * USDC, cards: [["failed", 10n * USDC]] })
+    const co = yield* paidCheckout(world, {
+      invoice: "inv-1",
+      payTo: bitrefill,
+      amount: 10n * USDC,
+      cards: [["failed", 10n * USDC]]
+    })
     sendUsdc(world, owner, world.payWalletUsdc, 25n * USDC)
     yield* refundWatch
     const afterTopUp = yield* claimOf(co.id)
@@ -284,7 +392,11 @@ test("Bitrefill's refund from the address we paid is found and said once; an own
   assert.equal(r.afterTopUp.claimed_tx, null, "$25 from the owner isn't the $10 Bitrefill owes")
   assert.equal(r.firstReads, 1, "only what came after our payment: the top-up")
   assert.equal(r.rereads, 0, "the next pass starts where the last stopped")
-  assert.deepEqual(r.found, { claimed_tx: r.refund, claimed_by: "server", claimed_from: bitrefill.key.publicKey.toBase58() })
+  assert.deepEqual(r.found, {
+    claimed_tx: r.refund,
+    claimed_by: "server",
+    claimed_from: bitrefill.key.publicKey.toBase58()
+  })
   assert.deepEqual(alerts, [
     `Bitrefill's refund for invoice inv-1 (checkout ${r.co.id}) reached the Pay Wallet: $10.00 from the address we paid, in ${r.refund}. Recorded; nothing to do.`
   ])
@@ -296,33 +408,69 @@ test("the Vault's repayment to the Pay Wallet is never taken for a refund, even 
   world.give(alice.usdc, 50n * USDC)
   const wallet = alice.wallet.publicKey
   const r = await run(Effect.gen(function*() {
-    const co = yield* paidCheckout(world, { invoice: "inv-2", payTo: usdcWallet(world), amount: 10n * USDC, cards: [["failed", 10n * USDC]] })
+    const co = yield* paidCheckout(world, {
+      invoice: "inv-2",
+      payTo: usdcWallet(world),
+      amount: 10n * USDC,
+      cards: [["failed", 10n * USDC]]
+    })
     // Another checkout's $10 card delivered: `settle` repays the Pay Wallet $10 from the Vault, signed by the operator.
     const s = yield* Solana
     const p = s.program
     const checkout = p.checkout(wallet, 0n)
     const none = () => Effect.void
-    yield* s.send([p.instruction("deposit_for", { config: p.config, customer: p.customer(wallet), source: alice.usdc, vault: p.vault, vault_authority: p.vaultAuthority })], [], none)
-    yield* s.send([
-      p.instruction("admit", { operator: s.operator, payer: s.feePayer, config: p.config, customer: p.customer(wallet), checkout }, {
-        number: 0n,
-        cards: [{ reference_price: 10n * USDC, mode: { kind: "Normal" }, max_debit: 2n ** 64n - 1n, lucky_amount: null }]
-      })
-    ], ["operator"], none)
-    const before = world.tokens(world.payWalletUsdc)
-    yield* s.send([
-      p.instruction("settle", {
-        operator: s.operator,
-        payer: s.feePayer,
+    yield* s.send(
+      [p.instruction("deposit_for", {
         config: p.config,
         customer: p.customer(wallet),
-        checkout,
+        source: alice.usdc,
         vault: p.vault,
-        vault_authority: p.vaultAuthority,
-        pay_wallet: world.payWalletUsdc,
-        checkout_payer: s.feePayer
-      }, { delivered: Buffer.from([0]), failed: Buffer.alloc(0) })
-    ], ["operator"], none)
+        vault_authority: p.vaultAuthority
+      })],
+      [],
+      none
+    )
+    yield* s.send(
+      [
+        p.instruction(
+          "admit",
+          { operator: s.operator, payer: s.feePayer, config: p.config, customer: p.customer(wallet), checkout },
+          {
+            number: 0n,
+            cards: [{
+              reference_price: 10n * USDC,
+              mode: { kind: "Normal" },
+              max_debit: 2n ** 64n - 1n,
+              lucky_amount: null
+            }]
+          }
+        )
+      ],
+      ["operator"],
+      none
+    )
+    const before = world.tokens(world.payWalletUsdc)
+    yield* s.send(
+      [
+        p.instruction(
+          "settle",
+          {
+            operator: s.operator,
+            payer: s.feePayer,
+            config: p.config,
+            customer: p.customer(wallet),
+            checkout,
+            vault: p.vault,
+            vault_authority: p.vaultAuthority,
+            pay_wallet: world.payWalletUsdc,
+            checkout_payer: s.feePayer
+          },
+          { delivered: Buffer.from([0]), failed: Buffer.alloc(0) }
+        )
+      ],
+      ["operator"],
+      none
+    )
     const repaid = world.tokens(world.payWalletUsdc) - before
     yield* refundWatch
     return { repaid, claim: yield* claimOf(co.id) }
@@ -337,8 +485,20 @@ test("two failed invoices of the same amount each take their own refund: the one
   const [bitA, bitB] = [usdcWallet(world), usdcWallet(world)]
   const exchange = usdcWallet(world, 100n * USDC)
   const r = await run(Effect.gen(function*() {
-    const a = yield* paidCheckout(world, { invoice: "inv-a", payTo: bitA, amount: 20n * USDC, cards: [["failed", 10n * USDC], ["settled", 10n * USDC]], hoursAgo: 3 })
-    const b = yield* paidCheckout(world, { invoice: "inv-b", payTo: bitB, amount: 10n * USDC, cards: [["failed", 10n * USDC]], hoursAgo: 2 })
+    const a = yield* paidCheckout(world, {
+      invoice: "inv-a",
+      payTo: bitA,
+      amount: 20n * USDC,
+      cards: [["failed", 10n * USDC], ["settled", 10n * USDC]],
+      hoursAgo: 3
+    })
+    const b = yield* paidCheckout(world, {
+      invoice: "inv-b",
+      payTo: bitB,
+      amount: 10n * USDC,
+      cards: [["failed", 10n * USDC]],
+      hoursAgo: 2
+    })
     // B's refund comes first, from B's address: it's B's, though A is older. Then $10 from an exchange: the oldest's.
     const toB = sendUsdc(world, bitB, world.payWalletUsdc, 10n * USDC)
     world.warp(1)
@@ -347,7 +507,11 @@ test("two failed invoices of the same amount each take their own refund: the one
     return { a, b, toA, toB, claimA: yield* claimOf(a.id), claimB: yield* claimOf(b.id) }
   }))
   assert.deepEqual(r.claimB, { claimed_tx: r.toB, claimed_by: "server", claimed_from: bitB.key.publicKey.toBase58() })
-  assert.deepEqual(r.claimA, { claimed_tx: r.toA, claimed_by: "server", claimed_from: exchange.key.publicKey.toBase58() }, "A owes $10: its failed card, of a $20 invoice")
+  assert.deepEqual(r.claimA, {
+    claimed_tx: r.toA,
+    claimed_by: "server",
+    claimed_from: exchange.key.publicKey.toBase58()
+  }, "A owes $10: its failed card, of a $20 invoice")
   assert.equal(alerts.length, 2)
   assert.match(alerts[0]!, /^Bitrefill's refund for invoice inv-b .* from the address we paid/)
   assert.equal(
@@ -362,8 +526,19 @@ test("a refund that lands before its card is known to have failed is still match
   const r = await run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     // A's refund is owed, so the watch runs; B's card hasn't been seen to fail yet when B's refund lands.
-    yield* paidCheckout(world, { invoice: "inv-a", payTo: bitA, amount: 30n * USDC, cards: [["failed", 30n * USDC]], hoursAgo: 2 })
-    const b = yield* paidCheckout(world, { invoice: "inv-b", payTo: bitB, amount: 12n * USDC, cards: [["fail", 12n * USDC]] })
+    yield* paidCheckout(world, {
+      invoice: "inv-a",
+      payTo: bitA,
+      amount: 30n * USDC,
+      cards: [["failed", 30n * USDC]],
+      hoursAgo: 2
+    })
+    const b = yield* paidCheckout(world, {
+      invoice: "inv-b",
+      payTo: bitB,
+      amount: 12n * USDC,
+      cards: [["fail", 12n * USDC]]
+    })
     const toB = sendUsdc(world, bitB, world.payWalletUsdc, 12n * USDC)
     yield* refundWatch
     const early = yield* claimOf(b.id)
@@ -379,8 +554,20 @@ test("a refund still missing 3 days after we paid is said once, with what to ask
   const { world, alerts, run } = refundWorld()
   const r = await run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
-    const late = yield* paidCheckout(world, { invoice: "inv-late", payTo: usdcWallet(world), amount: 15n * USDC, cards: [["failed", 15n * USDC]], hoursAgo: 73 })
-    yield* paidCheckout(world, { invoice: "inv-young", payTo: usdcWallet(world), amount: 15n * USDC, cards: [["failed", 15n * USDC]], hoursAgo: 71 })
+    const late = yield* paidCheckout(world, {
+      invoice: "inv-late",
+      payTo: usdcWallet(world),
+      amount: 15n * USDC,
+      cards: [["failed", 15n * USDC]],
+      hoursAgo: 73
+    })
+    yield* paidCheckout(world, {
+      invoice: "inv-young",
+      payTo: usdcWallet(world),
+      amount: 15n * USDC,
+      cards: [["failed", 15n * USDC]],
+      hoursAgo: 71
+    })
     yield* refundReminders
     yield* refundReminders
     const once = alerts.length
@@ -402,57 +589,91 @@ test("a refund still missing 3 days after we paid is said once, with what to ask
 // Purchases keeps it.
 const KEY = "22".repeat(32)
 /** Bitrefill answers each invoice with `word` for its one failed order; `reads` counts what it was asked. */
-const saying = (word: () => boolean | "down", reads: Array<string>) =>
-  <A, E, R>(body: Effect.Effect<A, E, R>) =>
-    body.pipe(
-      Effect.provide(Layer.succeed(Bitrefill, fakeBitrefill({
+const saying = (word: () => boolean | "down", reads: Array<string>) => <A, E, R>(body: Effect.Effect<A, E, R>) =>
+  body.pipe(
+    Effect.provide(Layer.succeed(
+      Bitrefill,
+      fakeBitrefill({
         invoice: (id, token) =>
           Effect.suspend(() => {
             reads.push(`${id}:${token}`)
             const w = word()
             return w === "down"
               ? Effect.die("Bitrefill is down")
-              : Effect.succeed<InvoiceFacts>({ status: "complete", orders: [{ status: "failed", refunded: w }], recipients: ["alice@example.com"] })
+              : Effect.succeed<InvoiceFacts>({
+                status: "complete",
+                orders: [{ status: "failed", refunded: w }],
+                recipients: ["alice@example.com"]
+              })
           })
-      }))),
-      Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: { REDEMPTION_KEY: KEY } })))
-    )
+      })
+    )),
+    Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: { REDEMPTION_KEY: KEY } })))
+  )
 const withToken = (id: string) =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) => sql`UPDATE checkouts SET invoice_token = ${sealWith(Buffer.from(KEY, "hex"), `invoice:${id}`, `token-${id.slice(0, 4)}`)} WHERE id = ${id}`)
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) =>
+      sql`UPDATE checkouts SET invoice_token = ${
+        sealWith(Buffer.from(KEY, "hex"), `invoice:${id}`, `token-${id.slice(0, 4)}`)
+      } WHERE id = ${id}`
+  )
 
 test("once Bitrefill says it refunded an invoice, a refund a little short of what it owes is taken, its shortfall recorded and said; not before, nor far short", async () => {
   const { world, alerts, run } = refundWorld()
   const bitrefill = usdcWallet(world, 10n * USDC)
   const reads: Array<string> = []
   let refunded: boolean | "down" = false
-  const r = await run(saying(() => refunded, reads)(Effect.gen(function*() {
-    const sql = yield* SqlClient.SqlClient
-    const co = yield* paidCheckout(world, { invoice: "inv-s", payTo: bitrefill, amount: 10n * USDC, cards: [["failed", 10n * USDC]] })
-    yield* withToken(co.id)
-    const row = () => sql<{ bitrefill: InvoiceFacts; refunded: boolean; claimed_tx: string | null; refund_short: string | null }>`
-      SELECT bitrefill, bitrefill_refunded_at IS NOT NULL AS refunded, claimed_tx, refund_short::text FROM checkouts WHERE id = ${co.id}`.pipe(Effect.map((r) => r[0]!))
-    // $7.99 then $9.50 land while Bitrefill still says no: neither is the $10 owed. Once it says yes, $7.99 is still too
-    // far short (under 80%), and $9.50 is taken.
-    sendUsdc(world, bitrefill, world.payWalletUsdc, 7_990_000n)
-    world.warp(1)
-    // The owner tops the float up with $9: within 80% of what's owed, but a transfer the owner signed is never a refund.
-    sendUsdc(world, { key: world.owner, usdc: world.tokenAccount(world.owner.publicKey, 9n * USDC) }, world.payWalletUsdc, 9n * USDC)
-    world.warp(1)
-    sendUsdc(world, bitrefill, world.payWalletUsdc, 9_500_000n)
-    yield* invoiceWord
-    yield* refundWatch
-    const before = yield* row()
-    refunded = "down"
-    yield* invoiceWord
-    refunded = true
-    yield* invoiceWord
-    yield* refundWatch
-    return { co, before, after: yield* row() }
-  })))
+  const r = await run(
+    saying(() => refunded, reads)(Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const co = yield* paidCheckout(world, {
+        invoice: "inv-s",
+        payTo: bitrefill,
+        amount: 10n * USDC,
+        cards: [["failed", 10n * USDC]]
+      })
+      yield* withToken(co.id)
+      const row = () =>
+        sql<{ bitrefill: InvoiceFacts; refunded: boolean; claimed_tx: string | null; refund_short: string | null }>`
+      SELECT bitrefill, bitrefill_refunded_at IS NOT NULL AS refunded, claimed_tx, refund_short::text FROM checkouts WHERE id = ${co.id}`
+          .pipe(Effect.map((r) => r[0]!))
+      // $7.99 then $9.50 land while Bitrefill still says no: neither is the $10 owed. Once it says yes, $7.99 is still too
+      // far short (under 80%), and $9.50 is taken.
+      sendUsdc(world, bitrefill, world.payWalletUsdc, 7_990_000n)
+      world.warp(1)
+      // The owner tops the float up with $9: within 80% of what's owed, but a transfer the owner signed is never a refund.
+      sendUsdc(
+        world,
+        { key: world.owner, usdc: world.tokenAccount(world.owner.publicKey, 9n * USDC) },
+        world.payWalletUsdc,
+        9n * USDC
+      )
+      world.warp(1)
+      sendUsdc(world, bitrefill, world.payWalletUsdc, 9_500_000n)
+      yield* invoiceWord
+      yield* refundWatch
+      const before = yield* row()
+      refunded = "down"
+      yield* invoiceWord
+      refunded = true
+      yield* invoiceWord
+      yield* refundWatch
+      return { co, before, after: yield* row() }
+    }))
+  )
   assert.equal(r.before.claimed_tx, null)
   assert.equal(r.before.refunded, false)
-  assert.deepEqual(r.before.bitrefill, { status: "complete", orders: [{ status: "failed", refunded: false }] }, "kept, without the recipients")
-  assert.deepEqual(reads, Array(3).fill(`inv-s:token-${r.co.id.slice(0, 4)}`), "read with its own token on each pass, one it couldn't read logged")
+  assert.deepEqual(
+    r.before.bitrefill,
+    { status: "complete", orders: [{ status: "failed", refunded: false }] },
+    "kept, without the recipients"
+  )
+  assert.deepEqual(
+    reads,
+    Array(3).fill(`inv-s:token-${r.co.id.slice(0, 4)}`),
+    "read with its own token on each pass, one it couldn't read logged"
+  )
   assert.equal(r.after.refunded, true)
   assert.equal(r.after.refund_short, "500000", "the $9.50 from Bitrefill, not the owner's $9")
   assert.ok(r.after.claimed_tx)
@@ -466,7 +687,13 @@ test("a day after Bitrefill said it refunded with nothing matching here, the adm
   const { world, alerts, run } = refundWorld()
   const r = await run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
-    const co = yield* paidCheckout(world, { invoice: "inv-e", payTo: usdcWallet(world), amount: 12n * USDC, cards: [["failed", 12n * USDC]], hoursAgo: 30 })
+    const co = yield* paidCheckout(world, {
+      invoice: "inv-e",
+      payTo: usdcWallet(world),
+      amount: 12n * USDC,
+      cards: [["failed", 12n * USDC]],
+      hoursAgo: 30
+    })
     yield* sql`UPDATE checkouts SET bitrefill_refunded_at = now() - interval '23 hours' WHERE id = ${co.id}`
     yield* refundReminders
     const early = alerts.length

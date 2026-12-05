@@ -7,7 +7,8 @@ export type Shelf = "unused" | "used" | "all"
  * Still to use: delivered and not marked used, or on its way. A refunded or unbought purchase was never a card to use,
  * so only All shows it; a used card is always a delivered one (the server marks no other).
  */
-const toUse = (p: Purchase) => !p.usedAt && (p.status === "delivered" || p.status === "pending" || p.status === "waiting")
+const toUse = (p: Purchase) =>
+  !p.usedAt && (p.status === "delivered" || p.status === "pending" || p.status === "waiting")
 
 export const onShelf = (p: Purchase, shelf: Shelf) => shelf === "all" || (shelf === "used" ? !!p.usedAt : toUse(p))
 

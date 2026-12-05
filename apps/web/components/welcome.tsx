@@ -47,7 +47,9 @@ export function Welcome({ onDone }: { onDone: () => void }) {
     setDir(s > step ? 1 : -1)
     setStep(s)
     // Back up to the steps only when they've scrolled out of sight; never down, or on a phone the menu slides under the header.
-    if (top.current && top.current.getBoundingClientRect().top < 0) top.current.scrollIntoView({ behavior: "smooth", block: "start" })
+    if (top.current && top.current.getBoundingClientRect().top < 0) {
+      top.current.scrollIntoView({ behavior: "smooth", block: "start" })
+    }
   }
 
   // Seen once is enough: leaving partway is skipping, and Welcome won't come back.
@@ -75,14 +77,25 @@ export function Welcome({ onDone }: { onDone: () => void }) {
   return (
     <div ref={top} className="mx-auto flex w-full max-w-[760px] scroll-mt-28 flex-col gap-6">
       <ol className={`grid gap-2 ${askEmail ? "grid-cols-5" : "grid-cols-4"}`} aria-label="Welcome steps">
-        {STEPS.map((label, i) => i === EMAIL && !askEmail ? null : (
-          <li key={label} className="flex flex-col gap-2" aria-current={i === step ? "step" : undefined}>
-            <span className="h-1.5 overflow-hidden rounded-full bg-white">
-              <motion.span className="block h-full rounded-full bg-ink" initial={false} animate={{ width: i <= step ? "100%" : "0%" }} transition={{ type: "spring", stiffness: 200, damping: 30 }} />
-            </span>
-            <span className={`hidden text-sm font-semibold sm:block ${i <= step ? "text-ink" : "text-muted"}`}>{label}</span>
-          </li>
-        ))}
+        {STEPS.map((label, i) =>
+          i === EMAIL && !askEmail ?
+            null :
+            (
+              <li key={label} className="flex flex-col gap-2" aria-current={i === step ? "step" : undefined}>
+                <span className="h-1.5 overflow-hidden rounded-full bg-white">
+                  <motion.span
+                    className="block h-full rounded-full bg-ink"
+                    initial={false}
+                    animate={{ width: i <= step ? "100%" : "0%" }}
+                    transition={{ type: "spring", stiffness: 200, damping: 30 }}
+                  />
+                </span>
+                <span className={`hidden text-sm font-semibold sm:block ${i <= step ? "text-ink" : "text-muted"}`}>
+                  {label}
+                </span>
+              </li>
+            )
+        )}
       </ol>
 
       <AnimatePresence mode="wait" custom={dir} initial={false}>
@@ -115,7 +128,11 @@ export function Welcome({ onDone }: { onDone: () => void }) {
 
           {step === EMAIL && (
             <>
-              <button type="button" onClick={() => go(1)} className="-mb-2 inline-flex items-center gap-1.5 self-start text-sm font-semibold text-muted hover:text-ink">
+              <button
+                type="button"
+                onClick={() => go(1)}
+                className="-mb-2 inline-flex items-center gap-1.5 self-start text-sm font-semibold text-muted hover:text-ink"
+              >
                 <ArrowLeft size={16} aria-hidden="true" />Back to modes
               </button>
               <Heading title="An email for your cards" body="Bitrefill needs one for each card." />
@@ -129,8 +146,13 @@ export function Welcome({ onDone }: { onDone: () => void }) {
 
           {step === 3 && (
             <>
-              <button type="button" onClick={() => go(askEmail ? EMAIL : 1)} className="-mb-2 inline-flex items-center gap-1.5 self-start text-sm font-semibold text-muted hover:text-ink">
-                <ArrowLeft size={16} aria-hidden="true" />{askEmail ? "Back to email" : "Back to modes"}
+              <button
+                type="button"
+                onClick={() => go(askEmail ? EMAIL : 1)}
+                className="-mb-2 inline-flex items-center gap-1.5 self-start text-sm font-semibold text-muted hover:text-ink"
+              >
+                <ArrowLeft size={16} aria-hidden="true" />
+                {askEmail ? "Back to email" : "Back to modes"}
               </button>
               <Heading title="Add funds" body="Withdraw what you don't spend, any time." />
               <div className="card p-5 sm:p-6">
@@ -144,17 +166,33 @@ export function Welcome({ onDone }: { onDone: () => void }) {
               <Heading title="You're all set." body="Change any of this in Settings." />
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="card flex flex-col gap-2 p-6">
-                  <span className="flex items-center gap-2 text-sm text-muted"><Avatar id={accountId} size={20} />{shortAccount(accountId)}</span>
-                  <span className="font-display text-4xl font-extrabold"><Money micro={account?.balance ?? 0} down /></span>
+                  <span className="flex items-center gap-2 text-sm text-muted">
+                    <Avatar id={accountId} size={20} />
+                    {shortAccount(accountId)}
+                  </span>
+                  <span className="font-display text-4xl font-extrabold">
+                    <Money micro={account?.balance ?? 0} down />
+                  </span>
                   <span className="text-sm text-muted">
-                    {coming > 0 ? <>in your balance, and <Money micro={coming} /> on its way</> : account ? "in your balance" : "No funds yet"}
+                    {coming > 0
+                      ? (
+                        <>
+                          in your balance, and <Money micro={coming} /> on its way
+                        </>
+                      )
+                      : account
+                      ? "in your balance"
+                      : "No funds yet"}
                   </span>
                 </div>
                 <ModeTile mode={account?.default_mode ?? pendingMode(accountId) ?? mode} saved={!!account} />
                 <div className="card flex flex-col gap-2 p-6">
                   <span className="text-sm text-muted">Spending limits</span>
                   <span className="font-display text-xl leading-tight font-extrabold">
-                    {limitsText(account?.per_purchase_limit ?? DEFAULT_LIMITS.perPurchase, account?.daily_limit ?? DEFAULT_LIMITS.daily)}
+                    {limitsText(
+                      account?.per_purchase_limit ?? DEFAULT_LIMITS.perPurchase,
+                      account?.daily_limit ?? DEFAULT_LIMITS.daily
+                    )}
                   </span>
                   <span className="text-sm text-muted">Enforced on Solana</span>
                 </div>
@@ -186,7 +224,10 @@ function ModeTile({ mode, saved }: { mode: Mode; saved: boolean }) {
   return (
     <div className="flex flex-col gap-2 rounded-[1.75rem] p-6" style={{ background: p.tile, color: p.ink }}>
       <span className="text-sm opacity-75">Default mode</span>
-      <span className="font-display flex items-center gap-2 text-4xl font-extrabold">{modeName(mode)}{saved && <Check size={26} strokeWidth={3} />}</span>
+      <span className="font-display flex items-center gap-2 text-4xl font-extrabold">
+        {modeName(mode)}
+        {saved && <Check size={26} strokeWidth={3} />}
+      </span>
       <span className="text-sm opacity-75">{saved ? "Saved" : "Saved when you set up deposits"}</span>
     </div>
   )

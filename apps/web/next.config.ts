@@ -13,7 +13,9 @@ if (process.env.VERCEL_ENV === "production" && !process.env.NEXT_PUBLIC_API_URL)
 // A build for one cluster must never point at another's API: off mainnet, never production's (api.luckout.wtf).
 // Staging and production are both on mainnet, each with its own program, API and Privy app (ADR-0015).
 const cluster = process.env.NEXT_PUBLIC_SOLANA_CLUSTER ?? "devnet"
-if (!["localnet", "devnet", "mainnet"].includes(cluster)) throw new Error(`NEXT_PUBLIC_SOLANA_CLUSTER=${cluster} is none of localnet, devnet, mainnet`)
+if (!["localnet", "devnet", "mainnet"].includes(cluster)) {
+  throw new Error(`NEXT_PUBLIC_SOLANA_CLUSTER=${cluster} is none of localnet, devnet, mainnet`)
+}
 if (cluster !== "mainnet" && URL.parse(process.env.NEXT_PUBLIC_API_URL ?? "")?.hostname === "api.luckout.wtf") {
   throw new Error(`NEXT_PUBLIC_SOLANA_CLUSTER=${cluster}, but NEXT_PUBLIC_API_URL is production's`)
 }
@@ -29,23 +31,25 @@ const csp = ["frame-ancestors 'none'", "base-uri 'self'", "object-src 'none'", "
 // The docs (content/docs) are MDX. Turbopack takes plugins by name only.
 const withMDX = createMDX({ options: { remarkPlugins: ["remark-gfm"], rehypePlugins: ["rehype-slug"] } })
 
-export default withMDX({
-  // No AGENTS.md written into the app by `next dev`.
-  agentRules: false,
-  transpilePackages: ["@luckout/api"],
-  // No "X-Powered-By: Next.js": it tells a stranger which framework advisories to try.
-  poweredByHeader: false,
-  async headers() {
-    return [{
-      source: "/:path*",
-      headers: [
-        { key: "Content-Security-Policy", value: csp },
-        { key: "X-Frame-Options", value: "DENY" },
-        { key: "X-Content-Type-Options", value: "nosniff" },
-        { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-        { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
-        { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" }
-      ]
-    }]
-  }
-} satisfies NextConfig)
+export default withMDX(
+  {
+    // No AGENTS.md written into the app by `next dev`.
+    agentRules: false,
+    transpilePackages: ["@luckout/api"],
+    // No "X-Powered-By: Next.js": it tells a stranger which framework advisories to try.
+    poweredByHeader: false,
+    async headers() {
+      return [{
+        source: "/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: csp },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" }
+        ]
+      }]
+    }
+  } satisfies NextConfig
+)

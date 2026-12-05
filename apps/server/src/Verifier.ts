@@ -15,7 +15,10 @@ export class VerifierRefused extends Data.TaggedError("VerifierRefused")<{ reado
 export class VerifierUnavailable extends Data.TaggedError("VerifierUnavailable")<{ readonly message: string }> {}
 
 /** The Bitrefill invoice a Checkout's money paid, which the verifier reads for itself: its id and access token. */
-export interface Invoice { readonly id: string; readonly token: string }
+export interface Invoice {
+  readonly id: string
+  readonly token: string
+}
 
 /** Each ask gets this long; the verifier's own reads (Bitrefill, the RPC) take about a second. */
 const TRY = "15 seconds"
@@ -34,7 +37,9 @@ export class Verifier extends Context.Service<Verifier, {
       const ask = (transaction: string, invoice: Invoice) =>
         Effect.gen(function*() {
           if (Option.isNone(url) || Option.isNone(token)) {
-            return yield* new VerifierUnavailable({ message: "the program has a verifier, but VERIFIER_URL or VERIFIER_TOKEN isn't set" })
+            return yield* new VerifierUnavailable({
+              message: "the program has a verifier, but VERIFIER_URL or VERIFIER_TOKEN isn't set"
+            })
           }
           const res = yield* Effect.tryPromise({
             try: (signal) =>
@@ -44,12 +49,22 @@ export class Verifier extends Context.Service<Verifier, {
                 body: JSON.stringify({ transaction, invoice }),
                 signal
               }),
-            catch: (e) => new VerifierUnavailable({ message: `the verifier didn't answer: ${e instanceof Error ? e.name : e}` })
-          }).pipe(Effect.timeoutOrElse({ duration: TRY, orElse: () => Effect.fail(new VerifierUnavailable({ message: "the verifier didn't answer in time" })) }))
-          const body: { signature?: string; refused?: string; error?: string } = yield* Effect.promise(() => res.json().catch(() => ({})))
+            catch: (e) =>
+              new VerifierUnavailable({ message: `the verifier didn't answer: ${e instanceof Error ? e.name : e}` })
+          }).pipe(
+            Effect.timeoutOrElse({
+              duration: TRY,
+              orElse: () => Effect.fail(new VerifierUnavailable({ message: "the verifier didn't answer in time" }))
+            })
+          )
+          const body: { signature?: string; refused?: string; error?: string } = yield* Effect.promise(() =>
+            res.json().catch(() => ({}))
+          )
           if (res.status === 422 && body.refused) return yield* new VerifierRefused({ reason: body.refused })
           if (res.status !== 200 || !body.signature) {
-            return yield* new VerifierUnavailable({ message: `the verifier answered HTTP ${res.status}${body.error ? `: ${body.error}` : ""}` })
+            return yield* new VerifierUnavailable({
+              message: `the verifier answered HTTP ${res.status}${body.error ? `: ${body.error}` : ""}`
+            })
           }
           return base58.decode(body.signature)
         })
@@ -58,9 +73,17 @@ export class Verifier extends Context.Service<Verifier, {
         cosigner: (key, invoice) => (transaction) =>
           Effect.gen(function*() {
             // Only a guest-checkout invoice can be read back (ADR-0012); the verifier signs nothing it can't check.
-            if (!invoice) return yield* new VerifierRefused({ reason: "this checkout has no Bitrefill invoice the verifier can read" })
+            if (!invoice) {
+              return yield* new VerifierRefused({
+                reason: "this checkout has no Bitrefill invoice the verifier can read"
+              })
+            }
             const signature = yield* ask(transaction, invoice).pipe(
-              Effect.retry({ times: 2, schedule: Schedule.exponential("500 millis"), while: (e) => e._tag === "VerifierUnavailable" })
+              Effect.retry({
+                times: 2,
+                schedule: Schedule.exponential("500 millis"),
+                while: (e) => e._tag === "VerifierUnavailable"
+              })
             )
             const message = Transaction.from(Buffer.from(transaction, "base64")).serializeMessage()
             if (signature.length !== 64 || !signedBy(key, message, signature)) {

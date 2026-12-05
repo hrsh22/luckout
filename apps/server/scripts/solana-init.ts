@@ -8,17 +8,29 @@
 // Without --send it only simulates, including an initialize with a token that isn't USDC, which a mainnet build
 // must refuse. GUARDIAN names the key that can only pause (`solana-pause.ts`), here or on a program already set up.
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token"
-import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js"
+import {
+  ComputeBudgetProgram,
+  Connection,
+  Keypair,
+  PublicKey,
+  Transaction,
+  type TransactionInstruction
+} from "@solana/web3.js"
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { decodeAccount, programAt, type Config } from "../src/Program.ts"
 import { sendAndWait } from "./send.ts"
 
-const need = (k: string) => process.env[k] || (() => { throw new Error(`set ${k}`) })()
+const need = (k: string) =>
+  process.env[k] || (() => {
+    throw new Error(`set ${k}`)
+  })()
 const USDC = new PublicKey(process.env.USDC_MINT || "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v")
 const conn = new Connection(need("RPC_URL"), "confirmed")
 const program = programAt(new PublicKey(need("PROGRAM_ID")))
-const owner = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(need("OWNER_KEY").replace(/^~/, homedir()), "utf8"))))
+const owner = Keypair.fromSecretKey(
+  Uint8Array.from(JSON.parse(readFileSync(need("OWNER_KEY").replace(/^~/, homedir()), "utf8")))
+)
 const operator = new PublicKey(need("OPERATOR"))
 const payWallet = new PublicKey(need("PAY_WALLET"))
 const guardian = process.env.GUARDIAN ? new PublicKey(process.env.GUARDIAN) : undefined
@@ -27,17 +39,27 @@ const send = process.argv.includes("--send")
 const price = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: Number(process.env.MICROLAMPORTS ?? 20_000) })
 
 const initialize = (mint: PublicKey) =>
-  program.instruction("initialize", {
-    owner: owner.publicKey,
-    config: program.config,
-    vault_authority: program.vaultAuthority,
-    vault: program.vault,
-    usdc_mint: mint,
-    pay_wallet: getAssociatedTokenAddressSync(mint, payWallet),
-    program: program.id,
-    program_data: program.programData
-  }, { operator })
-const openPayWallet = (mint: PublicKey) => createAssociatedTokenAccountIdempotentInstruction(owner.publicKey, getAssociatedTokenAddressSync(mint, payWallet), payWallet, mint)
+  program.instruction(
+    "initialize",
+    {
+      owner: owner.publicKey,
+      config: program.config,
+      vault_authority: program.vaultAuthority,
+      vault: program.vault,
+      usdc_mint: mint,
+      pay_wallet: getAssociatedTokenAddressSync(mint, payWallet),
+      program: program.id,
+      program_data: program.programData
+    },
+    { operator }
+  )
+const openPayWallet = (mint: PublicKey) =>
+  createAssociatedTokenAccountIdempotentInstruction(
+    owner.publicKey,
+    getAssociatedTokenAddressSync(mint, payWallet),
+    payWallet,
+    mint
+  )
 
 const simulate = async (ixs: Array<TransactionInstruction>) => {
   const tx = new Transaction().add(price, ...ixs)
@@ -45,7 +67,9 @@ const simulate = async (ixs: Array<TransactionInstruction>) => {
   tx.recentBlockhash = (await conn.getLatestBlockhash()).blockhash
   tx.sign(owner)
   const r = await conn.simulateTransaction(tx)
-  return r.value.err ? `refused: ${(r.value.logs ?? []).find((l) => /Error Message|failed/.test(l)) ?? JSON.stringify(r.value.err)}` : "ok"
+  return r.value.err
+    ? `refused: ${(r.value.logs ?? []).find((l) => /Error Message|failed/.test(l)) ?? JSON.stringify(r.value.err)}`
+    : "ok"
 }
 
 const info = await conn.getAccountInfo(program.id)
@@ -53,7 +77,9 @@ if (!info?.executable) throw new Error(`no program at ${program.id.toBase58()}: 
 const pd = await conn.getAccountInfo(program.programData)
 const authority = pd && pd.data[12] === 1 ? new PublicKey(pd.data.subarray(13, 45)) : undefined
 console.log(`program ${program.id.toBase58()}, upgrade authority ${authority?.toBase58() ?? "none"}`)
-if (!authority?.equals(owner.publicKey)) throw new Error(`OWNER_KEY is ${owner.publicKey.toBase58()}, not the upgrade authority`)
+if (!authority?.equals(owner.publicKey)) {
+  throw new Error(`OWNER_KEY is ${owner.publicKey.toBase58()}, not the upgrade authority`)
+}
 console.log(`owner ${owner.publicKey.toBase58()} has ${(await conn.getBalance(owner.publicKey)) / 1e9} SOL`)
 
 const existing = await conn.getAccountInfo(program.config)

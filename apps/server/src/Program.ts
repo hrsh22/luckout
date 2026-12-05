@@ -7,18 +7,34 @@ import { PublicKey, TransactionInstruction } from "@solana/web3.js"
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 
-type IdlType = string | { vec: IdlType } | { option: IdlType } | { array: [IdlType, number] } | { defined: { name: string } }
-interface IdlField { readonly name: string; readonly type: IdlType }
+type IdlType = string | { vec: IdlType } | { option: IdlType } | { array: [IdlType, number] } | {
+  defined: { name: string }
+}
+interface IdlField {
+  readonly name: string
+  readonly type: IdlType
+}
 interface IdlTypeDef {
   readonly name: string
   readonly type:
     | { readonly kind: "struct"; readonly fields?: ReadonlyArray<IdlField> }
-    | { readonly kind: "enum"; readonly variants: ReadonlyArray<{ readonly name: string; readonly fields?: ReadonlyArray<IdlType | IdlField> }> }
+    | {
+      readonly kind: "enum"
+      readonly variants: ReadonlyArray<{ readonly name: string; readonly fields?: ReadonlyArray<IdlType | IdlField> }>
+    }
 }
 interface IdlInstruction {
   readonly name: string
   readonly discriminator: ReadonlyArray<number>
-  readonly accounts: ReadonlyArray<{ readonly name: string; readonly writable?: boolean; readonly signer?: boolean; readonly optional?: boolean; readonly address?: string }>
+  readonly accounts: ReadonlyArray<
+    {
+      readonly name: string
+      readonly writable?: boolean
+      readonly signer?: boolean
+      readonly optional?: boolean
+      readonly address?: string
+    }
+  >
   readonly args: ReadonlyArray<IdlField>
   readonly returns?: IdlType
 }
@@ -35,10 +51,19 @@ export const idl: Idl = JSON.parse(readFileSync(new URL("../../../programs/idl/l
 const types = new Map(idl.types.map((t) => [t.name, t]))
 
 /** An enum value: its variant, and the variant's fields (a tuple or a struct) if it has any. */
-export interface Variant { readonly kind: string; readonly fields?: ReadonlyArray<unknown> | Readonly<Record<string, unknown>> }
+export interface Variant {
+  readonly kind: string
+  readonly fields?: ReadonlyArray<unknown> | Readonly<Record<string, unknown>>
+}
 
 const INT: Record<string, [bytes: number, big: boolean]> = {
-  u8: [1, false], u16: [2, false], u32: [4, false], i32: [4, false], u64: [8, true], i64: [8, true], u128: [16, true]
+  u8: [1, false],
+  u16: [2, false],
+  u32: [4, false],
+  i32: [4, false],
+  u64: [8, true],
+  i64: [8, true],
+  u128: [16, true]
 }
 
 export const encode = (type: IdlType, value: unknown, out: Array<Uint8Array>): void => {
@@ -52,7 +77,10 @@ export const encode = (type: IdlType, value: unknown, out: Array<Uint8Array>): v
       else if (type === "i32") b.writeInt32LE(Number(value))
       else if (type === "u64") b.writeBigUInt64LE(BigInt(value as bigint))
       else if (type === "i64") b.writeBigInt64LE(BigInt(value as bigint))
-      else { b.writeBigUInt64LE(BigInt(value as bigint) & 0xffffffffffffffffn); b.writeBigUInt64LE(BigInt(value as bigint) >> 64n, 8) }
+      else {
+        b.writeBigUInt64LE(BigInt(value as bigint) & 0xffffffffffffffffn)
+        b.writeBigUInt64LE(BigInt(value as bigint) >> 64n, 8)
+      }
       out.push(b)
     } else if (type === "bool") out.push(Uint8Array.of(value ? 1 : 0))
     else if (type === "pubkey") out.push((value as PublicKey).toBuffer())
@@ -67,7 +95,10 @@ export const encode = (type: IdlType, value: unknown, out: Array<Uint8Array>): v
     for (const item of items) encode(type.vec, item, out)
   } else if ("option" in type) {
     if (value === null || value === undefined) out.push(Uint8Array.of(0))
-    else { out.push(Uint8Array.of(1)); encode(type.option, value, out) }
+    else {
+      out.push(Uint8Array.of(1))
+      encode(type.option, value, out)
+    }
   } else if ("array" in type) {
     const [inner, len] = type.array
     if (inner === "u8") {
@@ -138,7 +169,9 @@ export const decode = (type: IdlType, r: Reader): unknown => {
   }
   const def = types.get(type.defined.name)
   if (!def) throw new Error(`IDL type ${type.defined.name} is missing`)
-  if (def.type.kind === "struct") return Object.fromEntries((def.type.fields ?? []).map((f) => [f.name, decode(f.type, r)]))
+  if (def.type.kind === "struct") {
+    return Object.fromEntries((def.type.fields ?? []).map((f) => [f.name, decode(f.type, r)]))
+  }
   const variant = def.type.variants[r.take(1)[0]!]
   if (!variant) throw new Error(`${def.name}: unknown variant`)
   const fields = variant.fields ?? []
@@ -254,7 +287,11 @@ export interface Checkout {
 export const refundLeft = (co: Checkout, delivered: ReadonlyArray<number>, failed: ReadonlyArray<number>) => {
   const owed = delivered.reduce((s, i) => s + co.cards[i]!.reference_price, 0n)
   const left = co.advanced > owed ? co.advanced - owed : 0n
-  const backed = co.cards.reduce((s, c, i) => c.status.kind === "Pending" && !delivered.includes(i) && !failed.includes(i) ? s + c.reference_price : s, 0n)
+  const backed = co.cards.reduce(
+    (s, c, i) =>
+      c.status.kind === "Pending" && !delivered.includes(i) && !failed.includes(i) ? s + c.reference_price : s,
+    0n
+  )
   return left > backed ? left - backed : 0n
 }
 
@@ -318,7 +355,8 @@ export const IDL_PROGRAM_ID = new PublicKey(idl.address)
 /** MagicBlock's VRF program, its oracle, and the queue that oracle answers: the same on devnet and mainnet (ADR-0017). */
 export const VRF_PROGRAM = new PublicKey("Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz")
 export const VRF_ORACLE = new PublicKey("vrfkfM4uoisXZQPrFiS2brY4oMkU9EWjyvmvqaFd5AS")
-export const VRF_QUEUE = PublicKey.findProgramAddressSync([Buffer.from("queue"), VRF_ORACLE.toBuffer(), Uint8Array.of(0)], VRF_PROGRAM)[0]
+export const VRF_QUEUE =
+  PublicKey.findProgramAddressSync([Buffer.from("queue"), VRF_ORACLE.toBuffer(), Uint8Array.of(0)], VRF_PROGRAM)[0]
 const SLOT_HASHES = new PublicKey("SysvarS1otHashes111111111111111111111111111")
 export const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA")
 
@@ -340,11 +378,15 @@ export const programAt = (id: PublicKey) => {
     eventAuthority: pda(Buffer.from("__event_authority")),
     /** Holds the verifier's key (ADR-0018). */
     verifier: pda(Buffer.from("verifier")),
-    programData: PublicKey.findProgramAddressSync([id.toBuffer()], new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111"))[0],
+    programData: PublicKey.findProgramAddressSync(
+      [id.toBuffer()],
+      new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111")
+    )[0],
     customer: (wallet: PublicKey) => pda(Buffer.from("customer"), wallet.toBuffer()),
     checkout: (wallet: PublicKey, number: bigint) => pda(Buffer.from("checkout"), wallet.toBuffer(), u64le(number)),
     /** The Randomness account of a Checkout's `round`th request, where MagicBlock's answer is stored. */
-    randomness: (checkout: PublicKey, round: number) => pda(Buffer.from("randomness"), checkout.toBuffer(), Uint8Array.of(round)),
+    randomness: (checkout: PublicKey, round: number) =>
+      pda(Buffer.from("randomness"), checkout.toBuffer(), Uint8Array.of(round)),
     /** What `settle` and `request_again` need to ask MagicBlock for a Checkout's next round. */
     vrfAccounts: (checkout: PublicKey, round: number) => ({
       vrf: VRF_PROGRAM,
@@ -353,8 +395,11 @@ export const programAt = (id: PublicKey) => {
       slot_hashes: SLOT_HASHES,
       randomness: pda(Buffer.from("randomness"), checkout.toBuffer(), Uint8Array.of(round))
     }),
-    instruction: (name: string, accounts: Readonly<Record<string, PublicKey | undefined>>, args: Readonly<Record<string, unknown>> = {}) =>
-      instruction(id, name, accounts, args)
+    instruction: (
+      name: string,
+      accounts: Readonly<Record<string, PublicKey | undefined>>,
+      args: Readonly<Record<string, unknown>> = {}
+    ) => instruction(id, name, accounts, args)
   }
 }
 export type Program = ReturnType<typeof programAt>
@@ -366,7 +411,10 @@ export type Program = ReturnType<typeof programAt>
 export const purgeQueue = () =>
   new TransactionInstruction({
     programId: VRF_PROGRAM,
-    keys: [{ pubkey: VRF_ORACLE, isSigner: false, isWritable: true }, { pubkey: VRF_QUEUE, isSigner: false, isWritable: true }],
+    keys: [
+      { pubkey: VRF_ORACLE, isSigner: false, isWritable: true },
+      { pubkey: VRF_QUEUE, isSigner: false, isWritable: true }
+    ],
     data: Buffer.from([9, 0, 0, 0, 0, 0, 0, 0, 0])
   })
 
@@ -379,10 +427,17 @@ export interface VrfAnswer {
 }
 
 /** A `provide_randomness` call to MagicBlock's program, read: tag 4, then the input, output and proof, 32 bytes each. */
-export const vrfAnswerOf = (ix: { readonly program: PublicKey; readonly accounts: ReadonlyArray<PublicKey>; readonly data: Uint8Array }): VrfAnswer | undefined => {
+export const vrfAnswerOf = (
+  ix: { readonly program: PublicKey; readonly accounts: ReadonlyArray<PublicKey>; readonly data: Uint8Array }
+): VrfAnswer | undefined => {
   if (!ix.program.equals(VRF_PROGRAM) || ix.data.length !== 168 || ix.data[0] !== 4 || !ix.accounts[0]) return undefined
   const at = (i: number) => Buffer.from(ix.data.subarray(8 + i * 32, 40 + i * 32))
-  return { oracle: ix.accounts[0], input: at(0), output: at(1), proof: { commitmentBase: at(2), commitmentHash: at(3), scalar: at(4) } }
+  return {
+    oracle: ix.accounts[0],
+    input: at(0),
+    output: at(1),
+    proof: { commitmentBase: at(2), commitmentHash: at(3), scalar: at(4) }
+  }
 }
 
 // ---------- instructions, accounts, events, errors ----------
@@ -412,7 +467,10 @@ const instruction = (
 
 const startsWith = (data: Uint8Array, prefix: ReadonlyArray<number>) => prefix.every((b, i) => data[i] === b)
 
-export const decodeAccount = <T>(name: "Config" | "Customer" | "Checkout" | "Randomness" | "Verifier", data: Uint8Array): T => {
+export const decodeAccount = <T>(
+  name: "Config" | "Customer" | "Checkout" | "Randomness" | "Verifier",
+  data: Uint8Array
+): T => {
   const def = idl.accounts.find((a) => a.name === name)!
   if (!startsWith(data, def.discriminator)) throw new Error(`not a ${name} account`)
   return decodeWith({ defined: { name } }, data.subarray(8)) as T
@@ -425,11 +483,16 @@ export const decodeReturn = <T>(name: string, data: Uint8Array): T => {
   return decodeWith(returns, data) as T
 }
 
-export interface ProgramEvent { readonly name: string; readonly data: Record<string, unknown> }
+export interface ProgramEvent {
+  readonly name: string
+  readonly data: Record<string, unknown>
+}
 
 const decodeEvent = (bytes: Uint8Array): ProgramEvent | undefined => {
   const e = idl.events.find((ev) => startsWith(bytes, ev.discriminator))
-  return e ? { name: e.name, data: decodeWith({ defined: { name: e.name } }, bytes.subarray(8)) as Record<string, unknown> } : undefined
+  return e
+    ? { name: e.name, data: decodeWith({ defined: { name: e.name } }, bytes.subarray(8)) as Record<string, unknown> }
+    : undefined
 }
 
 /** Anchor's tag in front of an `emit_cpi!` event (the self-call's instruction data). */
@@ -440,7 +503,10 @@ const EVENT_CPI_TAG = [0xe4, 0x45, 0xa5, 0x2e, 0x51, 0xcb, 0x9a, 0x1d]
  * (the Draw Proofs) from the data of its inner self-calls, which long logs can't cut off. Any program can log
  * "Program data: …", so a Draw found there is a look-alike and is dropped: the program records Draws only by `emit_cpi!`.
  */
-export const decodeEvents = (logs: ReadonlyArray<string>, innerData: ReadonlyArray<Uint8Array>): Array<ProgramEvent> => [
+export const decodeEvents = (
+  logs: ReadonlyArray<string>,
+  innerData: ReadonlyArray<Uint8Array>
+): Array<ProgramEvent> => [
   ...logs.filter((l) => l.startsWith("Program data: ")).flatMap((l) => {
     const e = decodeEvent(Buffer.from(l.slice("Program data: ".length), "base64"))
     return e && e.name !== "Drawn" ? [e] : []
@@ -457,7 +523,8 @@ export const programError = (code: number) => idl.errors.find((e) => e.code === 
 // ---------- base58, for keys and signatures ----------
 
 /** A Solana transaction signature: 64 bytes in base58. */
-export const isSignature = (text: string) => /^[1-9A-HJ-NP-Za-km-z]{86,88}$/.test(text) && base58.decode(text).length === 64
+export const isSignature = (text: string) =>
+  /^[1-9A-HJ-NP-Za-km-z]{86,88}$/.test(text) && base58.decode(text).length === 64
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 

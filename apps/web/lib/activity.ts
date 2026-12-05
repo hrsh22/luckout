@@ -13,26 +13,37 @@ export const refundLeft = (p: Purchase) => p.status === "failed" && p.refund && 
 /** Where a failed card's money is now, in a sentence. */
 const refundText = (p: Purchase) => {
   const left = refundLeft(p)
-  return left > 0 ? `${usd(debit(p) - left)} is back in your balance; the last ${usd(left)} is on its way.` : "The full amount is back in your balance."
+  return left > 0
+    ? `${usd(debit(p) - left)} is back in your balance; the last ${usd(left)} is on its way.`
+    : "The full amount is back in your balance."
 }
 
 /** Where a page of the Activity was last seen, for the Wallet or Purchases. Purchases starts from the Wallet's. */
-export const seenFor = (page: ActivityPage, part: SeenPart) => part === "purchases" ? page.purchasesSeenAt ?? page.seenAt : page.seenAt
+export const seenFor = (page: ActivityPage, part: SeenPart) =>
+  part === "purchases" ? page.purchasesSeenAt ?? page.seenAt : page.seenAt
 
 /**
  * What changed after `seenAt`, a line each, newest first: only what happened without the customer, never what they
  * did themselves. The Wallet's is money that came in (a deposit, cashback); Purchases' a card that couldn't be
  * delivered, and where its money is. Nothing before they've first seen their Activity.
  */
-export const news = (items: ReadonlyArray<Activity>, seenAt: string | undefined, part: SeenPart): Array<{ key: string; text: string }> => {
+export const news = (
+  items: ReadonlyArray<Activity>,
+  seenAt: string | undefined,
+  part: SeenPart
+): Array<{ key: string; text: string }> => {
   if (!seenAt) return []
   const after = (t: string | undefined) => t !== undefined && Date.parse(t) > Date.parse(seenAt)
   return items.flatMap((a) => {
     if (a.kind === "withdrawal") return []
-    if (a.kind === "deposit") return part === "wallet" && after(a.at) ? [{ key: a.id, text: `${usd(a.amount)} arrived in your balance.` }] : []
+    if (a.kind === "deposit") {
+      return part === "wallet" && after(a.at) ? [{ key: a.id, text: `${usd(a.amount)} arrived in your balance.` }] : []
+    }
     const p = a.purchase
     if (a.kind === "cashback") {
-      return part === "wallet" && after(a.at) ? [{ key: `cashback ${p.id}`, text: `${usd(p.draw?.cashback ?? 0)} cashback from your ${cardName(p)}'s Draw.` }] : []
+      return part === "wallet" && after(a.at)
+        ? [{ key: `cashback ${p.id}`, text: `${usd(p.draw?.cashback ?? 0)} cashback from your ${cardName(p)}'s Draw.` }]
+        : []
     }
     // A failed card's refund paid later moves it on too, so this says where its money is now.
     if (part !== "purchases" || p.status !== "failed" || !after(p.updatedAt)) return []
@@ -54,7 +65,9 @@ export const changes = (before: ReadonlyArray<Activity>, after: ReadonlyArray<Ac
   const was = new Map(before.map((a) => [key(a), a]))
   return after.flatMap((a): Array<Change> => {
     const old = was.get(key(a))
-    if (a.kind === "cashback") return old ? [] : [{ kind: "cashback", purchase: a.purchase, amount: a.purchase.draw?.cashback ?? 0 }]
+    if (a.kind === "cashback") {
+      return old ? [] : [{ kind: "cashback", purchase: a.purchase, amount: a.purchase.draw?.cashback ?? 0 }]
+    }
     if (a.kind !== "card" || old?.kind !== "card" || old.purchase.status === a.purchase.status) return []
     const p = a.purchase
     if (p.status === "delivered") return [{ kind: "delivered", purchase: p }]
@@ -70,5 +83,9 @@ export const dayLabel = (iso: string, now = new Date()) => {
   const ago = Math.round((day(now) - day(d)) / 86_400_000)
   if (ago === 0) return "Today"
   if (ago === 1) return "Yesterday"
-  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) })
+  return d.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" })
+  })
 }

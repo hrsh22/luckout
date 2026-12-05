@@ -1,4 +1,13 @@
-import { SwapTx, TopUpAsset, TopUpQuote, TopUpStatus, TopUpUnavailable, Transfer, type TransferPhase, tokenAmount } from "@luckout/api"
+import {
+  SwapTx,
+  TopUpAsset,
+  TopUpQuote,
+  TopUpStatus,
+  TopUpUnavailable,
+  Transfer,
+  type TransferPhase,
+  tokenAmount
+} from "@luckout/api"
 import { PublicKey } from "@solana/web3.js"
 import { Config, Context, Effect, Layer, Schedule } from "effect"
 import { SqlClient } from "effect/sql"
@@ -40,7 +49,15 @@ const UNSEEN_MS = 5 * 60_000
  */
 const refundsBegin = () => new Date(Date.now() + 30 * 60 * 1000)
 const CHAIN_NAMES: Record<string, string> = {
-  eth: "Ethereum", arb: "Arbitrum", base: "Base", pol: "Polygon", bsc: "BNB Chain", sol: "Solana", btc: "Bitcoin", near: "NEAR", tron: "Tron"
+  eth: "Ethereum",
+  arb: "Arbitrum",
+  base: "Base",
+  pol: "Polygon",
+  bsc: "BNB Chain",
+  sol: "Solana",
+  btc: "Bitcoin",
+  near: "NEAR",
+  tron: "Tron"
 }
 /** A chain as people name it: "Base" for base. */
 export const chainName = (c: string | null) => c ? CHAIN_NAMES[c] ?? c : "another chain"
@@ -64,7 +81,8 @@ export const refundProblem = (chain: string, address: string): string | undefine
     : chain === "tron"
     ? /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address)
     : chain === "near"
-    ? address.length >= 2 && address.length <= 64 && /^(([a-z\d]+[-_])*[a-z\d]+\.)*([a-z\d]+[-_])*[a-z\d]+$/.test(address)
+    ? address.length >= 2 && address.length <= 64 &&
+      /^(([a-z\d]+[-_])*[a-z\d]+\.)*([a-z\d]+[-_])*[a-z\d]+$/.test(address)
     : false
   return ok ? undefined : `That isn't an address on ${chainName(chain)}. Give one there for 1Click to refund to.`
 }
@@ -122,7 +140,9 @@ export const isLate = (r: Pick<SwapRow, "status" | "deposit_seen_at" | "time_est
 const reasonText = (code: string) =>
   code === "QUOTE_EXPIRED"
     ? "the full amount didn't arrive before the deadline"
-    : /^[A-Z_]+$/.test(code) ? code.toLowerCase().replaceAll("_", " ") : code
+    : /^[A-Z_]+$/.test(code)
+    ? code.toLowerCase().replaceAll("_", " ")
+    : code
 
 const explorerOf = (depositAddress: string) => `https://explorer.near-intents.org/transactions/${depositAddress}`
 
@@ -133,15 +153,21 @@ const explorerOf = (depositAddress: string) => `https://explorer.near-intents.or
 export const noticeFor = (r: SwapRow, now: number, web: string): { key: string; text: string } | undefined => {
   const phase = phaseOf(r)
   const amount = usd(Number(r.usdc))
-  const from = `${r.amount_in ? tokenAmount(r.amount_in, r.symbol ?? "", "up") : ""} ${r.symbol ?? ""} on ${chainName(r.chain)}`.replace(/\s+/g, " ").trim()
+  const from = `${r.amount_in ? tokenAmount(r.amount_in, r.symbol ?? "", "up") : ""} ${r.symbol ?? ""} on ${
+    chainName(r.chain)
+  }`.replace(/\s+/g, " ").trim()
   const refundPlace = `${r.refund_to ?? "your refund address"} on ${chainName(r.chain)}`
   if (phase === "incomplete") {
     const left = (ms(r.deadline) ?? now) - now
     return {
       key: "incomplete",
-      text: `1Click got ${r.deposited ? tokenAmount(r.deposited, r.symbol ?? "", "down") : "part"} of the ${from} your ${amount} Top-Up needs. ${
+      text: `1Click got ${
+        r.deposited ? tokenAmount(r.deposited, r.symbol ?? "", "down") : "part"
+      } of the ${from} your ${amount} Top-Up needs. ${
         left > 60_000
-          ? `Send the rest to the same address within ${Math.floor(left / 60_000)} min, or what arrived goes back to ${refundPlace}.`
+          ? `Send the rest to the same address within ${
+            Math.floor(left / 60_000)
+          } min, or what arrived goes back to ${refundPlace}.`
           : `What arrived goes back to ${refundPlace}.`
       } See ${web}/wallet`
     }
@@ -149,7 +175,9 @@ export const noticeFor = (r: SwapRow, now: number, web: string): { key: string; 
   if (phase === "refunded") {
     return {
       key: "refunded",
-      text: `Your Top-Up (${from}) didn't go through${r.refund_reason ? `: ${reasonText(r.refund_reason)}` : ""}. 1Click sent ${
+      text: `Your Top-Up (${from}) didn't go through${
+        r.refund_reason ? `: ${reasonText(r.refund_reason)}` : ""
+      }. 1Click sent ${
         r.refunded ? `${tokenAmount(r.refunded, r.symbol ?? "", "down")} ${r.symbol ?? ""}`.trim() : "it"
       } back to ${refundPlace}. See ${web}/wallet`
     }
@@ -158,13 +186,19 @@ export const noticeFor = (r: SwapRow, now: number, web: string): { key: string; 
   if (r.deposit_tx && (!r.status || r.status === "PENDING_DEPOSIT") && now > (ms(r.deadline) ?? now) + UNSEEN_MS) {
     return {
       key: "unseen",
-      text: `1Click hasn't confirmed your ${amount} Top-Up transfer (${from}) yet. It's at 1Click's deposit address: it either goes through or comes back to ${refundPlace}. Luckout is looking into it. Track it: ${explorerOf(r.deposit_address)}`
+      text:
+        `1Click hasn't confirmed your ${amount} Top-Up transfer (${from}) yet. It's at 1Click's deposit address: it either goes through or comes back to ${refundPlace}. Luckout is looking into it. Track it: ${
+          explorerOf(r.deposit_address)
+        }`
     }
   }
   if (isLate(r, now)) {
     return {
       key: "late",
-      text: `Your ${amount} Top-Up is taking longer than usual. It's safe: it either arrives or 1Click refunds it. Track it: ${explorerOf(r.deposit_address)}`
+      text:
+        `Your ${amount} Top-Up is taking longer than usual. It's safe: it either arrives or 1Click refunds it. Track it: ${
+          explorerOf(r.deposit_address)
+        }`
     }
   }
   return undefined
@@ -174,7 +208,13 @@ export class TopUp extends Context.Service<TopUp, {
   /** The tokens 1Click takes from other chains, and those swapped from the customer's own wallet (Swap.ts). */
   readonly assets: Effect.Effect<ReadonlyArray<TopUpAsset>, TopUpUnavailable>
   /** `refundTo`: an address on the source chain, where 1Click sends back what it can't swap. */
-  quote(accountId: string, originAsset: string, usdc: number, refundTo: string, dry?: boolean): Effect.Effect<TopUpQuote, TopUpUnavailable>
+  quote(
+    accountId: string,
+    originAsset: string,
+    usdc: number,
+    refundTo: string,
+    dry?: boolean
+  ): Effect.Effect<TopUpQuote, TopUpUnavailable>
   status(accountId: string, depositAddress: string): Effect.Effect<TopUpStatus, TopUpUnavailable>
   /** USDT or ORE in the customer's wallet: the transaction that swaps it into their Balance, for them to sign. */
   swap(accountId: string, assetId: string, amount?: string): Effect.Effect<SwapTx, TopUpUnavailable>
@@ -203,13 +243,18 @@ export class TopUp extends Context.Service<TopUp, {
       const assets = oneClick.tokens.pipe(
         Effect.map((ts) =>
           // USDC and USDT on Solana go straight to the Deposit Address.
-          ts.filter((t) => SYMBOLS.has(t.symbol) && CHAINS.has(t.blockchain) && !(t.blockchain === "sol" && (t.symbol === "USDC" || t.symbol === "USDT")))
+          ts.filter((t) =>
+            SYMBOLS.has(t.symbol) && CHAINS.has(t.blockchain) &&
+            !(t.blockchain === "sol" && (t.symbol === "USDC" || t.symbol === "USDT"))
+          )
             .map((t) =>
               new TopUpAsset({
                 assetId: t.assetId,
                 symbol: t.symbol,
                 chain: t.blockchain,
-                ...(t.contractAddress && (EVM_CHAINS.has(t.blockchain) || t.blockchain === "sol") ? { contract: t.contractAddress } : {}),
+                ...(t.contractAddress && (EVM_CHAINS.has(t.blockchain) || t.blockchain === "sol")
+                  ? { contract: t.contractAddress }
+                  : {}),
                 ...(t.decimals !== undefined ? { decimals: t.decimals } : {}),
                 ...(t.price !== undefined ? { price: t.price } : {})
               })
@@ -217,68 +262,90 @@ export class TopUp extends Context.Service<TopUp, {
         ),
         Effect.mapError(unavailable)
       )
-      const swapAssets = swaps.tokens.pipe(Effect.map((ts) =>
-        ts.map((t) => new TopUpAsset({ assetId: swapAssetId(t), symbol: t.symbol, chain: "sol", contract: t.mint, decimals: t.decimals, price: t.price, swap: true }))
-      ))
+      const swapAssets = swaps.tokens.pipe(
+        Effect.map((ts) =>
+          ts.map((t) =>
+            new TopUpAsset({
+              assetId: swapAssetId(t),
+              symbol: t.symbol,
+              chain: "sol",
+              contract: t.mint,
+              decimals: t.decimals,
+              price: t.price,
+              swap: true
+            })
+          )
+        )
+      )
 
-      const quote = Effect.fn("TopUp.quote")(function*(accountId: string, originAsset: string, usdc: number, refundTo: string, dry = false) {
-        if (!mainnet && !dry) return yield* fail("Top-ups from other chains run on mainnet only.")
-        if (!Number.isInteger(usdc) || usdc < 1_000_000 || usdc > 2_000_000_000) return yield* fail("Top up between 1 and 2,000 USDC")
-        if (!isSolanaAddress(accountId)) return yield* fail("Top-ups go to your Deposit Address: sign in again.")
-        const asset = (yield* assets).find((t) => t.assetId === originAsset)
-        if (!asset) return yield* fail("That token isn't supported for top-ups")
-        const wrong = refundProblem(asset.chain, refundTo)
-        if (wrong) return yield* fail(wrong)
-        const deadline = refundsBegin()
-        const asked = (swapType: QuoteRequest["swapType"], amount: string, dry: boolean): QuoteRequest => ({
-          dry,
-          swapType,
-          slippageTolerance: 100,
-          originAsset,
-          destinationAsset: SOL_USDC_ASSET,
-          amount,
-          recipient: accountId,
-          recipientType: "DESTINATION_CHAIN",
-          refundTo,
-          refundType: "ORIGIN_CHAIN",
-          depositType: "ORIGIN_CHAIN",
-          deadline: deadline.toISOString()
-        })
-        // What to send for `usdc`: 1Click's price for exactly that out, which creates nothing to pay into.
-        const { quote: price } = yield* oneClick.quote(asked("EXACT_OUTPUT", String(usdc), true)).pipe(Effect.mapError(unavailable))
-        const shown = { symbol: asset.symbol, chain: asset.chain, deadline: deadline.toISOString(), refundTo }
-        if (dry) {
+      const quote = Effect.fn("TopUp.quote")(
+        function*(accountId: string, originAsset: string, usdc: number, refundTo: string, dry = false) {
+          if (!mainnet && !dry) return yield* fail("Top-ups from other chains run on mainnet only.")
+          if (!Number.isInteger(usdc) || usdc < 1_000_000 || usdc > 2_000_000_000) {
+            return yield* fail("Top up between 1 and 2,000 USDC")
+          }
+          if (!isSolanaAddress(accountId)) return yield* fail("Top-ups go to your Deposit Address: sign in again.")
+          const asset = (yield* assets).find((t) => t.assetId === originAsset)
+          if (!asset) return yield* fail("That token isn't supported for top-ups")
+          const wrong = refundProblem(asset.chain, refundTo)
+          if (wrong) return yield* fail(wrong)
+          const deadline = refundsBegin()
+          const asked = (swapType: QuoteRequest["swapType"], amount: string, dry: boolean): QuoteRequest => ({
+            dry,
+            swapType,
+            slippageTolerance: 100,
+            originAsset,
+            destinationAsset: SOL_USDC_ASSET,
+            amount,
+            recipient: accountId,
+            recipientType: "DESTINATION_CHAIN",
+            refundTo,
+            refundType: "ORIGIN_CHAIN",
+            depositType: "ORIGIN_CHAIN",
+            deadline: deadline.toISOString()
+          })
+          // What to send for `usdc`: 1Click's price for exactly that out, which creates nothing to pay into.
+          const { quote: price } = yield* oneClick.quote(asked("EXACT_OUTPUT", String(usdc), true)).pipe(
+            Effect.mapError(unavailable)
+          )
+          const shown = { symbol: asset.symbol, chain: asset.chain, deadline: deadline.toISOString(), refundTo }
+          if (dry) {
+            return new TopUpQuote({
+              ...shown,
+              depositAddress: "",
+              amountIn: price.amountIn,
+              amountInFormatted: price.amountInFormatted,
+              usdcOut: Number(price.amountOut),
+              timeEstimateSeconds: price.timeEstimate
+            })
+          }
+          // The quote paid into: that much in, and whatever arrives above its minimum is swapped.
+          const flex = asked("FLEX_INPUT", price.amountIn, false)
+          const { quote: q, quoteRequest: echo } = yield* oneClick.quote(flex).pipe(Effect.mapError(unavailable))
+          if (!q.depositAddress) return yield* fail("1Click returned no deposit address")
+          const problem = echoProblem(echo, flex)
+          if (problem) return yield* fail(`${problem}. Try again.`)
+          // Every Top-Up is recorded, so the customer can always see where their money is, even after leaving.
+          yield* sql`INSERT INTO intents_swaps (deposit_address, account_id, usdc, symbol, chain, amount_in, amount_in_raw, deposit_memo,
+                                              deadline, time_estimate, refund_to)
+                   VALUES (${q.depositAddress}, ${accountId}, ${
+                     Number(q.amountOut)
+                   }, ${asset.symbol}, ${asset.chain}, ${q.amountInFormatted},
+                           ${q.amountIn}, ${q.depositMemo ?? null}, ${deadline}, ${q.timeEstimate}, ${refundTo})`.pipe(
+            Effect.orDie
+          )
           return new TopUpQuote({
             ...shown,
-            depositAddress: "",
-            amountIn: price.amountIn,
-            amountInFormatted: price.amountInFormatted,
-            usdcOut: Number(price.amountOut),
-            timeEstimateSeconds: price.timeEstimate
+            depositAddress: q.depositAddress,
+            ...(q.depositMemo ? { depositMemo: q.depositMemo } : {}),
+            amountIn: q.amountIn,
+            amountInFormatted: q.amountInFormatted,
+            ...(q.minAmountIn ? { minAmountIn: q.minAmountIn } : {}),
+            usdcOut: Number(q.amountOut),
+            timeEstimateSeconds: q.timeEstimate
           })
         }
-        // The quote paid into: that much in, and whatever arrives above its minimum is swapped.
-        const flex = asked("FLEX_INPUT", price.amountIn, false)
-        const { quote: q, quoteRequest: echo } = yield* oneClick.quote(flex).pipe(Effect.mapError(unavailable))
-        if (!q.depositAddress) return yield* fail("1Click returned no deposit address")
-        const problem = echoProblem(echo, flex)
-        if (problem) return yield* fail(`${problem}. Try again.`)
-        // Every Top-Up is recorded, so the customer can always see where their money is, even after leaving.
-        yield* sql`INSERT INTO intents_swaps (deposit_address, account_id, usdc, symbol, chain, amount_in, amount_in_raw, deposit_memo,
-                                              deadline, time_estimate, refund_to)
-                   VALUES (${q.depositAddress}, ${accountId}, ${Number(q.amountOut)}, ${asset.symbol}, ${asset.chain}, ${q.amountInFormatted},
-                           ${q.amountIn}, ${q.depositMemo ?? null}, ${deadline}, ${q.timeEstimate}, ${refundTo})`.pipe(Effect.orDie)
-        return new TopUpQuote({
-          ...shown,
-          depositAddress: q.depositAddress,
-          ...(q.depositMemo ? { depositMemo: q.depositMemo } : {}),
-          amountIn: q.amountIn,
-          amountInFormatted: q.amountInFormatted,
-          ...(q.minAmountIn ? { minAmountIn: q.minAmountIn } : {}),
-          usdcOut: Number(q.amountOut),
-          timeEstimateSeconds: q.timeEstimate
-        })
-      })
+      )
 
       /**
        * 1Click has seen no money in it: a quote not paid into yet (or paid, as far as only the customer says).
@@ -287,7 +354,8 @@ export class TopUp extends Context.Service<TopUp, {
        */
       const unseen = sql`coalesce(status, 'PENDING_DEPOSIT') IN ('PENDING_DEPOSIT', 'KNOWN_DEPOSIT_TX')`
       /** Unpaid, as far as anyone knows, and past its deadline by more than a late transfer takes. */
-      const lapsed = sql`(deposit_tx IS NULL AND coalesce(deadline, created_at + interval '30 minutes') < now() - ${LATE_DEPOSIT_GRACE}::interval)`
+      const lapsed =
+        sql`(deposit_tx IS NULL AND coalesce(deadline, created_at + interval '30 minutes') < now() - ${LATE_DEPOSIT_GRACE}::interval)`
 
       // ponytail: in memory, one process (ADR-0006). One real quote at a time per account, so parallel requests
       // can't all pass the cap below before one of them is saved.
@@ -297,7 +365,10 @@ export class TopUp extends Context.Service<TopUp, {
        * unpaid quotes as we follow at once. Signing in is free and every quote is a row the tracking pass checks for
        * hours, so without this one account could crowd out everyone's swaps.
        */
-      const capped = <A>(accountId: string, make: Effect.Effect<A, TopUpUnavailable>): Effect.Effect<A, TopUpUnavailable> =>
+      const capped = <A>(
+        accountId: string,
+        make: Effect.Effect<A, TopUpUnavailable>
+      ): Effect.Effect<A, TopUpUnavailable> =>
         Effect.suspend(() => {
           if (quoting.has(accountId)) return Effect.fail(fail("One quote at a time. Try again in a moment."))
           quoting.add(accountId)
@@ -305,15 +376,22 @@ export class TopUp extends Context.Service<TopUp, {
             // The rows the tracking pass still follows that 1Click has seen no money in (see trackPass).
             const [{ open = 0 } = {}] = yield* sql<{ open: number }>`
               SELECT count(*)::int AS open FROM intents_swaps
-              WHERE account_id = ${accountId} AND ${unseen} AND created_at > now() - interval '3 days' AND NOT ${lapsed}`.pipe(Effect.orDie)
-            if (open >= MOST_OPEN) return yield* fail("You have several quotes open already. Use one of them, or try again in a couple of hours.")
+              WHERE account_id = ${accountId} AND ${unseen} AND created_at > now() - interval '3 days' AND NOT ${lapsed}`
+              .pipe(Effect.orDie)
+            if (open >= MOST_OPEN) {
+              return yield* fail(
+                "You have several quotes open already. Use one of them, or try again in a couple of hours."
+              )
+            }
             return yield* make
             // Only the request that took the guard gives it back.
           }).pipe(Effect.ensuring(Effect.sync(() => quoting.delete(accountId))))
         })
 
       const status = Effect.fn("TopUp.status")(function*(accountId: string, depositAddress: string) {
-        const [row] = yield* sql`SELECT 1 FROM intents_swaps WHERE deposit_address = ${depositAddress} AND account_id = ${accountId}`.pipe(Effect.orDie)
+        const [row] =
+          yield* sql`SELECT 1 FROM intents_swaps WHERE deposit_address = ${depositAddress} AND account_id = ${accountId}`
+            .pipe(Effect.orDie)
         if (!row) return yield* fail("No Top-Up of yours has that deposit address")
         return new TopUpStatus({ status: yield* oneClick.status(depositAddress).pipe(Effect.mapError(unavailable)) })
       })
@@ -321,8 +399,18 @@ export class TopUp extends Context.Service<TopUp, {
       const swap = Effect.fn("TopUp.swap")(function*(accountId: string, assetId: string, amount?: string) {
         const token = swapTokenOf(assetId)
         if (!token) return yield* fail("That token isn't swapped here")
-        const tx = yield* swaps.transaction({ token, wallet: accountId, spend: amount === undefined ? undefined : BigInt(amount) }).pipe(Effect.mapError(unavailable))
-        return new SwapTx({ transaction: tx.transaction, token: tx.token, spend: String(tx.spend), usdcOut: Number(tx.usdcOut), minUsdcOut: Number(tx.minUsdcOut) })
+        const tx = yield* swaps.transaction({
+          token,
+          wallet: accountId,
+          spend: amount === undefined ? undefined : BigInt(amount)
+        }).pipe(Effect.mapError(unavailable))
+        return new SwapTx({
+          transaction: tx.transaction,
+          token: tx.token,
+          spend: String(tx.spend),
+          usdcOut: Number(tx.usdcOut),
+          minUsdcOut: Number(tx.minUsdcOut)
+        })
       })
 
       const sent = Effect.fn("TopUp.sent")(function*(accountId: string, depositAddress: string, txHash: string) {
@@ -330,7 +418,9 @@ export class TopUp extends Context.Service<TopUp, {
         // ponytail: a customer can name any hash for their own quote; at worst that keeps a few rows in sight (their
         // unpaid quotes are capped) and sends a handful of admin alerts (capped too). Check it on chain ourselves if
         // that's ever abused.
-        if (!/^(0x)?[0-9a-fA-F]{64}$|^[1-9A-HJ-NP-Za-km-z]{43,88}$/.test(txHash)) return yield* fail("That isn't a transaction hash")
+        if (!/^(0x)?[0-9a-fA-F]{64}$|^[1-9A-HJ-NP-Za-km-z]{43,88}$/.test(txHash)) {
+          return yield* fail("That isn't a transaction hash")
+        }
         const [row] = yield* sql`UPDATE intents_swaps SET deposit_tx = ${txHash}
                                  WHERE deposit_address = ${depositAddress} AND account_id = ${accountId} AND deposit_tx IS NULL
                                  RETURNING 1`.pipe(Effect.orDie)
@@ -346,7 +436,11 @@ export class TopUp extends Context.Service<TopUp, {
                                  WHERE deposit_address = ${depositAddress} AND account_id = ${accountId}
                                    AND deposit_tx IS NULL AND coalesce(status, 'PENDING_DEPOSIT') = 'PENDING_DEPOSIT'
                                  RETURNING 1`.pipe(Effect.orDie)
-        if (!row) return yield* fail("Only an unpaid Top-Up of yours can be dismissed. One already paid stays listed until it lands.")
+        if (!row) {
+          return yield* fail(
+            "Only an unpaid Top-Up of yours can be dismissed. One already paid stays listed until it lands."
+          )
+        }
       })
 
       // Follows one swap: 1Click's latest, a sweep once it delivers, and the customer's Telegram notice, once each.
@@ -373,8 +467,10 @@ export class TopUp extends Context.Service<TopUp, {
           const notice = noticeFor(r, Date.now(), web)
           if (notice && !r.told.includes(notice.key)) {
             // Saved first: a notice is never sent twice, even if Telegram is slow or the server restarts.
-            const [claimed] = yield* sql`UPDATE intents_swaps SET told = array_append(told, ${notice.key}), retell = false
-                                         WHERE deposit_address = ${r.deposit_address} AND NOT (${notice.key} = ANY(told)) RETURNING 1`.pipe(Effect.orDie)
+            const [claimed] =
+              yield* sql`UPDATE intents_swaps SET told = array_append(told, ${notice.key}), retell = false
+                                         WHERE deposit_address = ${r.deposit_address} AND NOT (${notice.key} = ANY(told)) RETURNING 1`
+                .pipe(Effect.orDie)
             if (claimed && !(yield* alerts.customer(r.account_id, notice.text))) {
               // Telegram didn't take it: unclaimed, and the swap stays tracked, so a later pass sends it again.
               yield* sql`UPDATE intents_swaps SET told = array_remove(told, ${notice.key}), retell = true
@@ -384,10 +480,13 @@ export class TopUp extends Context.Service<TopUp, {
               // Anyone can name a transaction for their own quote, so these are told one by one only up to a handful:
               // past that, one line (the same text goes out at most hourly) says where the rest are.
               const [{ chased = 0 } = {}] = yield* sql<{ chased: number }>`
-                SELECT count(*)::int AS chased FROM intents_swaps WHERE 'unseen' = ANY(told) AND deadline > now() - interval '2 hours'`.pipe(Effect.orDie)
+                SELECT count(*)::int AS chased FROM intents_swaps WHERE 'unseen' = ANY(told) AND deadline > now() - interval '2 hours'`
+                .pipe(Effect.orDie)
               yield* alerts.admin(
                 chased <= UNSEEN_ALERTS
-                  ? `1Click hasn't seen a paid Top-Up: deposit ${r.deposit_address}, tx ${r.deposit_tx} on ${chainName(r.chain)}, ${r.amount_in ?? "?"} ${r.symbol ?? ""}, for ${r.account_id}. Ask 1Click support.`
+                  ? `1Click hasn't seen a paid Top-Up: deposit ${r.deposit_address}, tx ${r.deposit_tx} on ${
+                    chainName(r.chain)
+                  }, ${r.amount_in ?? "?"} ${r.symbol ?? ""}, for ${r.account_id}. Ask 1Click support.`
                   : `More than ${UNSEEN_ALERTS} paid Top-Ups in the last two hours are unseen by 1Click. Either 1Click is behind (ask its support), or someone is naming transfers they never made. They're the rows of intents_swaps with 'unseen' in told.`
               )
             }
@@ -462,7 +561,9 @@ export class TopUp extends Context.Service<TopUp, {
         assets: Effect.zipWith(assets, swapAssets, (a, b) => [...a, ...b]),
         // A price check (dry) creates nothing, so only real quotes count against the account's cap.
         quote: (accountId, originAsset, usdc, refundTo, dry = false) =>
-          dry ? quote(accountId, originAsset, usdc, refundTo, true) : capped(accountId, quote(accountId, originAsset, usdc, refundTo, false)),
+          dry
+            ? quote(accountId, originAsset, usdc, refundTo, true)
+            : capped(accountId, quote(accountId, originAsset, usdc, refundTo, false)),
         status,
         swap,
         sent,

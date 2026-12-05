@@ -41,21 +41,32 @@ import {
 } from "./Program.ts"
 
 /** The program refused the transaction; nothing changed onchain. `name` is its error's name, when it's one of ours. */
-export class ProgramRejected extends Data.TaggedError("ProgramRejected")<{ readonly message: string; readonly name?: string }> {}
+export class ProgramRejected
+  extends Data.TaggedError("ProgramRejected")<{ readonly message: string; readonly name?: string }>
+{}
 /** RPC or network trouble: the outcome is unknown. */
 export class SolanaUnavailable extends Data.TaggedError("SolanaUnavailable")<{ readonly message: string }> {}
 /** A signed transaction that never landed and no longer can (its blockhash expired); sign a new one. */
 export class TxExpired extends Data.TaggedError("TxExpired")<{ readonly signature: string }> {}
 /** The chain refused a transaction before running it for good (preflight, or LiteSVM): it never landed. */
-export class Refused extends Data.TaggedError("Refused")<{ readonly error: TxError; readonly logs: ReadonlyArray<string> }> {}
+export class Refused
+  extends Data.TaggedError("Refused")<{ readonly error: TxError; readonly logs: ReadonlyArray<string> }>
+{}
 
 /** A transaction to co-sign that isn't one we prepared, or isn't signed by its customer: the fee payer never signs it. */
 export class NotOurs extends Data.TaggedError("NotOurs")<{ readonly message: string }> {}
 
 /** Why a transaction failed: the program's custom error code if it has one, and a readable form. */
-export interface TxError { readonly code?: number; readonly text: string }
+export interface TxError {
+  readonly code?: number
+  readonly text: string
+}
 
-export interface RawAccount { readonly owner: PublicKey; readonly lamports: bigint; readonly data: Buffer }
+export interface RawAccount {
+  readonly owner: PublicKey
+  readonly lamports: bigint
+  readonly data: Buffer
+}
 
 /** A transaction that ran (or was simulated). */
 export interface Ran {
@@ -64,7 +75,9 @@ export interface Ran {
   /** Data of the inner instructions our program called itself with: `emit_cpi!` events. */
   readonly inner: ReadonlyArray<Uint8Array>
   /** Its own instructions, as sent (only those the RPC leaves undecoded): MagicBlock's answer is one (ADR-0017). */
-  readonly outer?: ReadonlyArray<{ readonly program: PublicKey; readonly accounts: ReadonlyArray<PublicKey>; readonly data: Uint8Array }>
+  readonly outer?: ReadonlyArray<
+    { readonly program: PublicKey; readonly accounts: ReadonlyArray<PublicKey>; readonly data: Uint8Array }
+  >
   readonly returnData: Buffer | undefined
   readonly units: number | undefined
   /** When it landed (Unix seconds), if the chain dates it. */
@@ -75,7 +88,12 @@ export interface Ran {
   readonly tokens?: ReadonlyArray<TokenChange>
 }
 
-export interface TokenChange { readonly account: PublicKey; readonly owner: PublicKey | undefined; readonly mint: PublicKey; readonly change: bigint }
+export interface TokenChange {
+  readonly account: PublicKey
+  readonly owner: PublicKey | undefined
+  readonly mint: PublicKey
+  readonly change: bigint
+}
 
 /** A signed transaction, saved before it is sent. */
 export interface Signed {
@@ -99,7 +117,10 @@ export interface Outcome {
 
 export class Chain extends Context.Service<Chain, {
   accounts(keys: ReadonlyArray<PublicKey>): Effect.Effect<Array<RawAccount | undefined>, SolanaUnavailable>
-  readonly blockhash: Effect.Effect<{ readonly blockhash: string; readonly lastValidBlockHeight: number }, SolanaUnavailable>
+  readonly blockhash: Effect.Effect<
+    { readonly blockhash: string; readonly lastValidBlockHeight: number },
+    SolanaUnavailable
+  >
   readonly blockHeight: Effect.Effect<number, SolanaUnavailable>
   /** Sends signed bytes. Already-landed bytes are fine to send again: the chain runs a signature once. */
   submit(bytes: Uint8Array): Effect.Effect<void, SolanaUnavailable | Refused>
@@ -117,7 +138,13 @@ export class Chain extends Context.Service<Chain, {
     Effect.gen(function*() {
       const cluster = yield* Cluster
       const url = yield* Config.String("SOLANA_RPC_URL").pipe(
-        Config.withDefault(cluster === "mainnet" ? "https://api.mainnet-beta.solana.com" : cluster === "devnet" ? "https://api.devnet.solana.com" : "http://127.0.0.1:8899")
+        Config.withDefault(
+          cluster === "mainnet"
+            ? "https://api.mainnet-beta.solana.com"
+            : cluster === "devnet"
+            ? "https://api.devnet.solana.com"
+            : "http://127.0.0.1:8899"
+        )
       )
       const conn = new Connection(url, "confirmed")
       const txError = (err: unknown): TxError => {
@@ -134,9 +161,13 @@ export class Chain extends Context.Service<Chain, {
             Array.from({ length: Math.ceil(keys.length / 100) }, (_, i) => keys.slice(i * 100, i * 100 + 100)),
             (chunk) => rpc("accounts", () => conn.getMultipleAccountsInfo([...chunk])),
             { concurrency: 4 }
-          ).pipe(Effect.map((pages) =>
-            pages.flat().map((a) => a ? { owner: a.owner, lamports: BigInt(a.lamports), data: Buffer.from(a.data) } : undefined)
-          )),
+          ).pipe(
+            Effect.map((pages) =>
+              pages.flat().map((a) =>
+                a ? { owner: a.owner, lamports: BigInt(a.lamports), data: Buffer.from(a.data) } : undefined
+              )
+            )
+          ),
         // The *AndContext calls: the plain ones wrap a failure in a new Error and drop its cause.
         blockhash: rpc("blockhash", () => conn.getLatestBlockhashAndContext("confirmed").then((r) => r.value)),
         blockHeight: rpc("block height", () => conn.getBlockHeight("confirmed")),
@@ -146,13 +177,18 @@ export class Chain extends Context.Service<Chain, {
             catch: (e) => e
           }).pipe(Effect.matchEffect({ onSuccess: () => Effect.void, onFailure: submitFailure })),
         landed: (signature) =>
-          rpc("transaction", () => conn.getParsedTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 })).pipe(
+          rpc(
+            "transaction",
+            () => conn.getParsedTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 })
+          ).pipe(
             Effect.map((tx) =>
               tx
                 ? {
                   error: tx.meta?.err ? txError(tx.meta.err) : undefined,
                   logs: tx.meta?.logMessages ?? [],
-                  inner: (tx.meta?.innerInstructions ?? []).flatMap((g) => g.instructions.filter(ours).map((ix) => base58.decode(ix.data))),
+                  inner: (tx.meta?.innerInstructions ?? []).flatMap((g) =>
+                    g.instructions.filter(ours).map((ix) => base58.decode(ix.data))
+                  ),
                   outer: tx.transaction.message.instructions.flatMap((ix) =>
                     "data" in ix ? [{ program: ix.programId, accounts: ix.accounts, data: base58.decode(ix.data) }] : []
                   ),
@@ -160,7 +196,11 @@ export class Chain extends Context.Service<Chain, {
                   units: tx.meta?.computeUnitsConsumed,
                   time: tx.blockTime ?? undefined,
                   signers: tx.transaction.message.accountKeys.filter((k) => k.signer).map((k) => k.pubkey),
-                  tokens: tokenChanges(tx.transaction.message.accountKeys.map((k) => k.pubkey), tx.meta?.preTokenBalances ?? [], tx.meta?.postTokenBalances ?? [])
+                  tokens: tokenChanges(
+                    tx.transaction.message.accountKeys.map((k) => k.pubkey),
+                    tx.meta?.preTokenBalances ?? [],
+                    tx.meta?.postTokenBalances ?? []
+                  )
                 }
                 : undefined
             )
@@ -172,7 +212,9 @@ export class Chain extends Context.Service<Chain, {
               // Its own newest blockhash: what a quote simulates was built without one (Solana.simulate).
               replaceRecentBlockhash: true,
               commitment: "confirmed",
-              ...(watch.length > 0 ? { accounts: { encoding: "base64" as const, addresses: watch.map((k) => k.toBase58()) } } : {})
+              ...(watch.length > 0
+                ? { accounts: { encoding: "base64" as const, addresses: watch.map((k) => k.toBase58()) } }
+                : {})
             })).pipe(
               Effect.map(({ value }) => ({
                 error: value.err ? txError(value.err) : undefined,
@@ -182,13 +224,25 @@ export class Chain extends Context.Service<Chain, {
                 units: value.unitsConsumed,
                 accounts: watch.map((_, i) => {
                   const a = value.accounts?.[i]
-                  return a ? { owner: new PublicKey(a.owner), lamports: BigInt(a.lamports), data: Buffer.from(a.data[0] ?? "", "base64") } : undefined
+                  return a
+                    ? {
+                      owner: new PublicKey(a.owner),
+                      lamports: BigInt(a.lamports),
+                      data: Buffer.from(a.data[0] ?? "", "base64")
+                    }
+                    : undefined
                 })
               }))
             ),
-        balance: (key) => rpc("balance", () => conn.getBalanceAndContext(key, "confirmed").then((r) => r.value)).pipe(Effect.map(BigInt)),
+        balance: (key) =>
+          rpc("balance", () => conn.getBalanceAndContext(key, "confirmed").then((r) => r.value)).pipe(
+            Effect.map(BigInt)
+          ),
         signatures: (key, limit, until) =>
-          rpc("signatures", () => conn.getSignaturesForAddress(key, { limit, ...(until ? { until } : {}) }, "confirmed")).pipe(
+          rpc(
+            "signatures",
+            () => conn.getSignaturesForAddress(key, { limit, ...(until ? { until } : {}) }, "confirmed")
+          ).pipe(
             Effect.map((s) => s.map((x) => x.signature))
           )
       })
@@ -209,16 +263,24 @@ const RPC_TRY = "8 seconds"
  * says only "fetch failed"; the cause says why (a connect timeout, a reset, an unreachable network).
  */
 export const rpcFailure = (e: unknown): string => {
-  const cause = (e as { cause?: { code?: unknown; name?: unknown; errors?: ReadonlyArray<{ code?: unknown }> } } | null)?.cause
+  const cause = (e as { cause?: { code?: unknown; name?: unknown; errors?: ReadonlyArray<{ code?: unknown }> } } | null)
+    ?.cause
   // Codes only: a cause's message can name the host.
-  const codes = cause ? [cause.code, ...(cause.errors ?? []).map((x) => x.code)].filter((c) => typeof c === "string") : []
-  const detail = codes.length > 0 ? [...new Set(codes)].join(", ") : typeof cause?.name === "string" ? cause.name : undefined
+  const codes = cause
+    ? [cause.code, ...(cause.errors ?? []).map((x) => x.code)].filter((c) => typeof c === "string")
+    : []
+  const detail = codes.length > 0
+    ? [...new Set(codes)].join(", ")
+    : typeof cause?.name === "string"
+    ? cause.name
+    : undefined
   return detail ? `${e} (${detail})` : String(e)
 }
 
 /** Worth asking again: the network failed (fetch threw, with a cause), the try timed out, or the RPC failed itself (HTTP 5xx). */
 const transient = (e: unknown) =>
-  e === TIMED_OUT || (e instanceof TypeError && e.cause !== undefined) || /^5\d\d /.test(e instanceof Error ? e.message : "")
+  e === TIMED_OUT || (e instanceof TypeError && e.cause !== undefined) ||
+  /^5\d\d /.test(e instanceof Error ? e.message : "")
 const TIMED_OUT = Symbol("timed out")
 
 /**
@@ -230,7 +292,9 @@ export const rpc = <A>(what: string, f: () => Promise<A>): Effect.Effect<A, Sola
   Effect.tryPromise({ try: f, catch: (e) => e }).pipe(
     Effect.timeoutOrElse({ duration: RPC_TRY, orElse: () => Effect.fail(TIMED_OUT) }),
     Effect.retry({ times: 2, schedule: Schedule.exponential("250 millis"), while: transient }),
-    Effect.mapError((e) => new SolanaUnavailable({ message: `${what}: ${e === TIMED_OUT ? "timed out" : rpcFailure(e)}` }))
+    Effect.mapError((e) =>
+      new SolanaUnavailable({ message: `${what}: ${e === TIMED_OUT ? "timed out" : rpcFailure(e)}` })
+    )
   )
 
 /** What a parsed transaction did to token balances, from its balances before and after (`keys`: its accounts, in order). */
@@ -243,11 +307,22 @@ const tokenChanges = (
   for (const [list, sign] of [[pre, -1n], [post, 1n]] as const) {
     for (const b of list) {
       const was = changes.get(b.accountIndex)
-      changes.set(b.accountIndex, { mint: b.mint, owner: b.owner ?? was?.owner, change: (was?.change ?? 0n) + sign * BigInt(b.uiTokenAmount.amount) })
+      changes.set(b.accountIndex, {
+        mint: b.mint,
+        owner: b.owner ?? was?.owner,
+        change: (was?.change ?? 0n) + sign * BigInt(b.uiTokenAmount.amount)
+      })
     }
   }
   return [...changes].flatMap(([i, c]) =>
-    keys[i] && c.change !== 0n ? [{ account: keys[i], owner: c.owner ? new PublicKey(c.owner) : undefined, mint: new PublicKey(c.mint), change: c.change }] : []
+    keys[i] && c.change !== 0n
+      ? [{
+        account: keys[i],
+        owner: c.owner ? new PublicKey(c.owner) : undefined,
+        mint: new PublicKey(c.mint),
+        change: c.change
+      }]
+      : []
   )
 }
 
@@ -266,7 +341,9 @@ const submitFailure = (e: unknown): Effect.Effect<void, SolanaUnavailable | Refu
 }
 
 /** localnet, devnet or mainnet. Anything else refuses to start, so a typo can't switch off the non-mainnet guards. */
-export const Cluster = Config.Literals(["localnet", "devnet", "mainnet"], "SOLANA_CLUSTER").pipe(Config.withDefault("devnet"))
+export const Cluster = Config.Literals(["localnet", "devnet", "mainnet"], "SOLANA_CLUSTER").pipe(
+  Config.withDefault("devnet")
+)
 
 /** This deployment's program: staging and production each have their own (ADR-0015, "Environments"). */
 export const ProgramId = Config.String("SOLANA_PROGRAM_ID").pipe(
@@ -295,7 +372,9 @@ export type SignerName = "operator" | "payWallet"
  * A signature from a key we don't hold, on a transaction we built and signed: the verifier's (ADR-0018). Given the
  * transaction (base64, with our signatures), it answers with its key and its signature of the message.
  */
-export type Cosigner<E> = (transaction: string) => Effect.Effect<{ readonly key: PublicKey; readonly signature: Uint8Array }, E>
+export type Cosigner<E> = (
+  transaction: string
+) => Effect.Effect<{ readonly key: PublicKey; readonly signature: Uint8Array }, E>
 
 /** How a prepared transaction is built: its compute limit, and lookup tables, which make it a v0 transaction. */
 export interface PrepareOptions {
@@ -307,7 +386,16 @@ export interface PrepareOptions {
 
 /** Whether `signature` is `key`'s Ed25519 signature of `message`. */
 export const signedBy = (key: PublicKey, message: Uint8Array, signature: Uint8Array) =>
-  verify(null, message, createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), key.toBuffer()]), format: "der", type: "spki" }), signature)
+  verify(
+    null,
+    message,
+    createPublicKey({
+      key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), key.toBuffer()]),
+      format: "der",
+      type: "spki"
+    }),
+    signature
+  )
 
 const rejected = (error: TxError, logs: ReadonlyArray<string>) => {
   const ours = error.code === undefined ? undefined : programError(error.code)
@@ -380,7 +468,11 @@ export class Solana extends Context.Service<Solana, {
    * Checks a prepared transaction came back unchanged and signed by its customer, `account` (the signed-in one), within
    * the co-signs a day we pay for an account (SOLANA_DAILY_COSIGNS), then signs as fee payer, sends and waits.
    */
-  cosign(transaction: string, token: string, account: string): Effect.Effect<Outcome, ProgramRejected | SolanaUnavailable | NotOurs>
+  cosign(
+    transaction: string,
+    token: string,
+    account: string
+  ): Effect.Effect<Outcome, ProgramRejected | SolanaUnavailable | NotOurs>
   /** Each account's co-signs so far today (UTC), as `cosign` counts them. */
   readonly cosignsToday: Effect.Effect<ReadonlyArray<readonly [account: string, count: number]>>
   /**
@@ -407,15 +499,31 @@ export class Solana extends Context.Service<Solana, {
 
       const account = (key: PublicKey) => chain.accounts([key]).pipe(Effect.map((a) => a[0]))
       const decoded = <T>(name: "Config" | "Customer" | "Checkout" | "Randomness" | "Verifier", key: PublicKey) =>
-        account(key).pipe(Effect.map((a) => a && a.owner.equals(program.id) && a.data.length > 0 ? decodeAccount<T>(name, a.data) : undefined))
+        account(key).pipe(
+          Effect.map((a) =>
+            a && a.owner.equals(program.id) && a.data.length > 0 ? decodeAccount<T>(name, a.data) : undefined
+          )
+        )
 
       const config = decoded<ProgramConfig>("Config", program.config).pipe(
-        Effect.flatMap((c) => c ? Effect.succeed(c) : Effect.fail(new SolanaUnavailable({ message: `the program at ${program.id.toBase58()} isn't initialized` })))
+        Effect.flatMap((c) =>
+          c
+            ? Effect.succeed(c)
+            : Effect.fail(
+              new SolanaUnavailable({ message: `the program at ${program.id.toBase58()} isn't initialized` })
+            )
+        )
       )
 
       let kept: { readonly config: ProgramConfig; readonly at: number } | undefined
-      const keep = Effect.tap(config, (c) => Effect.map(Clock.currentTimeMillis, (at) => void (kept = { config: c, at })))
-      const recentConfig = Effect.flatMap(Clock.currentTimeMillis, (now) => kept && now - kept.at < RECENT_CONFIG_MS ? Effect.succeed(kept.config) : keep)
+      const keep = Effect.tap(
+        config,
+        (c) => Effect.map(Clock.currentTimeMillis, (at) => void (kept = { config: c, at }))
+      )
+      const recentConfig = Effect.flatMap(
+        Clock.currentTimeMillis,
+        (now) => kept && now - kept.at < RECENT_CONFIG_MS ? Effect.succeed(kept.config) : keep
+      )
       // ponytail: one RPC read every 15 s whatever the traffic (about 5,800 a day). It also keeps a connection to the RPC
       // open (web3.js drops one idle for 19 s), so a quiet server's next read doesn't wait on a new TCP and TLS handshake.
       yield* keep.pipe(Effect.ignore, Effect.repeat(Schedule.spaced("15 seconds")), Effect.forkScoped)
@@ -423,7 +531,11 @@ export class Solana extends Context.Service<Solana, {
       const need = <A>(key: A | undefined, name: string) =>
         key ? Effect.succeed(key) : Effect.fail(new SolanaUnavailable({ message: `${name} isn't set` }))
 
-      const build = (ixs: ReadonlyArray<TransactionInstruction>, signers: ReadonlyArray<Keypair>, recent = chain.blockhash) =>
+      const build = (
+        ixs: ReadonlyArray<TransactionInstruction>,
+        signers: ReadonlyArray<Keypair>,
+        recent = chain.blockhash
+      ) =>
         Effect.gen(function*() {
           const payer = yield* need(feePayer, "SOLANA_FEE_PAYER_SECRET_KEY")
           const { blockhash, lastValidBlockHeight } = yield* recent
@@ -439,7 +551,12 @@ export class Solana extends Context.Service<Solana, {
       const outcome = (signature: string, ran: Ran) =>
         ran.error
           ? Effect.fail(rejected(ran.error, ran.logs))
-          : Effect.succeed({ signature, events: decodeEvents(ran.logs, ran.inner), returnData: ran.returnData, units: ran.units })
+          : Effect.succeed({
+            signature,
+            events: decodeEvents(ran.logs, ran.inner),
+            returnData: ran.returnData,
+            units: ran.units
+          })
 
       /** Waits for `signed` to land, sending it again now and then, until its blockhash has expired. */
       const deliver = (signed: Signed): Effect.Effect<Outcome, ProgramRejected | SolanaUnavailable | TxExpired> =>
@@ -464,25 +581,37 @@ export class Solana extends Context.Service<Solana, {
       const send: Solana["Service"]["send"] = (ixs, signers, persist, cosign) =>
         Effect.gen(function*() {
           const keys = yield* Effect.forEach(signers, (s) =>
-            s === "operator" ? need(operator, "SOLANA_OPERATOR_SECRET_KEY") : need(payWallet, "SOLANA_PAY_WALLET_SECRET_KEY"))
+            s === "operator"
+              ? need(operator, "SOLANA_OPERATOR_SECRET_KEY")
+              : need(payWallet, "SOLANA_PAY_WALLET_SECRET_KEY"))
           const { tx, lastValidBlockHeight } = yield* build(ixs, keys)
           if (cosign) {
-            const { key, signature } = yield* cosign(tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64"))
+            const { key, signature } = yield* cosign(
+              tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64")
+            )
             tx.addSignature(key, Buffer.from(signature))
           }
           // Every signature must be there and check, the cosigner's too.
-          const bytes = yield* Effect.try({ try: () => tx.serialize().toString("base64"), catch: (e) => new SolanaUnavailable({ message: `not fully signed: ${e}` }) })
+          const bytes = yield* Effect.try({
+            try: () => tx.serialize().toString("base64"),
+            catch: (e) => new SolanaUnavailable({ message: `not fully signed: ${e}` })
+          })
           const signed = { signature: base58.encode(tx.signature!), bytes, lastValidBlockHeight }
           yield* persist(signed)
           return yield* deliver(signed).pipe(
             // Freshly signed, it can't have expired before its first send: only an hour-long outage gets here.
-            Effect.catchTag("TxExpired", (e) => Effect.fail(new SolanaUnavailable({ message: `expired before landing: ${e.signature}` })))
+            Effect.catchTag(
+              "TxExpired",
+              (e) => Effect.fail(new SolanaUnavailable({ message: `expired before landing: ${e.signature}` }))
+            )
           )
         })
 
       const prepare: Solana["Service"]["prepare"] = (ixs, signer, options = {}) =>
         Effect.gen(function*() {
-          const payer = options.payer ? { publicKey: options.payer } : yield* need(feePayer, "SOLANA_FEE_PAYER_SECRET_KEY")
+          const payer = options.payer
+            ? { publicKey: options.payer }
+            : yield* need(feePayer, "SOLANA_FEE_PAYER_SECRET_KEY")
           if (!ixs.some((ix) => ix.keys.some((k) => k.isSigner && k.pubkey.equals(signer)))) {
             return yield* new SolanaUnavailable({ message: "the customer signs nothing in this transaction" })
           }
@@ -496,8 +625,15 @@ export class Solana extends Context.Service<Solana, {
             const tables = options.lookupTables
             return yield* Effect.try({
               try: () => {
-                const message = new TransactionMessage({ payerKey: payer.publicKey, recentBlockhash: blockhash, instructions: all }).compileToV0Message([...tables])
-                return { transaction: Buffer.from(new VersionedTransaction(message).serialize()).toString("base64"), token: bind(Buffer.from(message.serialize())) }
+                const message = new TransactionMessage({
+                  payerKey: payer.publicKey,
+                  recentBlockhash: blockhash,
+                  instructions: all
+                }).compileToV0Message([...tables])
+                return {
+                  transaction: Buffer.from(new VersionedTransaction(message).serialize()).toString("base64"),
+                  token: bind(Buffer.from(message.serialize()))
+                }
               },
               catch: (e) => new SolanaUnavailable({ message: `the transaction is too big: ${e}` })
             })
@@ -538,22 +674,38 @@ export class Solana extends Context.Service<Solana, {
           const message = Buffer.from(tx.message.serialize())
           const expected = Buffer.from(bind(message))
           const given = Buffer.from(token)
-          if (given.length !== expected.length || !timingSafeEqual(given, expected)) return yield* new NotOurs({ message: "That transaction isn't the one we prepared" })
+          if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+            return yield* new NotOurs({ message: "That transaction isn't the one we prepared" })
+          }
           // Every signature but ours must be there and valid: we pay only for what its customer signed.
           const signers = tx.message.staticAccountKeys.slice(0, tx.message.header.numRequiredSignatures)
-          const others = signers.flatMap((key, i) => key.equals(payer.publicKey) ? [] : [{ key, signature: tx.signatures[i]! }])
+          const others = signers.flatMap((key, i) =>
+            key.equals(payer.publicKey) ? [] : [{ key, signature: tx.signatures[i]! }]
+          )
           if (others.length === 0 || others.some((s) => !signedBy(s.key, message, s.signature))) {
             return yield* new NotOurs({ message: "That transaction isn't signed by its customer" })
           }
           // Each account's own transactions count against its own day, whoever sends them.
-          if (!others.some((s) => s.key.toBase58() === account)) return yield* new NotOurs({ message: "That transaction isn't yours" })
+          if (!others.some((s) => s.key.toBase58() === account)) {
+            return yield* new NotOurs({ message: "That transaction isn't yours" })
+          }
           if (!spendCosign(account)) {
-            return yield* new NotOurs({ message: `That's ${dailyCosigns} transactions today, the most Luckout pays for in a day. Try again tomorrow (UTC).` })
+            return yield* new NotOurs({
+              message:
+                `That's ${dailyCosigns} transactions today, the most Luckout pays for in a day. Try again tomorrow (UTC).`
+            })
           }
           tx.sign([payer])
           const lastValidBlockHeight = (yield* chain.blockHeight) + 150
-          return yield* deliver({ signature: base58.encode(tx.signatures[0]!), bytes: Buffer.from(tx.serialize()).toString("base64"), lastValidBlockHeight }).pipe(
-            Effect.catchTag("TxExpired", () => Effect.fail(new SolanaUnavailable({ message: "it expired before it landed; prepare it again" })))
+          return yield* deliver({
+            signature: base58.encode(tx.signatures[0]!),
+            bytes: Buffer.from(tx.serialize()).toString("base64"),
+            lastValidBlockHeight
+          }).pipe(
+            Effect.catchTag(
+              "TxExpired",
+              () => Effect.fail(new SolanaUnavailable({ message: "it expired before it landed; prepare it again" }))
+            )
           )
         })
 
@@ -565,11 +717,22 @@ export class Solana extends Context.Service<Solana, {
           })
           const message = tx.message.serialize()
           const signers = tx.message.staticAccountKeys.slice(0, tx.message.header.numRequiredSignatures)
-          if (feePayer && signers.some((k) => k.equals(feePayer.publicKey))) return yield* new NotOurs({ message: "Our fee payer signs only through cosign" })
-          if (signers.some((key, i) => !signedBy(key, message, tx.signatures[i]!))) return yield* new NotOurs({ message: "That transaction isn't fully signed" })
+          if (feePayer && signers.some((k) => k.equals(feePayer.publicKey))) {
+            return yield* new NotOurs({ message: "Our fee payer signs only through cosign" })
+          }
+          if (signers.some((key, i) => !signedBy(key, message, tx.signatures[i]!))) {
+            return yield* new NotOurs({ message: "That transaction isn't fully signed" })
+          }
           const lastValidBlockHeight = (yield* chain.blockHeight) + 150
-          return yield* deliver({ signature: base58.encode(tx.signatures[0]!), bytes: transaction, lastValidBlockHeight }).pipe(
-            Effect.catchTag("TxExpired", () => Effect.fail(new SolanaUnavailable({ message: "it expired before it landed; prepare it again" })))
+          return yield* deliver({
+            signature: base58.encode(tx.signatures[0]!),
+            bytes: transaction,
+            lastValidBlockHeight
+          }).pipe(
+            Effect.catchTag(
+              "TxExpired",
+              () => Effect.fail(new SolanaUnavailable({ message: "it expired before it landed; prepare it again" }))
+            )
           )
         })
 
@@ -594,7 +757,9 @@ export class Solana extends Context.Service<Solana, {
           Effect.gen(function*() {
             for (const signature of yield* chain.signatures(randomness, 10)) {
               const ran = yield* chain.landed(signature)
-              const answer = ran && !ran.error ? ran.outer?.map(vrfAnswerOf).find((a) => a?.input.equals(input)) : undefined
+              const answer = ran && !ran.error
+                ? ran.outer?.map(vrfAnswerOf).find((a) => a?.input.equals(input))
+                : undefined
               if (answer) return { signature, answer }
             }
             return undefined
@@ -615,7 +780,9 @@ export class Solana extends Context.Service<Solana, {
         transaction: (signature) =>
           chain.landed(signature).pipe(
             Effect.map((ran) =>
-              ran && !ran.error ? { signature, events: decodeEvents(ran.logs, ran.inner), returnData: ran.returnData, units: ran.units } : undefined
+              ran && !ran.error
+                ? { signature, events: decodeEvents(ran.logs, ran.inner), returnData: ran.returnData, units: ran.units }
+                : undefined
             )
           ),
         prepare,
@@ -634,21 +801,41 @@ export class Solana extends Context.Service<Solana, {
  */
 export const checkKeys = Effect.gen(function*() {
   const solana = yield* Solana
-  const config = yield* solana.config.pipe(Effect.catch((e) => Effect.die(`couldn't read the program's Config (${e.message})`)))
+  const config = yield* solana.config.pipe(
+    Effect.catch((e) => Effect.die(`couldn't read the program's Config (${e.message})`))
+  )
   const verifier = yield* solana.verifier.pipe(Effect.orDie)
   // The owner's key never goes on the server (ADR-0015): a server that was broken into would hold every owner power. Nor
   // does the verifier's (ADR-0018), which checks what the server asks.
-  for (const [name, key] of [["SOLANA_FEE_PAYER_SECRET_KEY", solana.feePayer], ["SOLANA_OPERATOR_SECRET_KEY", solana.operator], ["SOLANA_PAY_WALLET_SECRET_KEY", solana.payWallet]] as const) {
+  for (
+    const [name, key] of [
+      ["SOLANA_FEE_PAYER_SECRET_KEY", solana.feePayer],
+      ["SOLANA_OPERATOR_SECRET_KEY", solana.operator],
+      ["SOLANA_PAY_WALLET_SECRET_KEY", solana.payWallet]
+    ] as const
+  ) {
     if (key && (config.owner.equals(key) || config.pending_owner?.equals(key))) {
-      return yield* Effect.die(`${name} is the program's ${config.owner.equals(key) ? "owner" : "proposed owner"}. The owner's key stays in the owner's wallet, never on the server.`)
+      return yield* Effect.die(
+        `${name} is the program's ${
+          config.owner.equals(key) ? "owner" : "proposed owner"
+        }. The owner's key stays in the owner's wallet, never on the server.`
+      )
     }
-    if (key && verifier?.equals(key)) return yield* Effect.die(`${name} is the program's verifier. Its key stays with the verifier, never on the server.`)
+    if (key && verifier?.equals(key)) {
+      return yield* Effect.die(
+        `${name} is the program's verifier. Its key stays with the verifier, never on the server.`
+      )
+    }
   }
   if (solana.operator && !config.operator.equals(solana.operator)) {
-    return yield* Effect.die(`SOLANA_OPERATOR_SECRET_KEY is ${solana.operator.toBase58()}, but the program's operator is ${config.operator.toBase58()}`)
+    return yield* Effect.die(
+      `SOLANA_OPERATOR_SECRET_KEY is ${solana.operator.toBase58()}, but the program's operator is ${config.operator.toBase58()}`
+    )
   }
   const pay = yield* solana.account(config.pay_wallet).pipe(Effect.orDie)
   if (solana.payWallet && pay && !new PublicKey(pay.data.subarray(32, 64)).equals(solana.payWallet)) {
-    return yield* Effect.die(`SOLANA_PAY_WALLET_SECRET_KEY doesn't own the program's Pay Wallet account ${config.pay_wallet.toBase58()}`)
+    return yield* Effect.die(
+      `SOLANA_PAY_WALLET_SECRET_KEY doesn't own the program's Pay Wallet account ${config.pay_wallet.toBase58()}`
+    )
   }
 })

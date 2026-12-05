@@ -22,19 +22,63 @@ test("IPv6 counts by /64, IPv4-mapped addresses as IPv4, anything else as given"
 test("a URL is limited as the route the router matches it to, whatever its case, slashes or encoding", () => {
   const router = FindMyWay.make<string>()
   const limits: Record<string, number> = {
-    "/auth/challenge": 20, "/auth/verify": 20, "/auth/verify-evm": 20,
-    "/telegram/link-code": 20, "/telegram/unlink": 20, "/transactions/submit": 20, "/transactions/withdrawal": 20,
-    "/deposits/approval": 20, "/deposits/address": 120, "/topup/swap": 20, "/topup/quote": 120,
-    "/catalog": 60, "/catalog/:id": 60, "/quote": 60, "/quote/cart": 60, "/browse": 60, "/mcp": 60, "/draws/:signature": 60,
-    "/telegram": 120, "/purchases": 120, "/purchases/:id": 120
+    "/auth/challenge": 20,
+    "/auth/verify": 20,
+    "/auth/verify-evm": 20,
+    "/telegram/link-code": 20,
+    "/telegram/unlink": 20,
+    "/transactions/submit": 20,
+    "/transactions/withdrawal": 20,
+    "/deposits/approval": 20,
+    "/deposits/address": 120,
+    "/topup/swap": 20,
+    "/topup/quote": 120,
+    "/catalog": 60,
+    "/catalog/:id": 60,
+    "/quote": 60,
+    "/quote/cart": 60,
+    "/browse": 60,
+    "/mcp": 60,
+    "/draws/:signature": 60,
+    "/telegram": 120,
+    "/purchases": 120,
+    "/purchases/:id": 120
   }
   for (const route of Object.keys(limits)) router.on("GET", route as `/${string}`, route)
   const variants = (path: string) => [
-    path, path.toUpperCase(), `/${path}`, `${path}/`, `${path}?x=1`, `${path};x=1`, `${path}#x`,
+    path,
+    path.toUpperCase(),
+    `/${path}`,
+    `${path}/`,
+    `${path}?x=1`,
+    `${path};x=1`,
+    `${path}#x`,
     // The last slash doubled, and the first letter percent-encoded ("/%61uth/challenge").
-    path.replace(/\/(?=[^/]*$)/, "//"), `/%${path.charCodeAt(1).toString(16)}${path.slice(2)}`, `http://host${path}`
+    path.replace(/\/(?=[^/]*$)/, "//"),
+    `/%${path.charCodeAt(1).toString(16)}${path.slice(2)}`,
+    `http://host${path}`
   ]
-  for (const path of ["/auth/challenge", "/auth/verify-evm", "/telegram/link-code", "/transactions/submit", "/transactions/withdrawal", "/deposits/approval", "/deposits/address", "/catalog", "/catalog/amazon-us", "/quote", "/quote/cart", "/browse", "/mcp", "/draws/5UfDuX", "/telegram", "/purchases", "/purchases/abc", "/topup/swap", "/topup/quote"]) {
+  for (const path of [
+    "/auth/challenge",
+    "/auth/verify-evm",
+    "/telegram/link-code",
+    "/transactions/submit",
+    "/transactions/withdrawal",
+    "/deposits/approval",
+    "/deposits/address",
+    "/catalog",
+    "/catalog/amazon-us",
+    "/quote",
+    "/quote/cart",
+    "/browse",
+    "/mcp",
+    "/draws/5UfDuX",
+    "/telegram",
+    "/purchases",
+    "/purchases/abc",
+    "/topup/swap",
+    "/topup/quote"
+  ]) {
     for (const url of variants(path)) {
       const route = router.find("GET", url)?.handler
       assert.ok(route, `the router matches ${url}`)
@@ -55,7 +99,9 @@ const answered = (path: string, headers: Record<string, string>) =>
     rateLimit(Effect.succeed(HttpServerResponse.empty({ status: 204 }))).pipe(
       Effect.provideService(
         HttpServerRequest.HttpServerRequest,
-        HttpServerRequest.fromWeb(new Request(`http://api.test${path}`, { method: "POST", headers })).modify({ remoteAddress: Option.some("127.0.0.1") })
+        HttpServerRequest.fromWeb(new Request(`http://api.test${path}`, { method: "POST", headers })).modify({
+          remoteAddress: Option.some("127.0.0.1")
+        })
       ),
       Effect.map((response) => response.status)
     )
@@ -68,26 +114,47 @@ test("a caller on Cloudflare's own network can't choose who its requests count a
   // A Worker on someone else's zone calls sign-in 25 times, each time claiming a new address.
   const statuses: Array<number> = []
   for (let i = 0; i < 25; i++) {
-    statuses.push(await answered("/auth/challenge", { "x-forwarded-for": `198.51.100.${i}, ${WORKER}, ${EDGE}`, "cf-connecting-ip": WORKER }))
+    statuses.push(
+      await answered("/auth/challenge", {
+        "x-forwarded-for": `198.51.100.${i}, ${WORKER}, ${EDGE}`,
+        "cf-connecting-ip": WORKER
+      })
+    )
   }
   assert.deepEqual(statuses, [...Array(20).fill(204), ...Array(5).fill(429)], "all 25 counted as one caller")
 
   // The same Worker claims a customer's address until it is limited; the customer isn't.
   const victim = "203.0.113.77"
-  for (let i = 0; i < 25; i++) await answered("/telegram/link-code", { "x-forwarded-for": `${victim}, ${WORKER}, ${EDGE}`, "cf-connecting-ip": WORKER })
-  assert.equal(await answered("/auth/challenge", { "x-forwarded-for": `${victim}, ${EDGE}`, "cf-connecting-ip": victim }), 204)
+  for (let i = 0; i < 25; i++) {
+    await answered("/telegram/link-code", {
+      "x-forwarded-for": `${victim}, ${WORKER}, ${EDGE}`,
+      "cf-connecting-ip": WORKER
+    })
+  }
+  assert.equal(
+    await answered("/auth/challenge", { "x-forwarded-for": `${victim}, ${EDGE}`, "cf-connecting-ip": victim }),
+    204
+  )
 })
 
 test("visitors behind one Cloudflare address are limited apart, and Cloudflare's header counts for nothing on a direct connection", async () => {
   // Two visitors arrive through the same Cloudflare edge: one using up its limit leaves the other alone.
-  const through = (visitor: string) => answered("/transactions/submit", { "x-forwarded-for": `${visitor}, ${EDGE}`, "cf-connecting-ip": visitor })
+  const through = (visitor: string) =>
+    answered("/transactions/submit", { "x-forwarded-for": `${visitor}, ${EDGE}`, "cf-connecting-ip": visitor })
   for (let i = 0; i < 20; i++) assert.equal(await through("198.51.100.201"), 204)
   assert.equal(await through("198.51.100.201"), 429)
   assert.equal(await through("198.51.100.202"), 204)
 
   // Someone who reaches nginx without Cloudflare writes CF-Connecting-IP themselves: it changes nothing.
   const direct: Array<number> = []
-  for (let i = 0; i < 25; i++) direct.push(await answered("/auth/verify", { "x-forwarded-for": `203.0.113.${i}, 198.51.100.210`, "cf-connecting-ip": `203.0.113.${i}` }))
+  for (let i = 0; i < 25; i++) {
+    direct.push(
+      await answered("/auth/verify", {
+        "x-forwarded-for": `203.0.113.${i}, 198.51.100.210`,
+        "cf-connecting-ip": `203.0.113.${i}`
+      })
+    )
+  }
   assert.deepEqual(direct, [...Array(20).fill(204), ...Array(5).fill(429)])
 })
 

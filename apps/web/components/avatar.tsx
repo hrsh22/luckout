@@ -3,7 +3,13 @@ import { cn } from "cn"
 
 /** A glossy orb in a colour that belongs to this account. */
 export function Avatar({ id, size = 32, className }: { id: string; size?: number; className?: string }) {
-  return <span aria-hidden="true" className={cn("orb inline-block", className)} style={{ ...orbVars(keyPalette(id)), width: size, height: size }} />
+  return (
+    <span
+      aria-hidden="true"
+      className={cn("orb inline-block", className)}
+      style={{ ...orbVars(keyPalette(id)), width: size, height: size }}
+    />
+  )
 }
 
 /** A Solana address (base58) shortens to its ends. */

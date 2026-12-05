@@ -1,5 +1,13 @@
 import { Context, Schema } from "effect"
-import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity, OpenApi } from "effect/http-api"
+import {
+  HttpApi,
+  HttpApiEndpoint,
+  HttpApiGroup,
+  HttpApiMiddleware,
+  HttpApiSchema,
+  HttpApiSecurity,
+  OpenApi
+} from "effect/http-api"
 
 export * from "./amounts.ts"
 export * from "./limits.ts"
@@ -98,10 +106,12 @@ export class Unauthorized extends Schema.TaggedError<Unauthorized>()(
  */
 export const sessionCookie = HttpApiSecurity.apiKey({ key: "__Host-luckout_session", in: "cookie" })
 
-export class Authorization extends HttpApiMiddleware.Service<Authorization, { provides: CurrentAccount; requires: never }>()(
-  "luckout/Authorization",
-  { security: { cookie: sessionCookie }, error: Unauthorized }
-) {}
+export class Authorization
+  extends HttpApiMiddleware.Service<Authorization, { provides: CurrentAccount; requires: never }>()(
+    "luckout/Authorization",
+    { security: { cookie: sessionCookie }, error: Unauthorized }
+  )
+{}
 
 /** Who signed in, and until when. The token itself is only ever in the `sessionCookie`. */
 export class Session extends Schema.Class<Session>("Session")({
@@ -141,7 +151,8 @@ export class Draw extends Schema.Class<Draw>("Draw")({
  * A Draw Proof page's path. One transaction may finish several Checkouts' Draws, each numbering its cards from 0, so a
  * card is named by its Checkout and its place in it.
  */
-export const drawProofPath = (tx: string, checkout: string, card: number) => `/draw/${tx}?checkout=${checkout}&card=${card}`
+export const drawProofPath = (tx: string, checkout: string, card: number) =>
+  `/draw/${tx}?checkout=${checkout}&card=${card}`
 
 /** "waiting": we're topping up our Bitrefill credit for this card; the customer isn't charged until it's ordered. */
 export const PurchaseStatus = Schema.Literals(["pending", "waiting", "delivered", "failed", "rejected"])
@@ -175,7 +186,9 @@ export class Purchase extends Schema.Class<Purchase>("Purchase")({
    * A failed card's refund that had been advanced to pay Bitrefill (ADR-0016), so it comes back from our Pay Wallet rather
    * than the program's Vault: that part, and once it's in the Balance, when and by which transaction.
    */
-  refund: Schema.optional(Schema.Struct({ amount: MicroUsdc, paidAt: Schema.optional(Schema.String), paidTx: Schema.optional(Schema.String) })),
+  refund: Schema.optional(
+    Schema.Struct({ amount: MicroUsdc, paidAt: Schema.optional(Schema.String), paidTx: Schema.optional(Schema.String) })
+  ),
   /** The purchase's id in the contract, once admitted: what reclaim and retry_draw take. */
   contractPurchaseId: Schema.optional(Schema.Int),
   createdAt: Schema.String,
@@ -200,7 +213,14 @@ export class PurchasePage extends Schema.Class<PurchasePage>("PurchasePage")({
 export const Activity = Schema.Union([
   Schema.Struct({ kind: Schema.Literals(["card", "cashback"]), at: Schema.String, purchase: Purchase }),
   Schema.Struct({ kind: Schema.Literal("deposit"), at: Schema.String, id: Schema.String, amount: MicroUsdc }),
-  Schema.Struct({ kind: Schema.Literal("withdrawal"), at: Schema.String, id: Schema.String, amount: MicroUsdc, fee: MicroUsdc, to: Schema.optional(Schema.String) })
+  Schema.Struct({
+    kind: Schema.Literal("withdrawal"),
+    at: Schema.String,
+    id: Schema.String,
+    amount: MicroUsdc,
+    fee: MicroUsdc,
+    to: Schema.optional(Schema.String)
+  })
 ])
 export type Activity = typeof Activity.Type
 
@@ -491,13 +511,21 @@ export class PurchasesApi extends HttpApiGroup.make("purchases").add(
   }),
   /** Newest first, a page at a time. `before` is the `next` of the page before: the id of its last purchase. */
   HttpApiEndpoint.get("list", "/purchases", {
-    query: { before: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i))) },
+    query: {
+      before: Schema.optional(
+        Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i))
+      )
+    },
     success: PurchasePage
   }),
   HttpApiEndpoint.get("get", "/purchases/:id", { params: { id: Schema.String }, success: Purchase, error: NotFound }),
   /** The Balance's Activity, newest first, a page at a time. `before` is the `next` of the page before. */
   HttpApiEndpoint.get("activity", "/activity", {
-    query: { before: Schema.optional(Schema.String.check(Schema.isPattern(/^(card|cashback|deposit|withdrawal):[0-9A-Za-z-]{1,100}$/))) },
+    query: {
+      before: Schema.optional(
+        Schema.String.check(Schema.isPattern(/^(card|cashback|deposit|withdrawal):[0-9A-Za-z-]{1,100}$/))
+      )
+    },
     success: ActivityPage
   }),
   /** The customer has seen their Activity up to `at`, the `asOf` of the page they were shown: in the Wallet, or in Purchases. */
@@ -509,7 +537,11 @@ export class PurchasesApi extends HttpApiGroup.make("purchases").add(
     success: HttpApiSchema.NoContent
   }),
   /** Cancels a purchase still waiting for credit; nothing was charged. */
-  HttpApiEndpoint.post("cancel", "/purchases/:id/cancel", { params: { id: Schema.String }, success: Purchase, error: [NotFound, PurchaseInvalid] }),
+  HttpApiEndpoint.post("cancel", "/purchases/:id/cancel", {
+    params: { id: Schema.String },
+    success: Purchase,
+    error: [NotFound, PurchaseInvalid]
+  }),
   /**
    * Marks the customer's own delivered card used, or unused again. Their own note: it changes nothing about money, the
    * Draw, Cashback or Reclaim. Marking it used again keeps when it was first marked.
@@ -527,7 +559,10 @@ export class PurchasesApi extends HttpApiGroup.make("purchases").add(
     error: PurchaseInvalid
   }),
   /** Where the customer logs in to their own Bitrefill account; Bitrefill sends them back through /bitrefill/callback to the Wallet page. */
-  HttpApiEndpoint.post("connectBitrefill", "/bitrefill/connect", { success: Schema.Struct({ url: Schema.String }), error: PurchaseInvalid }),
+  HttpApiEndpoint.post("connectBitrefill", "/bitrefill/connect", {
+    success: Schema.Struct({ url: Schema.String }),
+    error: PurchaseInvalid
+  }),
   /** Back from Bitrefill: the Wallet page hands over the code, which is exchanged only for the account that started connecting. */
   HttpApiEndpoint.post("finishBitrefill", "/bitrefill/finish", {
     payload: Schema.Struct({ code: Schema.String, state: Schema.String }),
@@ -544,7 +579,11 @@ export class PurchasesApi extends HttpApiGroup.make("purchases").add(
  */
 export class TelegramApi extends HttpApiGroup.make("telegram").add(
   HttpApiEndpoint.get("status", "/telegram", {
-    success: Schema.Struct({ linked: Schema.Boolean, telegramName: Schema.optional(Schema.String), botUrl: Schema.optional(Schema.String) })
+    success: Schema.Struct({
+      linked: Schema.Boolean,
+      telegramName: Schema.optional(Schema.String),
+      botUrl: Schema.optional(Schema.String)
+    })
   }),
   HttpApiEndpoint.post("unlink", "/telegram/unlink", { success: HttpApiSchema.NoContent })
 ).middleware(Authorization) {}
@@ -665,7 +704,10 @@ export class TopUpApi extends HttpApiGroup.make("topup").add(
   }),
   /** USDT or ORE in the customer's wallet into their Balance: `amount` in the token's base units, all of it by default. */
   HttpApiEndpoint.post("swap", "/topup/swap", {
-    payload: Schema.Struct({ assetId: Schema.String, amount: Schema.optional(Schema.String.check(Schema.isPattern(/^[1-9]\d{0,29}$/))) }),
+    payload: Schema.Struct({
+      assetId: Schema.String,
+      amount: Schema.optional(Schema.String.check(Schema.isPattern(/^[1-9]\d{0,29}$/)))
+    }),
     success: SwapTx,
     error: TopUpUnavailable
   }),
@@ -712,7 +754,10 @@ const Setting = MicroUsdc.check(Schema.isGreaterThanOrEqualTo(0))
 export const OwnerAction = Schema.Union([
   Schema.TaggedStruct("set_paused", { paused: Schema.Boolean }),
   /** `fixed` null is off; the share is required and at most 50%, as the program checks. */
-  Schema.TaggedStruct("set_cashback_cap", { fixed: Schema.NullOr(Amount), reserveBps: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5_000 })) }),
+  Schema.TaggedStruct("set_cashback_cap", {
+    fixed: Schema.NullOr(Amount),
+    reserveBps: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5_000 }))
+  }),
   Schema.TaggedStruct("set_repay_cap", { daily: Setting }),
   Schema.TaggedStruct("set_min_lucky_checkout", { amount: Setting }),
   Schema.TaggedStruct("fund_reserve", { amount: Amount }),
@@ -866,7 +911,11 @@ export class AdminOverview extends Schema.Class<AdminOverview>("AdminOverview")(
     busiest: Schema.Struct({ orders: Schema.Int, daily: MicroUsdc, monthly: MicroUsdc })
   }),
   /** What every card the Pay Wallet paid, a guest's or on a customer's own Bitrefill account, has used of our paying address's own limits at Bitrefill (ADR-0015). */
-  paying: Schema.Struct({ daily: MicroUsdc, monthly: MicroUsdc, limits: Schema.Struct({ daily: MicroUsdc, monthly: MicroUsdc }) }),
+  paying: Schema.Struct({
+    daily: MicroUsdc,
+    monthly: MicroUsdc,
+    limits: Schema.Struct({ daily: MicroUsdc, monthly: MicroUsdc })
+  }),
   /** Cards we paid Bitrefill for that it didn't deliver: the ones whose refund from Bitrefill hasn't arrived first, then the latest. */
   undelivered: Schema.Array(UndeliveredCard)
 }) {}
@@ -974,16 +1023,28 @@ export class AdminApi extends HttpApiGroup.make("admin").add(
   }),
   HttpApiEndpoint.get("users", "/admin/users", { success: Schema.Array(AdminUser), error: NotFound }),
   /** Stops or restarts new purchases on the server, at once, without the owner's wallet. */
-  HttpApiEndpoint.post("sales", "/admin/sales", { payload: Schema.Struct({ open: Schema.Boolean }), success: ShopStatus, error: NotFound }),
+  HttpApiEndpoint.post("sales", "/admin/sales", {
+    payload: Schema.Struct({ open: Schema.Boolean }),
+    success: ShopStatus,
+    error: NotFound
+  }),
   HttpApiEndpoint.post("retry", "/admin/purchases/:id/retry", {
     params: { id: Schema.String },
     success: HttpApiSchema.NoContent,
     error: [NotFound, PurchaseInvalid]
   }),
   /** A buffer holding a build for an upgrade, checked against the program. */
-  HttpApiEndpoint.get("buffer", "/admin/buffers/:address", { params: { address: Address }, success: AdminBuffer, error: [NotFound, AdminInvalid] }),
+  HttpApiEndpoint.get("buffer", "/admin/buffers/:address", {
+    params: { address: Address },
+    success: AdminBuffer,
+    error: [NotFound, AdminInvalid]
+  }),
   /** An owner transaction, unsigned, for the owner's wallet to sign (paying its own fee) and `ownerSend` to send. */
-  HttpApiEndpoint.post("owner", "/admin/owner", { payload: OwnerAction, success: PreparedTransaction, error: [NotFound, AdminInvalid] }),
+  HttpApiEndpoint.post("owner", "/admin/owner", {
+    payload: OwnerAction,
+    success: PreparedTransaction,
+    error: [NotFound, AdminInvalid]
+  }),
   /** Sends an owner transaction as the owner's wallet signed it, and waits until it lands. */
   HttpApiEndpoint.post("ownerSend", "/admin/owner/send", {
     payload: Schema.Struct({ transaction: Schema.String.check(Schema.isMaxLength(4096)) }),
@@ -1048,8 +1109,16 @@ export class DepositsApi extends HttpApiGroup.make("deposits").add(
   /** null until the one-time approval opens it. */
   HttpApiEndpoint.get("account", "/account", { success: Schema.NullOr(CustomerAccount), error: ChainUnavailable }),
   HttpApiEndpoint.get("address", "/deposits/address", { success: DepositAddress, error: PurchaseInvalid }),
-  HttpApiEndpoint.post("approval", "/deposits/approval", { payload: Schema.Struct({ mode: Mode }), success: PreparedTransaction, error: PurchaseInvalid }),
-  HttpApiEndpoint.post("submit", "/transactions/submit", { payload: PreparedTransaction, success: Submitted, error: PurchaseInvalid }),
+  HttpApiEndpoint.post("approval", "/deposits/approval", {
+    payload: Schema.Struct({ mode: Mode }),
+    success: PreparedTransaction,
+    error: PurchaseInvalid
+  }),
+  HttpApiEndpoint.post("submit", "/transactions/submit", {
+    payload: PreparedTransaction,
+    success: Submitted,
+    error: PurchaseInvalid
+  }),
   /** What a withdrawal to `to` pays to open its USDC account, in micro-USDC: 0 when it has one. */
   HttpApiEndpoint.get("withdrawalFee", "/deposits/withdrawal-fee", {
     query: { to: Schema.String.check(Schema.isMaxLength(64)) },
@@ -1067,12 +1136,27 @@ export class DepositsApi extends HttpApiGroup.make("deposits").add(
     error: PurchaseInvalid
   }),
   HttpApiEndpoint.post("limits", "/transactions/limits", {
-    payload: Schema.Struct({ perPurchase: Schema.String.check(Schema.isPattern(/^\d{1,20}$/)), daily: Schema.String.check(Schema.isPattern(/^\d{1,20}$/)) }),
+    payload: Schema.Struct({
+      perPurchase: Schema.String.check(Schema.isPattern(/^\d{1,20}$/)),
+      daily: Schema.String.check(Schema.isPattern(/^\d{1,20}$/))
+    }),
     success: PreparedTransaction,
     error: PurchaseInvalid
   }),
-  HttpApiEndpoint.post("defaultMode", "/transactions/default-mode", { payload: Schema.Struct({ mode: Mode }), success: PreparedTransaction, error: PurchaseInvalid }),
-  HttpApiEndpoint.post("reclaim", "/transactions/reclaim", { payload: Schema.Struct({ purchaseId: Schema.String.check(Schema.isMaxLength(64)) }), success: PreparedTransaction, error: PurchaseInvalid })
+  HttpApiEndpoint.post("defaultMode", "/transactions/default-mode", {
+    payload: Schema.Struct({ mode: Mode }),
+    success: PreparedTransaction,
+    error: PurchaseInvalid
+  }),
+  HttpApiEndpoint.post("reclaim", "/transactions/reclaim", {
+    payload: Schema.Struct({ purchaseId: Schema.String.check(Schema.isMaxLength(64)) }),
+    success: PreparedTransaction,
+    error: PurchaseInvalid
+  })
 ).middleware(Authorization) {}
 
-export class Api extends HttpApi.make("luckout").add(SystemApi).add(CatalogApi).add(AuthApi).add(SessionApi).add(PurchasesApi).add(TelegramApi).add(TopUpApi).add(AdminApi).add(DepositsApi) {}
+export class Api
+  extends HttpApi.make("luckout").add(SystemApi).add(CatalogApi).add(AuthApi).add(SessionApi).add(PurchasesApi).add(
+    TelegramApi
+  ).add(TopUpApi).add(AdminApi).add(DepositsApi)
+{}

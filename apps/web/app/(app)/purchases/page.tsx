@@ -55,21 +55,34 @@ function Purchases() {
   return (
     <div className="flex flex-col gap-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <h1 className="font-display text-5xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">Purchases</h1>
+        <h1 className="font-display text-5xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">
+          Purchases
+        </h1>
         {delivered.length > 0 && (
           <div className="flex flex-wrap gap-2">
             <span className="pill !bg-white !px-4 !py-2 !text-sm">{delivered.length}{more} delivered</span>
-            {cashback > 0 && <span className="pill !bg-gold !px-4 !py-2 !text-sm !text-gold-ink">{usdDown(cashback)}{more} cashback</span>}
-            {free > 0 && <span className="pill !bg-gold-soft !px-4 !py-2 !text-sm !text-gold-ink">{free}{more} at 100% off</span>}
+            {cashback > 0 && (
+              <span className="pill !bg-gold !px-4 !py-2 !text-sm !text-gold-ink">
+                {usdDown(cashback)}
+                {more} cashback
+              </span>
+            )}
+            {free > 0 && (
+              <span className="pill !bg-gold-soft !px-4 !py-2 !text-sm !text-gold-ink">{free}{more} at 100% off</span>
+            )}
           </div>
         )}
       </div>
 
       <AwayBanner part="purchases" />
       {ready && !accountId && <SignInCard title="Sign in to see your purchases" body="Your cards, codes and Draws." />}
-      {list.result._tag === "Failure" && <p role="alert" className="font-medium text-bad">{errorMessage(failure(list.result))}</p>}
+      {list.result._tag === "Failure" && (
+        <p role="alert" className="font-medium text-bad">{errorMessage(failure(list.result))}</p>
+      )}
       {token && AsyncResult.isInitial(list.result) && (
-        <ul className="flex flex-col gap-3">{[0, 1, 2].map((i) => <li key={i} className="skeleton h-[84px] rounded-[1.75rem]" />)}</ul>
+        <ul className="flex flex-col gap-3">
+          {[0, 1, 2].map((i) => <li key={i} className="skeleton h-[84px] rounded-[1.75rem]" />)}
+        </ul>
       )}
       {purchases?.length === 0 && (
         <div className="card flex flex-col items-start gap-4 p-8 sm:p-10">
@@ -88,10 +101,17 @@ function Purchases() {
                 onClick={() => pick(s)}
                 className="group relative flex h-10 flex-1 items-center justify-center gap-2 rounded-full px-4 text-sm font-semibold text-ink-soft transition-colors hover:text-ink aria-pressed:text-white sm:flex-none sm:px-5"
               >
-                {shelf === s && <motion.span layoutId="shelf" className="absolute inset-0 rounded-full bg-ink" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
+                {shelf === s && (
+                  <motion.span
+                    layoutId="shelf"
+                    className="absolute inset-0 rounded-full bg-ink"
+                    transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                  />
+                )}
                 <span className="relative">{label}</span>
                 <span className="relative min-w-6 rounded-full bg-soft px-1.5 py-px text-xs tabular-nums text-muted group-aria-pressed:bg-white/15 group-aria-pressed:text-white">
-                  {counts[s]}{more}
+                  {counts[s]}
+                  {more}
                 </span>
               </button>
             ))}
@@ -99,12 +119,22 @@ function Purchases() {
           {shown && shown.length > 0
             ? (
               <ul className="flex flex-col gap-3">
-                {shown.map((p) => <PurchaseRow key={p.id} p={p} open={open === p.id} onToggle={() => setOpen(open === p.id ? undefined : p.id)} onUsed={keep} />)}
+                {shown.map((p) => (
+                  <PurchaseRow
+                    key={p.id}
+                    p={p}
+                    open={open === p.id}
+                    onToggle={() => setOpen(open === p.id ? undefined : p.id)}
+                    onUsed={keep}
+                  />
+                ))}
               </ul>
             )
             : (
               <div className="card flex flex-col items-start gap-2 p-6 sm:p-8">
-                <p className="font-display text-2xl font-extrabold">{shelf === "used" ? "No used cards yet" : "Nothing left to use"}</p>
+                <p className="font-display text-2xl font-extrabold">
+                  {shelf === "used" ? "No used cards yet" : "Nothing left to use"}
+                </p>
                 {shelf === "used"
                   ? <p className="max-w-md text-ink-soft">Mark a card used and it moves here.</p>
                   : counts.used > 0 && <p className="max-w-md text-ink-soft">They're all under Used.</p>}
@@ -129,26 +159,40 @@ function Purchases() {
 }
 
 /** One checkout's cards, right after paying: how many are ready, then each card, its code and its Draw. */
-function Order({ cards, open, setOpen }: { cards: ReadonlyArray<Purchase>; open: string | undefined; setOpen: (id: string | undefined) => void }) {
+function Order(
+  { cards, open, setOpen }: {
+    cards: ReadonlyArray<Purchase>
+    open: string | undefined
+    setOpen: (id: string | undefined) => void
+  }
+) {
   const ready = cards.filter((p) => p.status === "delivered").length
   const done = cards.every((p) => p.status !== "pending" && p.status !== "waiting")
   const waiting = cards.some((p) => p.status === "waiting")
   return (
     <div className="flex flex-col gap-8">
-      <Link href="/purchases" className="inline-flex items-center gap-2 self-start font-semibold text-muted hover:text-ink">
+      <Link
+        href="/purchases"
+        className="inline-flex items-center gap-2 self-start font-semibold text-muted hover:text-ink"
+      >
         <ArrowLeft size={18} />All purchases
       </Link>
       <div className="card flex flex-col gap-4 p-6 sm:p-8">
-        <span className={`grid size-12 place-items-center rounded-full ${done ? "bg-good-soft text-good" : "bg-soft text-ink-soft"}`}>
+        <span
+          className={`grid size-12 place-items-center rounded-full ${
+            done ? "bg-good-soft text-good" : "bg-soft text-ink-soft"
+          }`}
+        >
           {done ? <Check size={24} /> : <span className="size-3 animate-pulse rounded-full bg-current" />}
         </span>
         <div>
           <h1 className="font-display text-4xl leading-tight font-extrabold sm:text-5xl">
-            {done ? (ready === cards.length ? "Your cards are ready" : "Your order is done") : "Your cards are on their way"}
+            {done
+              ? (ready === cards.length ? "Your cards are ready" : "Your order is done")
+              : "Your cards are on their way"}
           </h1>
           <p className="mt-2 text-lg text-ink-soft">
-            {ready} of {cards.length} ready.{" "}
-            {done
+            {ready} of {cards.length} ready. {done
               ? ready < cards.length ? "The rest were refunded in full." : "Open a card for its code."
               : waiting
               // A checkout's cards wait together: all already paid (admitted), or none yet.
@@ -160,7 +204,14 @@ function Order({ cards, open, setOpen }: { cards: ReadonlyArray<Purchase>; open:
         </div>
       </div>
       <ul className="flex flex-col gap-3">
-        {cards.map((p) => <PurchaseRow key={p.id} p={p} open={open === p.id} onToggle={() => setOpen(open === p.id ? undefined : p.id)} />)}
+        {cards.map((p) => (
+          <PurchaseRow
+            key={p.id}
+            p={p}
+            open={open === p.id}
+            onToggle={() => setOpen(open === p.id ? undefined : p.id)}
+          />
+        ))}
       </ul>
     </div>
   )

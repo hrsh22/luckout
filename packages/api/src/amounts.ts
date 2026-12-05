@@ -13,7 +13,9 @@ export const tokenAmount = (formatted: string, symbol: string, dir: "up" | "down
   // The epsilon keeps exact values exact (1.07 stays 1.07, not 1.08) despite binary floating point.
   const step = STABLES.has(symbol) ? 0.01 : 10 ** (Math.floor(Math.log10(n)) - 5)
   const r = round(n / step + (dir === "up" ? -1e-9 : 1e-9)) * step
-  return STABLES.has(symbol) ? r.toFixed(2) : r.toLocaleString("en-US", { maximumSignificantDigits: 6, useGrouping: false })
+  return STABLES.has(symbol)
+    ? r.toFixed(2)
+    : r.toLocaleString("en-US", { maximumSignificantDigits: 6, useGrouping: false })
 }
 
 /** Base units → "12.5": exact, trailing zeros trimmed. */
@@ -28,7 +30,10 @@ export const formatUnits = (amount: string, decimals: number) => {
  * The least a FLEX_INPUT quote swaps, formatted like `amountInFormatted`; undefined when 1Click gave none. The token's
  * decimals come from the asset, or else from the quote's own amount and its formatted form.
  */
-export const minimumOf = (q: { readonly amountIn: string; readonly amountInFormatted: string; readonly minAmountIn?: string | undefined }, decimals?: number) => {
+export const minimumOf = (
+  q: { readonly amountIn: string; readonly amountInFormatted: string; readonly minAmountIn?: string | undefined },
+  decimals?: number
+) => {
   if (!q.minAmountIn) return undefined
   const d = decimals ?? Math.round(Math.log10(Number(q.amountIn) / Number(q.amountInFormatted)))
   return Number.isInteger(d) && d >= 0 ? formatUnits(q.minAmountIn, d) : undefined

@@ -12,8 +12,10 @@ const read = (f: string) => readFileSync(new URL(f, root), "utf8")
 const tracked = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean)
 
 test("the server and the API use the program's own limits", () => {
-  const rust = read("programs/luckout/src/lib.rs") + read("programs/luckout/src/state.rs") + read("programs/luckout/src/game.rs")
-  const constant = (name: string) => Number(rust.match(new RegExp(`const ${name}: \\w+ = ([\\d_]+);`))![1]!.replaceAll("_", ""))
+  const rust = read("programs/luckout/src/lib.rs") + read("programs/luckout/src/state.rs") +
+    read("programs/luckout/src/game.rs")
+  const constant = (name: string) =>
+    Number(rust.match(new RegExp(`const ${name}: \\w+ = ([\\d_]+);`))![1]!.replaceAll("_", ""))
   assert.equal(MAX_CART, constant("MAX_CART"))
   assert.equal(Number(MIN_DEPOSIT), constant("MIN_DEPOSIT"))
   assert.equal(DEFAULT_LIMITS.perPurchase, constant("DEFAULT_PER_PURCHASE_LIMIT"))
@@ -36,7 +38,9 @@ test("a file the docs name in code font exists", () => {
 test("the docs name the pm2 process and the program ids the code uses", () => {
   const name = read("deploy/ecosystem.config.cjs").match(/name: "([\w-]+)"/)![1]
   for (const d of docs) {
-    for (const [, used] of read(d).matchAll(/`pm2 (?:start|stop|restart|reload|logs|delete) ([\w-]+)(?![\w/.-])/g)) assert.equal(used, name, d)
+    for (const [, used] of read(d).matchAll(/`pm2 (?:start|stop|restart|reload|logs|delete) ([\w-]+)(?![\w/.-])/g)) {
+      assert.equal(used, name, d)
+    }
   }
   const ids = [...read("programs/luckout/src/lib.rs").matchAll(/declare_id!\("(\w+)"\)/g)].map((m) => m[1]!)
   assert.equal(ids.length, 3)
@@ -56,8 +60,14 @@ test("git holds no private key or token", () => {
     /\bsk-[A-Za-z0-9_-]{32,}\b/
   ]
   const found = tracked
-    .filter((f) => existsSync(new URL(f, root)) && !/\.(png|jpe?g|gif|ico|webp|woff2?|ttf|so|lock)$|pnpm-lock\.yaml$/.test(f))
+    .filter((f) =>
+      existsSync(new URL(f, root)) && !/\.(png|jpe?g|gif|ico|webp|woff2?|ttf|so|lock)$|pnpm-lock\.yaml$/.test(f)
+    )
     .flatMap((f) => secrets.filter((re) => re.test(read(f))).map((re) => `${f}: ${re.source.slice(0, 30)}`))
   assert.deepEqual(found, [])
-  assert.deepEqual(tracked.filter((f) => /(^|\/)\.env(\.|$)/.test(f) && !f.endsWith(".env.example")), [], "a .env is tracked")
+  assert.deepEqual(
+    tracked.filter((f) => /(^|\/)\.env(\.|$)/.test(f) && !f.endsWith(".env.example")),
+    [],
+    "a .env is tracked"
+  )
 })

@@ -17,7 +17,10 @@ export const totals = (quotes: ReadonlyArray<Quote> | undefined) => {
  * Each Cart line with its copies' quotes (units are in line order): what the line costs in all and each, whether a
  * Lucky copy is at Normal (the reserve, or `belowMin`), and the smallest part of a copy that still plays when it covers only some.
  */
-export const pricedLines = <L extends { readonly mode: Quote["mode"]; readonly keys: ReadonlyArray<string> }>(lines: ReadonlyArray<L>, quotes: ReadonlyArray<Quote> | undefined) => {
+export const pricedLines = <L extends { readonly mode: Quote["mode"]; readonly keys: ReadonlyArray<string> }>(
+  lines: ReadonlyArray<L>,
+  quotes: ReadonlyArray<Quote> | undefined
+) => {
   let at = 0
   return lines.map((line) => {
     const mine = quotes?.slice(at, at + line.keys.length)
@@ -40,8 +43,10 @@ export const pricedLines = <L extends { readonly mode: Quote["mode"]; readonly k
  * quote_many caps each copy from the Free Reserve the copies before it leave. One card's odds and cap then aren't
  * each copy's, and the card page says they're the first card's.
  */
-export const laterPlayLess = (alone: Pick<Quote, "luckyAmount">, priced: { readonly normal: boolean; readonly plays: number | undefined }) =>
-  priced.normal || (priced.plays !== undefined && priced.plays < alone.luckyAmount)
+export const laterPlayLess = (
+  alone: Pick<Quote, "luckyAmount">,
+  priced: { readonly normal: boolean; readonly plays: number | undefined }
+) => priced.normal || (priced.plays !== undefined && priced.plays < alone.luckyAmount)
 
 /**
  * One card bought exactly as its quote showed: the quote's mode (Normal when the reserve couldn't cover a Lucky card),
@@ -59,8 +64,15 @@ export const purchaseRequest = (card: { readonly voucherId: string; readonly val
   })
 
 /** Several cards as one checkout, each as its quote showed. A class instance: the client refuses a plain object. */
-export const checkoutRequest = (items: ReadonlyArray<{ readonly line: { readonly voucherId: string; readonly value: string }; readonly key: string; readonly quote: Quote }>) =>
-  new NewCart({ items: items.map(({ line, key, quote }) => purchaseRequest(line, key, quote)) })
+export const checkoutRequest = (
+  items: ReadonlyArray<
+    {
+      readonly line: { readonly voucherId: string; readonly value: string }
+      readonly key: string
+      readonly quote: Quote
+    }
+  >
+) => new NewCart({ items: items.map(({ line, key, quote }) => purchaseRequest(line, key, quote)) })
 
 /** The customer's Spending Limits as the program keeps them (micro-USDC strings; a limit that's off is u64::MAX). */
 type Limits = Pick<ContractAccount, "per_purchase_limit" | "daily_limit" | "day" | "spent_today">

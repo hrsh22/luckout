@@ -13,7 +13,18 @@ import { modePalette } from "@/lib/palette"
 import { redemptionShown } from "@/lib/redemption"
 import { useMarkPurchase } from "@/lib/queries"
 import { drawProofPath, type Purchase } from "@luckout/api"
-import { Check, CheckCheck, ChevronDown, Copy, ExternalLink, LifeBuoy, Link2, LoaderCircle, ShieldCheck, Undo2 } from "lucide-react"
+import {
+  Check,
+  CheckCheck,
+  ChevronDown,
+  Copy,
+  ExternalLink,
+  LifeBuoy,
+  Link2,
+  LoaderCircle,
+  ShieldCheck,
+  Undo2
+} from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
 import Link from "next/link"
 import { useEffect, useState } from "react"
@@ -60,7 +71,12 @@ export function PurchaseResult({ p, onAgain }: { p: Purchase; onAgain: () => voi
   const r = redemptionShown(p.redemption)
   const refunded = p.status === "failed" || p.status === "rejected"
   return (
-    <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 260, damping: 26 }} className="flex flex-col gap-4">
+    <motion.div
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ type: "spring", stiffness: 260, damping: 26 }}
+      className="flex flex-col gap-4"
+    >
       <div
         className={`voucher relative overflow-hidden rounded-[1.75rem] p-6 ${refunded ? "shadow-card" : ""}`}
         style={{
@@ -85,9 +101,18 @@ export function PurchaseResult({ p, onAgain }: { p: Purchase; onAgain: () => voi
           <>
             <div className="perforation mt-6 -mx-6 opacity-70" aria-hidden="true" />
             <dl className="mt-4 grid grid-cols-3 gap-3 text-sm">
-              <div><dt className="opacity-70">Paid up front</dt><dd className="text-base font-semibold">{usdUp(p.maxPrice ?? paid)}</dd></div>
-              <div><dt className="opacity-70">Cashback</dt><dd className="text-base font-semibold">{usdDown(p.draw.cashback)}</dd></div>
-              <div><dt className="opacity-70">{modeName(p.mode)} roll</dt><dd className="text-base font-semibold">{p.draw.seed ? p.draw.roll : "—"}</dd></div>
+              <div>
+                <dt className="opacity-70">Paid up front</dt>
+                <dd className="text-base font-semibold">{usdUp(p.maxPrice ?? paid)}</dd>
+              </div>
+              <div>
+                <dt className="opacity-70">Cashback</dt>
+                <dd className="text-base font-semibold">{usdDown(p.draw.cashback)}</dd>
+              </div>
+              <div>
+                <dt className="opacity-70">{modeName(p.mode)} roll</dt>
+                <dd className="text-base font-semibold">{p.draw.seed ? p.draw.roll : "—"}</dd>
+              </div>
             </dl>
           </>
         )}
@@ -119,7 +144,12 @@ export function Progress() {
   return (
     <div className="mt-4 flex flex-col gap-2">
       <div className="h-1.5 overflow-hidden rounded-full bg-white/50">
-        <motion.div className="h-full rounded-full bg-current" initial={{ width: "4%" }} animate={{ width: "88%" }} transition={{ duration: 50, ease: [0.1, 0.6, 0.3, 1] }} />
+        <motion.div
+          className="h-full rounded-full bg-current"
+          initial={{ width: "4%" }}
+          animate={{ width: "88%" }}
+          transition={{ duration: 50, ease: [0.1, 0.6, 0.3, 1] }}
+        />
       </div>
       <p className="text-sm opacity-80">Usually under a minute. {seconds}s</p>
     </div>
@@ -139,7 +169,9 @@ function RefundOnItsWay({ p, className = "" }: { p: Purchase; className?: string
   const paid = !!p.refund.paidAt
   const tx = paid ? p.refund.paidTx : p.settleTx
   return (
-    <div className={`flex flex-col gap-2 rounded-[1.25rem] bg-soft p-4 text-ink sm:flex-row sm:items-center ${className}`}>
+    <div
+      className={`flex flex-col gap-2 rounded-[1.25rem] bg-soft p-4 text-ink sm:flex-row sm:items-center ${className}`}
+    >
       <p className="flex-1 text-[15px]">
         {paid
           ? <>The last {usd(p.refund.amount)} of your refund is back in your balance.</>
@@ -151,8 +183,14 @@ function RefundOnItsWay({ p, className = "" }: { p: Purchase; className?: string
           )}
       </p>
       {tx && (
-        <a href={explorer(tx)} target="_blank" rel="noreferrer" className={`${buttonVariants({ variant: "ghost", size: "sm" })} self-start sm:self-auto`}>
-          {paid ? "Refund transaction" : "Onchain record"}<ExternalLink />
+        <a
+          href={explorer(tx)}
+          target="_blank"
+          rel="noreferrer"
+          className={`${buttonVariants({ variant: "ghost", size: "sm" })} self-start sm:self-auto`}
+        >
+          {paid ? "Refund transaction" : "Onchain record"}
+          <ExternalLink />
         </a>
       )}
     </div>
@@ -164,16 +202,23 @@ function CancelWaiting({ id }: { id: string }) {
   const { token } = useSession()
   const [busy, setBusy] = useState(false)
   return (
-    <Button size="sm" variant="light" className="self-start" loading={busy} disabled={!token} onClick={async () => {
-      setBusy(true)
-      try {
-        await mutate({ purchases: [] }, (c) => c.purchases.cancel({ params: { id } }), token)
-        toast.success("Cancelled. You weren't charged.")
-      } catch (e) {
-        toast.error(errorMessage(e))
-      }
-      setBusy(false)
-    }}>
+    <Button
+      size="sm"
+      variant="light"
+      className="self-start"
+      loading={busy}
+      disabled={!token}
+      onClick={async () => {
+        setBusy(true)
+        try {
+          await mutate({ purchases: [] }, (c) => c.purchases.cancel({ params: { id } }), token)
+          toast.success("Cancelled. You weren't charged.")
+        } catch (e) {
+          toast.error(errorMessage(e))
+        }
+        setBusy(false)
+      }}
+    >
       Cancel
     </Button>
   )
@@ -218,20 +263,30 @@ function SafetyNet({ p }: { p: Purchase }) {
       <p className="flex items-start gap-2 text-sm text-muted">
         <LifeBuoy size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
         <span>
-          Taking longer than usual. Not delivered by {new Date(opens).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}? Take it all back here.{" "}
-          <HelpLink href="/docs/refunds#reclaim">Reclaim</HelpLink>
+          Taking longer than usual. Not delivered by{" "}
+          {new Date(opens).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}? Take it all back
+          here. <HelpLink href="/docs/refunds#reclaim">Reclaim</HelpLink>
         </span>
       </p>
     )
   }
   return (
     <div className="flex flex-col gap-3 rounded-[1.25rem] bg-warn-soft p-4 text-warn sm:flex-row sm:items-center">
-      <p className="flex-1 text-[15px] font-medium">Not delivered in 24 hours: the full amount is yours to take back. <HelpLink href="/docs/refunds#reclaim">How</HelpLink></p>
-      <Button size="sm" loading={busy} onClick={async () => {
-        setBusy(true)
-        if (await actions.reclaim(p.id)) await invalidate({ purchases: [] })
-        setBusy(false)
-      }}><LifeBuoy />Reclaim it</Button>
+      <p className="flex-1 text-[15px] font-medium">
+        Not delivered in 24 hours: the full amount is yours to take back.{" "}
+        <HelpLink href="/docs/refunds#reclaim">How</HelpLink>
+      </p>
+      <Button
+        size="sm"
+        loading={busy}
+        onClick={async () => {
+          setBusy(true)
+          if (await actions.reclaim(p.id)) await invalidate({ purchases: [] })
+          setBusy(false)
+        }}
+      >
+        <LifeBuoy />Reclaim it
+      </Button>
     </div>
   )
 }
@@ -240,7 +295,11 @@ const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateS
 /** "Nov 20", with the year only when it isn't this one: short enough for a chip on a phone. */
 const shortDay = (iso: string) => {
   const d = new Date(iso)
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) })
+  return d.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" })
+  })
 }
 
 /**
@@ -262,8 +321,13 @@ function UsedToggle({ p, onChange }: { p: Purchase; onChange?: ((id: string) => 
       const card = `${p.voucherName}, ${faceValue(p)}`
       // One toast per card: Undo replaces "Marked as used" rather than stacking under it. Sonner keeps a replaced
       // toast's fields, so "Marked as unused" clears the Undo explicitly (null).
-      if (to) toast.success("Marked as used", { id: `used-${p.id}`, description: card, action: { label: "Undo", onClick: () => void set(false) } })
-      else toast.success("Marked as unused", { id: `used-${p.id}`, description: card, action: null })
+      if (to) {
+        toast.success("Marked as used", {
+          id: `used-${p.id}`,
+          description: card,
+          action: { label: "Undo", onClick: () => void set(false) }
+        })
+      } else toast.success("Marked as unused", { id: `used-${p.id}`, description: card, action: null })
     } catch (e) {
       toast.error(errorMessage(e))
     }
@@ -273,7 +337,14 @@ function UsedToggle({ p, onChange }: { p: Purchase; onChange?: ((id: string) => 
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-[1.25rem] bg-soft p-3 pl-4">
       <p className="flex min-w-0 items-center gap-2 text-sm text-ink-soft">
         {used
-          ? <><CheckCheck size={16} className="shrink-0 text-ink" aria-hidden="true" /><span>Used on <b className="font-semibold text-ink">{day(p.usedAt!)}</b>.</span></>
+          ? (
+            <>
+              <CheckCheck size={16} className="shrink-0 text-ink" aria-hidden="true" />
+              <span>
+                Used on <b className="font-semibold text-ink">{day(p.usedAt!)}</b>.
+              </span>
+            </>
+          )
           : "Used this card?"}
       </p>
       <Button
@@ -298,13 +369,22 @@ export function CodeBlock({ p }: { p: Purchase }) {
     <div className="card flex flex-col gap-3 p-5">
       {r.secrets.map((f, i) => <Secret key={i} label={f.label} value={f.value} />)}
       {r.link && (
-        <a href={r.link} target="_blank" rel="noreferrer noopener" className={`${buttonVariants({ variant: "soft", size: "sm" })} self-start`}>
+        <a
+          href={r.link}
+          target="_blank"
+          rel="noreferrer noopener"
+          className={`${buttonVariants({ variant: "soft", size: "sm" })} self-start`}
+        >
           Open the voucher<ExternalLink />
         </a>
       )}
       {r.other && <p className="text-sm text-muted break-all">{r.other}</p>}
       {r.instructions && <p className="text-sm text-muted">{r.instructions}</p>}
-      {r.expires && <p className="text-sm text-muted">Use it by {r.expires.toLocaleDateString(undefined, { dateStyle: "long" })}.</p>}
+      {r.expires && (
+        <p className="text-sm text-muted">
+          Use it by {r.expires.toLocaleDateString(undefined, { dateStyle: "long" })}.
+        </p>
+      )}
     </div>
   )
 }
@@ -320,12 +400,29 @@ function Secret({ label, value }: { label: string; value: string }) {
       <Button
         variant={copied ? "soft" : "light"}
         size="sm"
-        onClick={() => navigator.clipboard.writeText(value).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1800)))}
+        onClick={() =>
+          navigator.clipboard.writeText(value).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1800)))}
         aria-label={`Copy ${label.toLowerCase()}`}
       >
         <AnimatePresence mode="popLayout" initial={false}>
-          <motion.span key={String(copied)} initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} className="flex items-center gap-1.5">
-            {copied ? <><Check />Copied</> : <><Copy />Copy</>}
+          <motion.span
+            key={String(copied)}
+            initial={{ scale: 0.6, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            exit={{ scale: 0.6, opacity: 0 }}
+            className="flex items-center gap-1.5"
+          >
+            {copied
+              ? (
+                <>
+                  <Check />Copied
+                </>
+              )
+              : (
+                <>
+                  <Copy />Copy
+                </>
+              )}
           </motion.span>
         </AnimatePresence>
       </Button>
@@ -333,7 +430,9 @@ function Secret({ label, value }: { label: string; value: string }) {
   )
 }
 
-function ProofLinks({ p, proof: { tx, checkout, card } }: { p: Purchase; proof: { tx: string; checkout: string; card: number } }) {
+function ProofLinks(
+  { p, proof: { tx, checkout, card } }: { p: Purchase; proof: { tx: string; checkout: string; card: number } }
+) {
   // One transaction can finish a whole Checkout's Draws (ADR-0013), or several Checkouts': the link names this card's.
   const proof = drawProofPath(tx, checkout, card)
   const share = () => {
@@ -346,10 +445,17 @@ function ProofLinks({ p, proof: { tx, checkout, card } }: { p: Purchase; proof: 
         <ShieldCheck />Check this Draw
       </Link>
       {p.draw && p.draw.cashback > 0 && (
-        <Button variant="soft" size="sm" onClick={share}><Link2 />Copy share link</Button>
+        <Button variant="soft" size="sm" onClick={share}>
+          <Link2 />Copy share link
+        </Button>
       )}
       {p.settleTx && (
-        <a href={explorer(p.settleTx)} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+        <a
+          href={explorer(p.settleTx)}
+          target="_blank"
+          rel="noreferrer"
+          className={buttonVariants({ variant: "ghost", size: "sm" })}
+        >
           Transaction<ExternalLink />
         </a>
       )}
@@ -369,8 +475,12 @@ const STATUS: Record<Purchase["status"], string> = {
 export function ModeChip({ mode }: { mode: Purchase["mode"] }) {
   const pal = modePalette(mode)
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-semibold" style={{ background: pal.soft, color: pal.ink }}>
-      <span className="size-2 rounded-full" style={{ background: pal.solid }} />{modeName(mode)}
+    <span
+      className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-semibold"
+      style={{ background: pal.soft, color: pal.ink }}
+    >
+      <span className="size-2 rounded-full" style={{ background: pal.solid }} />
+      {modeName(mode)}
     </span>
   )
 }
@@ -379,29 +489,47 @@ export function ModeChip({ mode }: { mode: Purchase["mode"] }) {
  * One line of history; open it for the code and the proof. A card marked used reads as done: greyed and stamped with a
  * check, its price quiet, and a "Used" mark with the day. Opened, its code is all there, as on any other card.
  */
-export function PurchaseRow({ p, open, onToggle, onUsed }: { p: Purchase; open: boolean; onToggle: () => void; onUsed?: (id: string) => void }) {
+export function PurchaseRow(
+  { p, open, onToggle, onUsed }: { p: Purchase; open: boolean; onToggle: () => void; onUsed?: (id: string) => void }
+) {
   const used = !!p.usedAt
   const paid = p.draw?.finalPrice ?? p.maxPrice ?? p.referencePrice
   // Delivered, or still on its way after the program took its price: either way it has left the Balance, but the
   // second only for now (a card that can't be delivered returns it in full).
   const onItsWay = (p.status === "pending" || p.status === "waiting") && charged(p)
   return (
-    <li className={`card overflow-hidden transition-[background-color,box-shadow] duration-300 ${used ? "bg-white/60 shadow-none ring-1 ring-line" : ""}`}>
-      <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-4 p-4 text-left sm:p-5">
+    <li
+      className={`card overflow-hidden transition-[background-color,box-shadow] duration-300 ${
+        used ? "bg-white/60 shadow-none ring-1 ring-line" : ""
+      }`}
+    >
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex w-full items-center gap-4 p-4 text-left sm:p-5"
+      >
         <span className="relative shrink-0">
           <GiftCard
             v={{ name: p.voucherName, image: p.image, background: p.background }}
             notch={6}
-            className={`h-12 w-[76px] rounded-xl text-[8px] transition-[filter,opacity] duration-300 ${used ? "opacity-55 grayscale" : ""}`}
+            className={`h-12 w-[76px] rounded-xl text-[8px] transition-[filter,opacity] duration-300 ${
+              used ? "opacity-55 grayscale" : ""
+            }`}
           />
           {used && (
-            <span className="absolute -right-1.5 -bottom-1.5 grid size-6 place-items-center rounded-full bg-ink text-white ring-[3px] ring-white" aria-hidden="true">
+            <span
+              className="absolute -right-1.5 -bottom-1.5 grid size-6 place-items-center rounded-full bg-ink text-white ring-[3px] ring-white"
+              aria-hidden="true"
+            >
               <Check size={13} strokeWidth={3} />
             </span>
           )}
         </span>
         <span className="min-w-0 flex-1">
-          <span className={`line-clamp-2 font-semibold break-words ${used ? "text-ink-soft" : ""}`}>{p.voucherName}, {faceValue(p)}</span>
+          <span className={`line-clamp-2 font-semibold break-words ${used ? "text-ink-soft" : ""}`}>
+            {p.voucherName}, {faceValue(p)}
+          </span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
             {used && (
               <span className="inline-flex items-center gap-1 rounded-full bg-ink px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-white">
@@ -415,17 +543,31 @@ export function PurchaseRow({ p, open, onToggle, onUsed }: { p: Purchase; open: 
         <span className="flex shrink-0 flex-col items-end gap-1">
           {p.status === "delivered"
             ? <span className={`font-display text-xl font-extrabold ${used ? "text-muted" : ""}`}>{usdUp(paid)}</span>
-            : <span className={`text-sm font-semibold ${p.status === "pending" || p.status === "waiting" ? "animate-pulse text-ink" : "text-muted"}`}>
-              {p.refund && !p.refund.paidAt ? "Refund on its way" : STATUS[p.status]}
-            </span>}
+            : (
+              <span
+                className={`text-sm font-semibold ${
+                  p.status === "pending" || p.status === "waiting" ? "animate-pulse text-ink" : "text-muted"
+                }`}
+              >
+                {p.refund && !p.refund.paidAt ? "Refund on its way" : STATUS[p.status]}
+              </span>
+            )}
           {p.draw && p.draw.cashback > 0 && (
-            <span className={`rounded-full px-2 py-0.5 text-xs font-bold text-gold-ink ${used ? "bg-gold-soft" : "bg-gold"}`}>
+            <span
+              className={`rounded-full px-2 py-0.5 text-xs font-bold text-gold-ink ${
+                used ? "bg-gold-soft" : "bg-gold"
+              }`}
+            >
               {p.draw.finalPrice === 0 ? "100% off" : backText(p.draw.cashback)}
             </span>
           )}
           {p.draw && p.draw.cashback === 0 && <span className="text-xs text-muted">No cashback</span>}
         </span>
-        <ChevronDown size={18} className={`shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+        <ChevronDown
+          size={18}
+          className={`shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`}
+          aria-hidden="true"
+        />
       </button>
       <AnimatePresence initial={false}>
         {open && (
@@ -438,15 +580,31 @@ export function PurchaseRow({ p, open, onToggle, onUsed }: { p: Purchase; open: 
           >
             <div className="flex flex-col gap-4 border-t border-line p-4 sm:p-5">
               <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                <div><dt className="text-muted">Price</dt><dd className="font-semibold">{usd(p.referencePrice)}</dd></div>
-                <div><dt className="text-muted">Paid up front</dt><dd className="font-semibold">{usdUp(p.maxPrice ?? p.referencePrice)}</dd></div>
-                <div><dt className="text-muted">Cashback</dt><dd className="font-semibold">{p.draw ? usdDown(p.draw.cashback) : drawPending(p) ? "Pending" : "None"}</dd></div>
-                <div><dt className="text-muted">{onItsWay ? "Paid for now" : "You paid"}</dt><dd className="font-semibold">{p.status === "delivered" || onItsWay ? usdUp(paid) : "Nothing"}</dd></div>
+                <div>
+                  <dt className="text-muted">Price</dt>
+                  <dd className="font-semibold">{usd(p.referencePrice)}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Paid up front</dt>
+                  <dd className="font-semibold">{usdUp(p.maxPrice ?? p.referencePrice)}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Cashback</dt>
+                  <dd className="font-semibold">
+                    {p.draw ? usdDown(p.draw.cashback) : drawPending(p) ? "Pending" : "None"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">{onItsWay ? "Paid for now" : "You paid"}</dt>
+                  <dd className="font-semibold">{p.status === "delivered" || onItsWay ? usdUp(paid) : "Nothing"}</dd>
+                </div>
               </dl>
               {p.error && <p className="text-sm text-muted">{p.error}</p>}
               <RefundOnItsWay p={p} />
               <SafetyNet p={p} />
-              {p.status === "pending" && <p className="text-sm text-muted">Getting your code, usually under a minute.</p>}
+              {p.status === "pending" && (
+                <p className="text-sm text-muted">Getting your code, usually under a minute.</p>
+              )}
               {p.status === "waiting" && (
                 <>
                   <p className="text-sm text-muted">{charged(p) ? CHARGED_WAITING_TEXT : WAITING_TEXT}</p>
@@ -455,11 +613,18 @@ export function PurchaseRow({ p, open, onToggle, onUsed }: { p: Purchase; open: 
               )}
               {redemptionShown(p.redemption).any ? <CodeBlock p={p} /> : null}
               {p.status === "delivered" && <UsedToggle p={p} onChange={onUsed} />}
-              {p.draw?.proof ? <ProofLinks p={p} proof={p.draw.proof} /> : p.settleTx && (
-                <a href={explorer(p.settleTx)} target="_blank" rel="noreferrer" className={`${buttonVariants({ variant: "ghost", size: "sm" })} self-start`}>
-                  Delivery transaction<ExternalLink />
-                </a>
-              )}
+              {p.draw?.proof ?
+                <ProofLinks p={p} proof={p.draw.proof} /> :
+                p.settleTx && (
+                  <a
+                    href={explorer(p.settleTx)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={`${buttonVariants({ variant: "ghost", size: "sm" })} self-start`}
+                  >
+                    Delivery transaction<ExternalLink />
+                  </a>
+                )}
             </div>
           </motion.div>
         )}

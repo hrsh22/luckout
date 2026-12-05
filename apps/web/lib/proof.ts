@@ -22,4 +22,6 @@ export const loadProof = (signature: string): Promise<DrawProof> =>
  * may finish several Checkouts' Draws, each numbering its cards from 0.
  */
 export const pickDraw = (proof: DrawProof, checkout: string | undefined, card: number | undefined) =>
-  proof.draws.find((d) => (checkout === undefined || d.checkout === checkout) && (card === undefined || d.card === card))
+  proof.draws.find((d) =>
+    (checkout === undefined || d.checkout === checkout) && (card === undefined || d.card === card)
+  )

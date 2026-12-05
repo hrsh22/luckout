@@ -13,7 +13,12 @@ let walletBusy = false
 export const oneAtATime = async (f: () => Promise<boolean>, tapped = true): Promise<boolean> => {
   if (walletBusy) {
     // One toast however often they tap.
-    if (tapped) toast("You have a request open in your wallet", { id: "wallet-busy", description: "Approve or close it there first, then try again." })
+    if (tapped) {
+      toast("You have a request open in your wallet", {
+        id: "wallet-busy",
+        description: "Approve or close it there first, then try again."
+      })
+    }
     return false
   }
   walletBusy = true

@@ -19,7 +19,10 @@ export interface ModeInfo {
 const lucky = (n: number, name: string, premiumBps: number, cashback: Array<[number, number]>): ModeInfo => {
   const paid = 10_000 + premiumBps
   const none = 10_000 - cashback.reduce((s, [, c]) => s + c, 0)
-  const outcomes = [...cashback.map(([pct, chanceBps]) => ({ finalBps: (paid * (100 - pct)) / 100, chanceBps })), { finalBps: paid, chanceBps: none }]
+  const outcomes = [...cashback.map(([pct, chanceBps]) => ({ finalBps: (paid * (100 - pct)) / 100, chanceBps })), {
+    finalBps: paid,
+    chanceBps: none
+  }]
   return { mode: { lucky: n }, name, premiumBps, outcomes }
 }
 
@@ -51,10 +54,12 @@ export const modeFromSlug = (s: string | null | undefined) => MODES.find((m) => 
 export const RECOMMENDED = "Classic"
 
 /** Chance, in basis points, of any Cashback; every Cashback leaves the price below normal. */
-export const cashbackChanceBps = (m: ModeInfo) => m.outcomes.filter((x) => x.finalBps < 10_000).reduce((s, x) => s + x.chanceBps, 0)
+export const cashbackChanceBps = (m: ModeInfo) =>
+  m.outcomes.filter((x) => x.finalBps < 10_000).reduce((s, x) => s + x.chanceBps, 0)
 
 /** Cashback as a whole % of what was paid, from a table row: 9_600 on Classic (+20%) is 20. */
-export const cashbackPct = (premiumBps: number, finalBps: number) => Math.round(100 - (finalBps * 100) / (10_000 + premiumBps))
+export const cashbackPct = (premiumBps: number, finalBps: number) =>
+  Math.round(100 - (finalBps * 100) / (10_000 + premiumBps))
 
 /** What one Draw outcome costs, exactly as the program computes it (rounded up, capped). */
 export const finalPrice = (reference: number, lucky: number, max: number, finalBps: number) =>
@@ -69,11 +74,16 @@ export interface PricedOutcome {
 }
 
 /** Every price this purchase can end at, most expensive (no Cashback) first. */
-export const pricedOutcomes = (m: ModeInfo, q: { referencePrice: number; luckyAmount: number; maxPrice: number }): Array<PricedOutcome> =>
+export const pricedOutcomes = (
+  m: ModeInfo,
+  q: { referencePrice: number; luckyAmount: number; maxPrice: number }
+): Array<PricedOutcome> =>
   [...m.outcomes]
     .sort((a, b) => b.finalBps - a.finalBps)
     .map((x) => {
-      const price = m.premiumBps === 0 ? q.referencePrice : finalPrice(q.referencePrice, q.luckyAmount, q.maxPrice, x.finalBps)
+      const price = m.premiumBps === 0
+        ? q.referencePrice
+        : finalPrice(q.referencePrice, q.luckyAmount, q.maxPrice, x.finalBps)
       return { price, cashback: q.maxPrice - price, pct: cashbackPct(m.premiumBps, x.finalBps), chanceBps: x.chanceBps }
     })
 
@@ -97,7 +107,10 @@ export const playable = <Q extends Priced>(q: Q): Q => {
  * cost must be covered (ADR-0015). Such a checkout's Lucky cards are bought at Normal instead, as `playable` does for
  * one the reserve can't cover, marked `belowMin` so the page can say why. `min` not read yet changes nothing.
  */
-export const luckyCheckout = <Q extends Priced>(quotes: ReadonlyArray<Q>, min: number | undefined): Array<Q & { belowMin?: true }> => {
+export const luckyCheckout = <Q extends Priced>(
+  quotes: ReadonlyArray<Q>,
+  min: number | undefined
+): Array<Q & { belowMin?: true }> => {
   const plays = quotes.reduce((s, q) => s + (q.mode === "normal" ? 0 : q.luckyAmount), 0)
   if (min === undefined || plays === 0 || plays >= min) return [...quotes]
   return quotes.map((q) => q.mode === "normal" ? q : { ...atNormal(q), belowMin: true as const })

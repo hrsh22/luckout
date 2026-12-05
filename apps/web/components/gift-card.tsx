@@ -28,14 +28,27 @@ export function GiftCard({ v, className, notch = 11 }: { v: CardLook; className?
       {image
         ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={productImage(image, v.background, 240)} alt="" loading="lazy" onError={() => setBroken(true)} className="absolute inset-0 m-auto h-full object-contain" />
+          <img
+            src={productImage(image, v.background, 240)}
+            alt=""
+            loading="lazy"
+            onError={() => setBroken(true)}
+            className="absolute inset-0 m-auto h-full object-contain"
+          />
         )
         : (
-          <span className="font-display absolute inset-0 grid place-items-center text-[2.6em] font-extrabold" style={{ color: p.ink }} aria-hidden="true">
+          <span
+            className="font-display absolute inset-0 grid place-items-center text-[2.6em] font-extrabold"
+            style={{ color: p.ink }}
+            aria-hidden="true"
+          >
             {v.name.trim()[0]?.toUpperCase()}
           </span>
         )}
-      <span className="pointer-events-none absolute inset-0 bg-[linear-gradient(155deg,rgb(255_255_255/0.35),transparent_45%)]" aria-hidden="true" />
+      <span
+        className="pointer-events-none absolute inset-0 bg-[linear-gradient(155deg,rgb(255_255_255/0.35),transparent_45%)]"
+        aria-hidden="true"
+      />
     </span>
   )
 }

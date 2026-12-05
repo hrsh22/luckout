@@ -66,21 +66,25 @@ export const bindsKeyAndNonce = (reportData: string, signingAddress: string, non
 }
 
 /** mr_config in the verified quote commits to the exact app-compose the enclave booted. */
-export const composeMatches = (appCompose: string, mrConfig: string) => mrConfig.toLowerCase().startsWith(`01${sha256(appCompose)}`)
+export const composeMatches = (appCompose: string, mrConfig: string) =>
+  mrConfig.toLowerCase().startsWith(`01${sha256(appCompose)}`)
 
 // NRAS tokens come straight from NVIDIA over TLS; like NEAR's own verifiers we read their claims.
-const claims = (jwt: string) => JSON.parse(Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString()) as Record<string, unknown>
+const claims = (jwt: string) =>
+  JSON.parse(Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString()) as Record<string, unknown>
 
 /** NVIDIA's verdict on every GPU: genuine, measured, secure boot on, debug off, and answering our nonce. */
 export const gpusOk = (nras: unknown, nonce: string, now: number) => {
   const [[, overallJwt], perGpu] = nras as [[string, string], Record<string, string>]
   const overall = claims(overallJwt)
   const gpus = Object.values(perGpu).map(claims)
-  return overall["x-nvidia-overall-att-result"] === true && overall.eat_nonce === nonce && Number(overall.exp) * 1000 > now &&
+  return overall["x-nvidia-overall-att-result"] === true && overall.eat_nonce === nonce &&
+    Number(overall.exp) * 1000 > now &&
     gpus.length > 0 &&
     gpus.every((g) =>
       g.secboot === true && g.dbgstat === "disabled" && g.measres === "success" &&
-      g["x-nvidia-gpu-attestation-report-nonce-match"] === true && (g.eat_nonce === undefined || g.eat_nonce === nonce) &&
+      g["x-nvidia-gpu-attestation-report-nonce-match"] === true &&
+      (g.eat_nonce === undefined || g.eat_nonce === nonce) &&
       Object.entries(g).filter(([k]) => k.endsWith("-verified")).every(([, v]) => v === true)
     )
 }
@@ -106,17 +110,29 @@ const enclave = async (who: string, e: Enclave, nonce: string, now: number, gpus
   const quote = Buffer.from(e.intel_quote, "hex")
   const tdx = verifyTdx(quote, await getCollateral(INTEL_PCCS, quote), Math.floor(now / 1000))
   const td = tdx.td
-  const tcb = typeof e.info.tcb_info === "string" ? JSON.parse(e.info.tcb_info) as { app_compose: string } : e.info.tcb_info
+  const tcb = typeof e.info.tcb_info === "string"
+    ? JSON.parse(e.info.tcb_info) as { app_compose: string }
+    : e.info.tcb_info
   const checks = [
     { name: `${who}: answered with our fresh nonce`, ok: e.request_nonce === nonce },
     { name: `${who}: Intel TDX quote verified`, ok: TDX_OK.has(tdx.status ?? "") },
-    { name: `${who}: its signing key and our nonce are in the TDX report`, ok: !!td && bindsKeyAndNonce(td.report_data, e.signing_address, nonce) },
-    { name: `${who}: runs the container config it attests`, ok: !!td && composeMatches(tcb.app_compose, td.mr_config_id) }
+    {
+      name: `${who}: its signing key and our nonce are in the TDX report`,
+      ok: !!td && bindsKeyAndNonce(td.report_data, e.signing_address, nonce)
+    },
+    {
+      name: `${who}: runs the container config it attests`,
+      ok: !!td && composeMatches(tcb.app_compose, td.mr_config_id)
+    }
   ]
   // A model node must prove its GPUs; the gateway has none.
   if (!e.nvidia_payload) return gpus ? [...checks, { name: `${who}: NVIDIA verified its GPUs`, ok: false }] : checks
   const gpu = JSON.parse(e.nvidia_payload) as { nonce: string }
-  const nras = await json(NRAS, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(gpu) })
+  const nras = await json(NRAS, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(gpu)
+  })
   return [...checks, { name: `${who}: NVIDIA verified its GPUs`, ok: gpu.nonce === nonce && gpusOk(nras, nonce, now) }]
 }
 
@@ -153,7 +169,12 @@ export interface Signature {
  * Whether NEAR AI signed exactly this request and response with an attested key. The model's TEE
  * signs "model:request-hash:response-hash"; when the gateway rewrites the bytes, it signs without the model.
  */
-export const replySigned = async (sig: Signature, request: string, response: string, a: Pick<Attested, "model" | "modelKeys" | "gatewayKey">) => {
+export const replySigned = async (
+  sig: Signature,
+  request: string,
+  response: string,
+  a: Pick<Attested, "model" | "modelKeys" | "gatewayKey">
+) => {
   const hashes = `${sha256(request)}:${sha256(response)}`
   const byModel = sig.text === `${a.model}:${hashes}`
   if (!byModel && sig.text !== hashes) return false
@@ -163,11 +184,14 @@ export const replySigned = async (sig: Signature, request: string, response: str
 
 /** A reply's signature lives on the node that served it, so a lookup can miss once or twice. */
 const signatureOf = async (ai: NearAi, chatId: string): Promise<Signature> => {
-  for (let attempt = 1; ; attempt++) {
-    const res = await fetch(`${ai.baseURL}/signature/${encodeURIComponent(chatId)}?model=${encodeURIComponent(ai.model)}&signing_algo=ecdsa`, {
-      headers: { authorization: `Bearer ${ai.apiKey}` },
-      signal: AbortSignal.timeout(15_000)
-    })
+  for (let attempt = 1;; attempt++) {
+    const res = await fetch(
+      `${ai.baseURL}/signature/${encodeURIComponent(chatId)}?model=${encodeURIComponent(ai.model)}&signing_algo=ecdsa`,
+      {
+        headers: { authorization: `Bearer ${ai.apiKey}` },
+        signal: AbortSignal.timeout(15_000)
+      }
+    )
     if (res.ok) return res.json() as Promise<Signature>
     if (res.status !== 404 || attempt === 5) throw new Error(`NEAR AI signature lookup answered ${res.status}`)
     await new Promise((r) => setTimeout(r, 1000))
@@ -184,10 +208,20 @@ export const makeAttestation = (ai: NearAi, alert: (message: string) => void, ch
     running ??= check(ai)
       .then((a) => {
         latest = a
-        if (!a.ok) alert(`NEAR AI attestation failed (${a.checks.filter((c) => !c.ok).map((c) => c.name).join("; ")}): the Agent is off until it passes`)
+        if (!a.ok) {
+          alert(
+            `NEAR AI attestation failed (${
+              a.checks.filter((c) => !c.ok).map((c) => c.name).join("; ")
+            }): the Agent is off until it passes`
+          )
+        }
         return a
       }, (e: unknown) => {
-        alert(`Couldn't check NEAR AI's attestation (${e instanceof Error ? e.message : String(e)}); the Agent stops if this lasts 2 hours`)
+        alert(
+          `Couldn't check NEAR AI's attestation (${
+            e instanceof Error ? e.message : String(e)
+          }); the Agent stops if this lasts 2 hours`
+        )
         return latest
       })
       .finally(() => running = undefined)
@@ -207,7 +241,9 @@ export const makeAttestation = (ai: NearAi, alert: (message: string) => void, ch
           const again = await refresh()
           return passing(again) && replySigned(sig, request, response, again!)
         })
-        .catch((e: unknown) => (console.error("reply signature check failed:", e instanceof Error ? e.message : e), false))
+        .catch((
+          e: unknown
+        ) => (console.error("reply signature check failed:", e instanceof Error ? e.message : e), false))
       if (ok) replies.verified++
       else {
         replies.refused++

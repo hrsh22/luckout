@@ -67,7 +67,8 @@ export interface CardDraw {
 export const sha256 = async (bytes: BufferSource) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)))
 
 /** sha256(MagicBlock's value ‖ the card's index as one byte), as the program's `card_random`. */
-export const cardRandom = (randomnessHex: string, card: number) => sha256(Uint8Array.from([...unhex(randomnessHex), card]))
+export const cardRandom = (randomnessHex: string, card: number) =>
+  sha256(Uint8Array.from([...unhex(randomnessHex), card]))
 
 /** Every step of a card's Draw on Solana recomputed and compared with what the program recorded. */
 export async function verifyCard(e: CardDraw, version: GameVersion): Promise<Array<Check>> {
@@ -79,7 +80,12 @@ function checksFrom(e: CardDraw, random: string, version: GameVersion): Array<Ch
   const bps = finalBpsFor(version.outcomes, roll)
   const price = finalPrice(BigInt(e.reference_price), BigInt(e.lucky_amount), BigInt(e.max_price), bps)
   const cashback = BigInt(e.max_price) - price
-  const row = (label: string, expected: string | number | bigint, recomputed: string | number | bigint, unit?: Check["unit"]) => ({
+  const row = (
+    label: string,
+    expected: string | number | bigint,
+    recomputed: string | number | bigint,
+    unit?: Check["unit"]
+  ) => ({
     label,
     expected: String(expected),
     recomputed: String(recomputed),

@@ -6,7 +6,9 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
 
 /** REDEMPTION_KEY as 32 bytes; none if it's unset or not 64 hex characters. */
 export const SealKey = Config.option(Config.Redacted("REDEMPTION_KEY")).pipe(
-  Config.map((k) => Option.map(k, (v) => Buffer.from(Redacted.value(v), "hex")).pipe(Option.filter((b) => b.length === 32)))
+  Config.map((k) =>
+    Option.map(k, (v) => Buffer.from(Redacted.value(v), "hex")).pipe(Option.filter((b) => b.length === 32))
+  )
 )
 
 export const sealWith = (key: Buffer, aad: string, data: unknown) => {
@@ -20,6 +22,7 @@ export const sealWith = (key: Buffer, aad: string, data: unknown) => {
 export const unsealWith = (key: Buffer, aad: string, sealed: string): unknown => {
   const b = Buffer.from(sealed, "base64")
   // Only a full 16-byte tag: a short sealed value must not pass with a truncated one.
-  const d = createDecipheriv("aes-256-gcm", key, b.subarray(0, 12), { authTagLength: 16 }).setAAD(Buffer.from(aad)).setAuthTag(b.subarray(12, 28))
+  const d = createDecipheriv("aes-256-gcm", key, b.subarray(0, 12), { authTagLength: 16 }).setAAD(Buffer.from(aad))
+    .setAuthTag(b.subarray(12, 28))
   return JSON.parse(Buffer.concat([d.update(b.subarray(28)), d.final()]).toString())
 }

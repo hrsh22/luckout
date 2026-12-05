@@ -26,19 +26,36 @@ const grotesk = fetch("https://fonts.googleapis.com/css2?family=Space+Grotesk:wg
 // segment if shared cart proofs need their own picture.
 export default async function Image({ params }: { params: Promise<{ tx: string }> }) {
   const tx = (await params).tx
-  const [draw, font] = await Promise.all([SIGNATURE.test(tx) ? loadProof(tx).then((p) => p.draws[0], () => undefined) : undefined, grotesk])
+  const [draw, font] = await Promise.all([
+    SIGNATURE.test(tx) ? loadProof(tx).then((p) => p.draws[0], () => undefined) : undefined,
+    grotesk
+  ])
   const ref = draw?.referencePrice ?? 0
   const paid = draw?.finalPrice ?? 0
   const win = draw !== undefined && paid < ref
 
   return new ImageResponse(
     (
-      <div style={{ fontFamily: font ? "Space Grotesk" : undefined, width: "100%", height: "100%", background: INK, color: PAPER, display: "flex", flexDirection: "column", justifyContent: "space-between", padding: 72 }}>
+      <div
+        style={{
+          fontFamily: font ? "Space Grotesk" : undefined,
+          width: "100%",
+          height: "100%",
+          background: INK,
+          color: PAPER,
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "space-between",
+          padding: 72
+        }}
+      >
         <div style={{ fontSize: 30, letterSpacing: 6, color: GOLD, fontWeight: 700 }}>LUCKOUT</div>
         {win
           ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-              <div style={{ fontSize: 120, fontWeight: 800, color: GOLD, lineHeight: 1 }}>{paid === 0 ? "100% off." : `Paid ${usdUp(paid)}`}</div>
+              <div style={{ fontSize: 120, fontWeight: 800, color: GOLD, lineHeight: 1 }}>
+                {paid === 0 ? "100% off." : `Paid ${usdUp(paid)}`}
+              </div>
               <div style={{ fontSize: 48, color: PAPER }}>{`for a ${usd(ref)} gift card.`}</div>
             </div>
           )

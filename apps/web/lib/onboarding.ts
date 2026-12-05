@@ -34,7 +34,8 @@ export const setPendingMode = (accountId: string, mode: Mode | undefined) =>
 
 /** The refund address this customer last gave for 1Click Top-Ups from `chain`, so they needn't type it again. */
 export const refundAddress = (accountId: string, chain: string) => read(key(`refund.${chain}`, accountId)) ?? ""
-export const setRefundAddress = (accountId: string, chain: string, address: string) => write(key(`refund.${chain}`, accountId), address)
+export const setRefundAddress = (accountId: string, chain: string, address: string) =>
+  write(key(`refund.${chain}`, accountId), address)
 
 /** The way to pay this customer last chose in Add funds (a Way's id), so it's picked for them next time. */
 export const payWith = (accountId: string) => read(key("payWith", accountId)) ?? undefined

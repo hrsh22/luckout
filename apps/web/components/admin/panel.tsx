@@ -95,12 +95,27 @@ function Loading() {
         <div className="skeleton h-64 rounded-[2.25rem] lg:col-span-2" />
         <div className="skeleton h-64 rounded-[2.25rem]" />
       </div>
-      <div className="grid gap-4 md:grid-cols-3">{[0, 1, 2].map((i) => <div key={i} className="skeleton h-52 rounded-[1.75rem]" />)}</div>
+      <div className="grid gap-4 md:grid-cols-3">
+        {[0, 1, 2].map((i) => <div key={i} className="skeleton h-52 rounded-[1.75rem]" />)}
+      </div>
     </div>
   )
 }
 
-type Open = "fund" | "withdraw-reserve" | "withdraw-proceeds" | "pause" | "cap" | "repay" | "min-lucky" | "operator" | "pay-wallet" | "owner" | "guardian" | "verifier" | "upgrade"
+type Open =
+  | "fund"
+  | "withdraw-reserve"
+  | "withdraw-proceeds"
+  | "pause"
+  | "cap"
+  | "repay"
+  | "min-lucky"
+  | "operator"
+  | "pay-wallet"
+  | "owner"
+  | "guardian"
+  | "verifier"
+  | "upgrade"
 
 function Dashboard({ o }: { o: AdminOverview }) {
   const owner = useOwner(o)
@@ -117,14 +132,23 @@ function Dashboard({ o }: { o: AdminOverview }) {
         <div>
           <AdminTabs />
           <p className="mt-4 flex flex-wrap items-center gap-2 text-sm text-muted">
-            <span className="pill bg-white! text-ink"><ShieldCheck size={14} aria-hidden="true" />Admin</span>
-            <span className={`pill ${o.cluster === "mainnet" ? "bg-bad-soft! text-bad" : "bg-gold-soft! text-gold-ink"}`}>{o.cluster}</span>
+            <span className="pill bg-white! text-ink">
+              <ShieldCheck size={14} aria-hidden="true" />Admin
+            </span>
+            <span
+              className={`pill ${o.cluster === "mainnet" ? "bg-bad-soft! text-bad" : "bg-gold-soft! text-gold-ink"}`}
+            >
+              {o.cluster}
+            </span>
             {owner.wallet && <span className="pill bg-white!">Owner: {owner.wallet.standardWallet.name}</span>}
           </p>
-          <h1 className="font-display mt-3 text-5xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">Control room</h1>
+          <h1 className="font-display mt-3 text-5xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">
+            Control room
+          </h1>
           {average !== undefined && (
             <p className="mt-2 text-ink-soft">
-              Lucky buyers paid <b className="text-ink">{average.toFixed(1)}%</b> over {o.stats.luckySettled} draws (target 105.6%).
+              Lucky buyers paid <b className="text-ink">{average.toFixed(1)}%</b> over {o.stats.luckySettled}{" "}
+              draws (target 105.6%).
             </p>
           )}
         </div>
@@ -133,7 +157,13 @@ function Dashboard({ o }: { o: AdminOverview }) {
           paused={o.program.paused}
           onSales={setSales}
           onPause={show("pause")}
-          onResume={owner.asOwner(() => void owner.sign({ _tag: "set_paused", paused: false }, "Resuming the program", "The program takes new purchases again"))}
+          onResume={owner.asOwner(() =>
+            void owner.sign(
+              { _tag: "set_paused", paused: false },
+              "Resuming the program",
+              "The program takes new purchases again"
+            )
+          )}
         />
       </header>
 
@@ -145,23 +175,39 @@ function Dashboard({ o }: { o: AdminOverview }) {
           <div className="blob -bottom-32 left-24 size-64 bg-gold opacity-30" aria-hidden="true" />
           <div className="relative flex h-full flex-col">
             <p className="text-white/70">Cashback Reserve, free</p>
-            <p className="font-display mt-1 text-6xl leading-none font-extrabold tracking-[-0.03em]"><Money micro={o.reserve.free} /></p>
+            <p className="font-display mt-1 text-6xl leading-none font-extrabold tracking-[-0.03em]">
+              <Money micro={o.reserve.free} />
+            </p>
             <p className="mt-3 text-sm text-white/65">
-              {usd(o.reserve.locked)} locked · max {usd(o.reserve.maxCashback)} back per card ({capText(o.reserve.cashbackCap)}) · smallest Lucky Checkout{" "}
+              {usd(o.reserve.locked)} locked · max {usd(o.reserve.maxCashback)}{" "}
+              back per card ({capText(o.reserve.cashbackCap)}) · smallest Lucky Checkout{" "}
               {usd(o.reserve.minLuckyCheckout)}
             </p>
             <div className="mt-auto flex flex-wrap gap-2 pt-8">
-              <Button variant="gold" onClick={show("fund")}><Plus />Fund</Button>
-              <Button variant="onColor" className="text-white!" disabled={!o.reserve.free} onClick={show("withdraw-reserve")}>Withdraw</Button>
+              <Button variant="gold" onClick={show("fund")}>
+                <Plus />Fund
+              </Button>
+              <Button
+                variant="onColor"
+                className="text-white!"
+                disabled={!o.reserve.free}
+                onClick={show("withdraw-reserve")}
+              >
+                Withdraw
+              </Button>
               <Button variant="onColor" className="text-white!" onClick={show("cap")}>Cashback cap</Button>
-              <Button variant="onColor" className="text-white!" onClick={show("min-lucky")}>Smallest Lucky Checkout</Button>
+              <Button variant="onColor" className="text-white!" onClick={show("min-lucky")}>
+                Smallest Lucky Checkout
+              </Button>
             </div>
           </div>
         </div>
 
         <div className="card flex flex-col p-7">
           <p className="text-ink-soft">Proceeds</p>
-          <p className="font-display mt-1 text-5xl font-extrabold tracking-[-0.03em]"><Money micro={o.reserve.proceeds} /></p>
+          <p className="font-display mt-1 text-5xl font-extrabold tracking-[-0.03em]">
+            <Money micro={o.reserve.proceeds} />
+          </p>
           <p className="mt-2 text-sm text-muted">Card prices held back by the daily repay cap.</p>
           <p className={`mt-4 text-sm ${o.reserve.customers < 0 ? "font-semibold text-bad" : "text-muted"}`}>
             {o.reserve.customers < 0
@@ -191,9 +237,21 @@ function Dashboard({ o }: { o: AdminOverview }) {
           onPayWallet={show("pay-wallet")}
           onOwner={show("owner")}
           onGuardian={show("guardian")}
-          onRemoveGuardian={owner.asOwner(() => void owner.sign({ _tag: "set_guardian", guardian: null }, "Removing the guardian", "The guardian can no longer pause"))}
+          onRemoveGuardian={owner.asOwner(() =>
+            void owner.sign(
+              { _tag: "set_guardian", guardian: null },
+              "Removing the guardian",
+              "The guardian can no longer pause"
+            )
+          )}
           onVerifier={show("verifier")}
-          onRemoveVerifier={owner.asOwner(() => void owner.sign({ _tag: "set_verifier", verifier: null }, "Removing the verifier", "Settles and advances no longer need it"))}
+          onRemoveVerifier={owner.asOwner(() =>
+            void owner.sign(
+              { _tag: "set_verifier", verifier: null },
+              "Removing the verifier",
+              "Settles and advances no longer need it"
+            )
+          )}
           onUpgrade={show("upgrade")}
         />
         <PurchasesCard p={o.purchases} />
@@ -209,9 +267,16 @@ function Dashboard({ o }: { o: AdminOverview }) {
         to={[{ id: "owner", label: `the owner's USDC account (${shortAccount(o.program.owner)})` }]}
         preview={(m) => {
           const after = o.reserve.free - m
-          return `Free reserve after: ${usd(after)}. Most cashback per card: ${usd(maxCashbackAt(o.reserve.cashbackCap, after))}.`
+          return `Free reserve after: ${usd(after)}. Most cashback per card: ${
+            usd(maxCashbackAt(o.reserve.cashbackCap, after))
+          }.`
         }}
-        onWithdraw={(m) => owner.sign({ _tag: "withdraw_reserve", amount: m }, `Withdrawing ${usd(m)} from the reserve`, `${usd(m)} sent to the owner`)}
+        onWithdraw={(m) =>
+          owner.sign(
+            { _tag: "withdraw_reserve", amount: m },
+            `Withdrawing ${usd(m)} from the reserve`,
+            `${usd(m)} sent to the owner`
+          )}
       />
       <WithdrawSheet
         open={open === "withdraw-proceeds"}
@@ -224,19 +289,29 @@ function Dashboard({ o }: { o: AdminOverview }) {
         ]}
         preview={() => "Only Proceeds move; customers' Balances and the reserve stay where they are."}
         onWithdraw={(m, to) =>
-          owner.sign({ _tag: "withdraw_proceeds", amount: m, to }, `Withdrawing ${usd(m)} of Proceeds`, `${usd(m)} sent to ${to === "owner" ? "the owner" : "the Pay Wallet"}`)}
+          owner.sign(
+            { _tag: "withdraw_proceeds", amount: m, to },
+            `Withdrawing ${usd(m)} of Proceeds`,
+            `${usd(m)} sent to ${to === "owner" ? "the owner" : "the Pay Wallet"}`
+          )}
       />
       <Sheet open={open === "pause"} onOpenChange={(v) => !v && close()} title="Pause the program?">
         <div className="flex flex-col gap-5">
           <ul className="flex flex-col gap-2 text-ink-soft">
             <li>New Checkouts are refused; admitted ones still settle and draw.</li>
             <li>Deposits, withdrawals and Reclaims keep working.</li>
-            <li><b className="text-ink">Stop sales</b> is the soft stop, no wallet needed.</li>
+            <li>
+              <b className="text-ink">Stop sales</b> is the soft stop, no wallet needed.
+            </li>
           </ul>
-          <Button size="lg" variant="danger" onClick={async () => {
-            close()
-            await owner.sign({ _tag: "set_paused", paused: true }, "Pausing the program", "The program is paused")
-          }}>
+          <Button
+            size="lg"
+            variant="danger"
+            onClick={async () => {
+              close()
+              await owner.sign({ _tag: "set_paused", paused: true }, "Pausing the program", "The program is paused")
+            }}
+          >
             <Pause />Pause the program
           </Button>
         </div>
@@ -249,7 +324,12 @@ function Dashboard({ o }: { o: AdminOverview }) {
         label="Repay up to, each day"
         initial={dollars(o.repay.dailyCap)}
         save={(v) => `Set it to ${usd(toMicro(v))} a day`}
-        onSave={(v) => owner.sign({ _tag: "set_repay_cap", daily: toMicro(v) }, "Saving the repay cap", `Repay cap: ${usd(toMicro(v))} a day`)}
+        onSave={(v) =>
+          owner.sign(
+            { _tag: "set_repay_cap", daily: toMicro(v) },
+            "Saving the repay cap",
+            `Repay cap: ${usd(toMicro(v))} a day`
+          )}
       />
       <ValueSheet
         {...amountSheet}
@@ -259,7 +339,12 @@ function Dashboard({ o }: { o: AdminOverview }) {
         label="Lucky Amount per Checkout, at least"
         initial={dollars(o.reserve.minLuckyCheckout)}
         save={(v) => `Set it to ${usd(toMicro(v))}`}
-        onSave={(v) => owner.sign({ _tag: "set_min_lucky_checkout", amount: toMicro(v) }, "Saving the smallest Lucky Checkout", `Smallest Lucky Checkout: ${usd(toMicro(v))}`)}
+        onSave={(v) =>
+          owner.sign(
+            { _tag: "set_min_lucky_checkout", amount: toMicro(v) },
+            "Saving the smallest Lucky Checkout",
+            `Smallest Lucky Checkout: ${usd(toMicro(v))}`
+          )}
       />
       <ValueSheet
         kind="address"
@@ -268,9 +353,19 @@ function Dashboard({ o }: { o: AdminOverview }) {
         title="Change the operator"
         description="Then set SOLANA_OPERATOR_SECRET_KEY on the server right away: nothing is admitted or settled until you do."
         label="New operator's address"
-        problem={(v) => v === o.program.owner || v === o.program.pendingOwner ? "The owner can't be the operator" : v === o.program.operator ? "That's the operator now" : undefined}
+        problem={(v) =>
+          v === o.program.owner || v === o.program.pendingOwner
+            ? "The owner can't be the operator"
+            : v === o.program.operator
+            ? "That's the operator now"
+            : undefined}
         save={(v) => `Make ${shortAccount(v)} the operator`}
-        onSave={(v) => owner.sign({ _tag: "set_operator", operator: v }, "Changing the operator", `${shortAccount(v)} is the operator now`)}
+        onSave={(v) =>
+          owner.sign(
+            { _tag: "set_operator", operator: v },
+            "Changing the operator",
+            `${shortAccount(v)} is the operator now`
+          )}
       />
       <ValueSheet
         kind="address"
@@ -280,7 +375,12 @@ function Dashboard({ o }: { o: AdminOverview }) {
         description="Bitrefill must tag the address first. Then set SOLANA_PAY_WALLET_SECRET_KEY on the server: no card is paid until you do."
         label="New Pay Wallet's address"
         save={(v) => `Make ${shortAccount(v)} the Pay Wallet`}
-        onSave={(v) => owner.sign({ _tag: "set_pay_wallet", payWallet: v }, "Changing the Pay Wallet", `${shortAccount(v)} is the Pay Wallet now`)}
+        onSave={(v) =>
+          owner.sign(
+            { _tag: "set_pay_wallet", payWallet: v },
+            "Changing the Pay Wallet",
+            `${shortAccount(v)} is the Pay Wallet now`
+          )}
       />
       <ValueSheet
         kind="address"
@@ -291,7 +391,12 @@ function Dashboard({ o }: { o: AdminOverview }) {
         label="Guardian's address"
         problem={(v) => v === o.program.guardian ? "That's the guardian now" : undefined}
         save={(v) => `Make ${shortAccount(v)} the guardian`}
-        onSave={(v) => owner.sign({ _tag: "set_guardian", guardian: v }, "Naming the guardian", `${shortAccount(v)} can pause the program now`)}
+        onSave={(v) =>
+          owner.sign(
+            { _tag: "set_guardian", guardian: v },
+            "Naming the guardian",
+            `${shortAccount(v)} can pause the program now`
+          )}
       />
       <ValueSheet
         kind="address"
@@ -302,7 +407,12 @@ function Dashboard({ o }: { o: AdminOverview }) {
         label="Verifier's address"
         problem={(v) => v === o.program.verifier ? "That's the verifier now" : undefined}
         save={(v) => `Make ${shortAccount(v)} the verifier`}
-        onSave={(v) => owner.sign({ _tag: "set_verifier", verifier: v }, "Naming the verifier", `${shortAccount(v)} co-signs repayments now`)}
+        onSave={(v) =>
+          owner.sign(
+            { _tag: "set_verifier", verifier: v },
+            "Naming the verifier",
+            `${shortAccount(v)} co-signs repayments now`
+          )}
       />
       <UpgradeSheet open={open === "upgrade"} onClose={close} owner={owner} />
       <ValueSheet
@@ -312,9 +422,19 @@ function Dashboard({ o }: { o: AdminOverview }) {
         title="Transfer ownership"
         description="Nothing changes until the new owner accepts here from its own wallet."
         label="New owner's address"
-        problem={(v) => v === o.program.owner ? "That's the owner now" : v === o.program.operator ? "The operator can't own the program" : undefined}
+        problem={(v) =>
+          v === o.program.owner
+            ? "That's the owner now"
+            : v === o.program.operator
+            ? "The operator can't own the program"
+            : undefined}
         save={(v) => `Propose ${shortAccount(v)}`}
-        onSave={(v) => owner.sign({ _tag: "propose_owner", newOwner: v }, `Proposing ${shortAccount(v)}`, `${shortAccount(v)} can now accept ownership`)}
+        onSave={(v) =>
+          owner.sign(
+            { _tag: "propose_owner", newOwner: v },
+            `Proposing ${shortAccount(v)}`,
+            `${shortAccount(v)} can now accept ownership`
+          )}
       />
     </div>
   )
@@ -325,19 +445,28 @@ function RepayCard({ r, onChange }: { r: AdminOverview["repay"]; onChange: () =>
   const used = r.dailyCap > 0 ? r.repaidToday / r.dailyCap : 1
   return (
     <div className="card flex flex-col p-6">
-      <p className="flex items-center gap-2 font-semibold"><Wallet size={18} className="text-muted" aria-hidden="true" />Repaid + advanced today (UTC)</p>
+      <p className="flex items-center gap-2 font-semibold">
+        <Wallet size={18} className="text-muted" aria-hidden="true" />Repaid + advanced today (UTC)
+      </p>
       <p className="font-display mt-5 text-4xl font-extrabold tracking-[-0.02em]">
         {usd(r.repaidToday)} <span className="text-lg font-bold text-muted">of {usd(r.dailyCap)}</span>
       </p>
-      <div className="mt-3"><Bar value={used} tone={used >= 0.8 ? "warn" : "good"} /></div>
+      <div className="mt-3">
+        <Bar value={used} tone={used >= 0.8 ? "warn" : "good"} />
+      </div>
       <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
-        <div><dt className="text-muted">Advanced, undelivered</dt><dd className="font-semibold">{usd(r.advanced)}</dd></div>
+        <div>
+          <dt className="text-muted">Advanced, undelivered</dt>
+          <dd className="font-semibold">{usd(r.advanced)}</dd>
+        </div>
         <div>
           <dt className="text-muted">Refunds owed</dt>
           <dd className={`font-semibold ${r.refundsPending > 0 ? "text-warn" : ""}`}>{usd(r.refundsPending)}</dd>
         </div>
       </dl>
-      <Button size="sm" variant={used >= 0.8 ? "primary" : "soft"} className="mt-5 self-start" onClick={onChange}>Change the cap</Button>
+      <Button size="sm" variant={used >= 0.8 ? "primary" : "soft"} className="mt-5 self-start" onClick={onChange}>
+        Change the cap
+      </Button>
     </div>
   )
 }
@@ -356,8 +485,13 @@ function KeyTile({ k }: { k: AdminOverview["keys"][number] }) {
   return (
     <div className="card flex flex-col p-6">
       <div className="flex items-center justify-between gap-3">
-        <p className="flex items-center gap-2 font-semibold"><Fuel size={18} className="text-muted" aria-hidden="true" />{KEY_COPY[k.role].label}</p>
-        <span className={`pill ${low ? "bg-warn-soft! text-warn" : "bg-good-soft! text-good"}`}>{low ? "Low" : "OK"}</span>
+        <p className="flex items-center gap-2 font-semibold">
+          <Fuel size={18} className="text-muted" aria-hidden="true" />
+          {KEY_COPY[k.role].label}
+        </p>
+        <span className={`pill ${low ? "bg-warn-soft! text-warn" : "bg-good-soft! text-good"}`}>
+          {low ? "Low" : "OK"}
+        </span>
       </div>
       <p className="mt-1 text-sm text-muted">{KEY_COPY[k.role].purpose}</p>
       <p className="font-display mt-5 text-4xl font-extrabold tracking-[-0.02em]">{show(k.balance)}</p>
@@ -366,9 +500,15 @@ function KeyTile({ k }: { k: AdminOverview["keys"][number] }) {
         <span className="absolute top-[-3px] left-1/4 h-3.5 w-0.5 rounded-full bg-ink/30" aria-hidden="true" />
       </div>
       <p className="mt-2 text-xs text-muted">Alert under {show(k.alertBelow)}</p>
-      <p className="mt-1 text-xs text-muted">Send {k.role === "feePayer" ? "SOL" : "USDC on Solana"} to <AddressLink address={k.address} full /></p>
+      <p className="mt-1 text-xs text-muted">
+        Send {k.role === "feePayer" ? "SOL" : "USDC on Solana"} to <AddressLink address={k.address} full />
+      </p>
       {/* USDC sent to the token account's own address can be stranded: an exchange would make it a USDC account of its own. */}
-      {k.usdcAccount && <p className="mt-1 text-xs text-muted">USDC account (never send here): <AddressLink address={k.usdcAccount} /></p>}
+      {k.usdcAccount && (
+        <p className="mt-1 text-xs text-muted">
+          USDC account (never send here): <AddressLink address={k.usdcAccount} />
+        </p>
+      )}
     </div>
   )
 }
@@ -376,21 +516,27 @@ function KeyTile({ k }: { k: AdminOverview["keys"][number] }) {
 /** Bitrefill's limits: our paying address's own (ADR-0015), and each Checkout Email's, shown by the busiest one. */
 function LimitsCard({ o }: { o: AdminOverview }) {
   const c = o.checkout
-  const groups: ReadonlyArray<[string, ReactNode, ReadonlyArray<{ label: string; used: number; cap: number; show: (n: number) => string }>]> = [
+  const groups: ReadonlyArray<
+    [string, ReactNode, ReadonlyArray<{ label: string; used: number; cap: number; show: (n: number) => string }>]
+  > = [
     ["Our paying address", "Bitrefill's limit on the address that pays every invoice.", [
       { label: "Last 24 hours", used: o.paying.daily, cap: o.paying.limits.daily, show: usd },
       { label: "Last 30 days", used: o.paying.monthly, cap: o.paying.limits.monthly, show: usd }
     ]],
-    ["The busiest Checkout Email", (
-      <>
-        Per email: {c.limits.orders} cards and {usd(c.limits.daily)} a day, {usd(c.limits.monthly)} a month. {c.emails} emails given, {c.connected} on their own
-        Bitrefill.
-      </>
-    ), [
-      { label: "Cards today", used: c.busiest.orders, cap: c.limits.orders, show: String },
-      { label: "Spent today", used: c.busiest.daily, cap: c.limits.daily, show: usd },
-      { label: "Spent in 30 days", used: c.busiest.monthly, cap: c.limits.monthly, show: usd }
-    ]]
+    [
+      "The busiest Checkout Email",
+      (
+        <>
+          Per email: {c.limits.orders} cards and {usd(c.limits.daily)} a day, {usd(c.limits.monthly)} a month.{" "}
+          {c.emails} emails given, {c.connected} on their own Bitrefill.
+        </>
+      ),
+      [
+        { label: "Cards today", used: c.busiest.orders, cap: c.limits.orders, show: String },
+        { label: "Spent today", used: c.busiest.daily, cap: c.limits.daily, show: usd },
+        { label: "Spent in 30 days", used: c.busiest.monthly, cap: c.limits.monthly, show: usd }
+      ]
+    ]
   ]
   return (
     <div className="card grid gap-8 p-7 lg:grid-cols-2">
@@ -404,7 +550,9 @@ function LimitsCard({ o }: { o: AdminOverview }) {
             <div key={r.label} className="flex flex-col gap-1.5">
               <p className="flex justify-between gap-2 text-sm">
                 <span className="text-muted">{r.label}</span>
-                <span className="font-semibold">{r.show(r.used)} <span className="font-normal text-muted">of {r.show(r.cap)}</span></span>
+                <span className="font-semibold">
+                  {r.show(r.used)} <span className="font-normal text-muted">of {r.show(r.cap)}</span>
+                </span>
               </p>
               <Bar value={r.cap > 0 ? r.used / r.cap : 0} tone={r.used >= r.cap * 0.8 ? "warn" : "good"} />
             </div>
@@ -416,17 +564,19 @@ function LimitsCard({ o }: { o: AdminOverview }) {
 }
 
 /** The program's keys and accounts, each linked to Solana Explorer, and the owner's rarer changes. */
-function ProgramCard({ o, onOperator, onPayWallet, onOwner, onGuardian, onRemoveGuardian, onVerifier, onRemoveVerifier, onUpgrade }: {
-  o: AdminOverview
-  onOperator: () => void
-  onPayWallet: () => void
-  onOwner: () => void
-  onGuardian: () => void
-  onRemoveGuardian: () => void
-  onVerifier: () => void
-  onRemoveVerifier: () => void
-  onUpgrade: () => void
-}) {
+function ProgramCard(
+  { o, onOperator, onPayWallet, onOwner, onGuardian, onRemoveGuardian, onVerifier, onRemoveVerifier, onUpgrade }: {
+    o: AdminOverview
+    onOperator: () => void
+    onPayWallet: () => void
+    onOwner: () => void
+    onGuardian: () => void
+    onRemoveGuardian: () => void
+    onVerifier: () => void
+    onRemoveVerifier: () => void
+    onUpgrade: () => void
+  }
+) {
   const p = o.program
   const rows: ReadonlyArray<[string, string | undefined]> = [
     ["Program", p.id],
@@ -449,7 +599,9 @@ function ProgramCard({ o, onOperator, onPayWallet, onOwner, onGuardian, onRemove
         {rows.filter(([, v]) => v).map(([k, v]) => (
           <div key={k} className="contents">
             <dt className="text-muted">{k}</dt>
-            <dd className="min-w-0"><AddressLink address={v!} /></dd>
+            <dd className="min-w-0">
+              <AddressLink address={v!} />
+            </dd>
           </div>
         ))}
       </dl>
@@ -457,13 +609,16 @@ function ProgramCard({ o, onOperator, onPayWallet, onOwner, onGuardian, onRemove
         <Button size="sm" variant="light" onClick={onOperator}>Change the operator</Button>
         <Button size="sm" variant="light" onClick={onPayWallet}>Change the Pay Wallet</Button>
         <Button size="sm" variant="light" onClick={onOwner}>Transfer ownership</Button>
-        <Button size="sm" variant="light" onClick={onGuardian}>{p.guardian ? "Change the guardian" : "Name a guardian"}</Button>
+        <Button size="sm" variant="light" onClick={onGuardian}>
+          {p.guardian ? "Change the guardian" : "Name a guardian"}
+        </Button>
         {p.guardian && <Button size="sm" variant="light" onClick={onRemoveGuardian}>Remove the guardian</Button>}
-        <Button size="sm" variant="light" onClick={onVerifier}>{p.verifier ? "Change the verifier" : "Name a verifier"}</Button>
+        <Button size="sm" variant="light" onClick={onVerifier}>
+          {p.verifier ? "Change the verifier" : "Name a verifier"}
+        </Button>
         {p.verifier && <Button size="sm" variant="light" onClick={onRemoveVerifier}>Remove the verifier</Button>}
         <Button size="sm" variant="light" onClick={onUpgrade}>Upgrade the program</Button>
       </div>
     </div>
   )
 }
-

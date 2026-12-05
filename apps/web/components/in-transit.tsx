@@ -27,13 +27,21 @@ const TX_EXPLORERS: Record<string, string> = {
   near: "https://nearblocks.io/txns/"
 }
 
-const minutes = (seconds: number | undefined) => seconds ? `about ${Math.max(1, Math.round(seconds / 60))} min` : "a few minutes"
-const when = (iso: string) => new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+const minutes = (seconds: number | undefined) =>
+  seconds ? `about ${Math.max(1, Math.round(seconds / 60))} min` : "a few minutes"
+const when = (iso: string) =>
+  new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
 /** "8 USDT on Tron" */
-const paid = (t: Transfer) => `${t.amountIn ? `${tokenAmount(t.amountIn, t.symbol, "up")} ` : ""}${t.symbol} on ${chainLabel(t.chain)}`
+const paid = (t: Transfer) =>
+  `${t.amountIn ? `${tokenAmount(t.amountIn, t.symbol, "up")} ` : ""}${t.symbol} on ${chainLabel(t.chain)}`
 const titleOf = (t: Transfer) => `${usd(t.usdc)} top-up from ${paid(t)}`
 /** Where 1Click sends it back if it doesn't go through. */
-const refundPlace = (t: Transfer) => t.refundTo ? `${t.refundTo.length > 16 ? `${t.refundTo.slice(0, 6)}…${t.refundTo.slice(-4)}` : t.refundTo} on ${chainLabel(t.chain)}` : "your refund address"
+const refundPlace = (t: Transfer) =>
+  t.refundTo
+    ? `${t.refundTo.length > 16 ? `${t.refundTo.slice(0, 6)}…${t.refundTo.slice(-4)}` : t.refundTo} on ${
+      chainLabel(t.chain)
+    }`
+    : "your refund address"
 /** Still before the deadline, so it can be paid, or the rest of a short payment sent. */
 const open = (t: Transfer) => t.deadline !== undefined && Date.parse(t.deadline) > Date.now()
 
@@ -50,7 +58,9 @@ export function InTransit() {
   const active = list.some((t) => ACTIVE_PHASES.has(t.phase))
   return (
     <section className="card flex flex-col gap-1 p-7" aria-live="polite">
-      <h2 className="font-display text-2xl font-extrabold tracking-[-0.02em]">{active ? "Money on its way" : "Top-ups"}</h2>
+      <h2 className="font-display text-2xl font-extrabold tracking-[-0.02em]">
+        {active ? "Money on its way" : "Top-ups"}
+      </h2>
       <p className="mb-3 text-sm text-muted">Each lands in your balance or goes back to your refund address.</p>
       <ul className="flex flex-col divide-y divide-line">
         {list.map((t) => <Row key={t.depositAddress} t={t} />)}
@@ -80,8 +90,18 @@ function Row({ t }: { t: Transfer }) {
       setDismissing(false)
     }
   }
-  const Icon = t.phase === "done" ? CircleCheck : t.phase === "refunded" ? RotateCcw : t.phase === "incomplete" ? Clock : ArrowDownLeft
-  const tone = t.phase === "done" ? "text-good" : t.phase === "refunded" || t.phase === "incomplete" || t.late ? "text-warn" : "text-ink"
+  const Icon = t.phase === "done"
+    ? CircleCheck
+    : t.phase === "refunded"
+    ? RotateCcw
+    : t.phase === "incomplete"
+    ? Clock
+    : ArrowDownLeft
+  const tone = t.phase === "done"
+    ? "text-good"
+    : t.phase === "refunded" || t.phase === "incomplete" || t.late
+    ? "text-warn"
+    : "text-ink"
   return (
     <li className="flex gap-4 py-4">
       <Icon size={20} className={`mt-0.5 shrink-0 ${tone}`} aria-hidden="true" />
@@ -90,7 +110,8 @@ function Row({ t }: { t: Transfer }) {
         {waiting
           ? (
             <p className="text-sm text-ink-soft">
-              Send <span className="font-semibold text-ink">{paid(t)}</span> <span className="whitespace-nowrap text-muted">· {left} left</span>
+              Send <span className="font-semibold text-ink">{paid(t)}</span>{" "}
+              <span className="whitespace-nowrap text-muted">· {left} left</span>
               <span className="block">Sending more is fine.</span>
             </p>
           )
@@ -98,7 +119,12 @@ function Row({ t }: { t: Transfer }) {
 
         {((waiting && shown) || (t.phase === "incomplete" && open(t))) && (
           <div className="flex flex-col gap-3 rounded-2xl bg-soft p-3 text-sm">
-            <AddressBox address={t.depositAddress} memo={t.depositMemo} label="QR code of 1Click's deposit address" size={112} />
+            <AddressBox
+              address={t.depositAddress}
+              memo={t.depositMemo}
+              label="QR code of 1Click's deposit address"
+              size={112}
+            />
             {t.phase === "awaiting-transfer" && <PasteTx t={t} />}
           </div>
         )}
@@ -123,18 +149,34 @@ function Row({ t }: { t: Transfer }) {
             </button>
           )}
           {t.depositTx && TX_EXPLORERS[t.chain] && (
-            <a href={`${TX_EXPLORERS[t.chain]}${t.depositTx}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline-offset-2 hover:underline">
-              Your transfer on {chainLabel(t.chain)}<ExternalLink size={14} aria-hidden="true" />
+            <a
+              href={`${TX_EXPLORERS[t.chain]}${t.depositTx}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 underline-offset-2 hover:underline"
+            >
+              Your transfer on {chainLabel(t.chain)}
+              <ExternalLink size={14} aria-hidden="true" />
             </a>
           )}
           {t.deliveredTx && (
-            <a href={explorer(t.deliveredTx)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline-offset-2 hover:underline">
+            <a
+              href={explorer(t.deliveredTx)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 underline-offset-2 hover:underline"
+            >
               Delivery on Solana<ExternalLink size={14} aria-hidden="true" />
             </a>
           )}
           {/* Nothing to track until something is paid in. */}
           {!unpaid && (
-            <a href={t.explorer} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-muted underline-offset-2 hover:underline">
+            <a
+              href={t.explorer}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-muted underline-offset-2 hover:underline"
+            >
               Track it<ExternalLink size={14} aria-hidden="true" />
             </a>
           )}
@@ -156,7 +198,11 @@ function PasteTx({ t }: { t: Transfer }) {
   const save = async () => {
     setBusy(true)
     try {
-      await mutate({ transfers: [] }, (c) => c.topup.sent({ payload: { depositAddress: t.depositAddress, txHash: hash.trim() } }), token)
+      await mutate(
+        { transfers: [] },
+        (c) => c.topup.sent({ payload: { depositAddress: t.depositAddress, txHash: hash.trim() } }),
+        token
+      )
       toast.success("Got it. We'll look for it.")
     } catch (e) {
       toast.error(errorMessage(e))
@@ -193,7 +239,9 @@ function say(t: Transfer) {
     case "incomplete": {
       const got = t.deposited ? `${receivedAmount(t.deposited, t.symbol)} ${t.symbol}` : "part"
       return open(t)
-        ? `Got ${got} of ${paid(t)}. Send the rest to the same address before ${time(t.deadline!)}, or it goes back to ${refundPlace(t)}.`
+        ? `Got ${got} of ${paid(t)}. Send the rest to the same address before ${
+          time(t.deadline!)
+        }, or it goes back to ${refundPlace(t)}.`
         : `Got ${got} of ${paid(t)}, too late: it's going back to ${refundPlace(t)}.`
     }
     case "swapping":
@@ -201,6 +249,8 @@ function say(t: Transfer) {
     case "done":
       return "In your Luckout balance."
     case "refunded":
-      return `Didn't go through${t.detail ? ` (${t.detail})` : ""}. ${t.refunded ? `${receivedAmount(t.refunded, t.symbol)} ${t.symbol}` : "It"} went back to ${refundPlace(t)}.`
+      return `Didn't go through${t.detail ? ` (${t.detail})` : ""}. ${
+        t.refunded ? `${receivedAmount(t.refunded, t.symbol)} ${t.symbol}` : "It"
+      } went back to ${refundPlace(t)}.`
   }
 }

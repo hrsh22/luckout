@@ -13,7 +13,17 @@ import { modeName } from "@/lib/modes"
 import { payWith, pendingMode, setPayWith, setPendingMode } from "@/lib/onboarding"
 import { dataOf, useDepositAddress, useProgram, useTopUpAssets, useWithdrawalFee } from "@/lib/queries"
 import { useSession } from "@/lib/session"
-import { chainsOf, solanaPayUri, tapsFor, topUpMicro, topUpPicks, USDC_ON_SOLANA, type Way, waysToPay, withdrawProblem } from "@/lib/top-up-quote"
+import {
+  chainsOf,
+  solanaPayUri,
+  tapsFor,
+  topUpMicro,
+  topUpPicks,
+  USDC_ON_SOLANA,
+  type Way,
+  waysToPay,
+  withdrawProblem
+} from "@/lib/top-up-quote"
 import type { DepositAddress } from "@luckout/api"
 import { Check, LoaderCircle, Wallet } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
@@ -21,7 +31,9 @@ import { useEffect, useMemo, useRef, useState } from "react"
 export { AmountField }
 
 /** Add funds without leaving the page, as a sheet. `need` is what's missing for a card. */
-export function AddFundsSheet({ open, onOpenChange, need }: { open: boolean; onOpenChange: (o: boolean) => void; need?: number }) {
+export function AddFundsSheet(
+  { open, onOpenChange, need }: { open: boolean; onOpenChange: (o: boolean) => void; need?: number }
+) {
   return (
     <Sheet
       open={open}
@@ -49,8 +61,17 @@ function Unread({ deposit }: { deposit: ReturnType<typeof useDepositAddress> }) 
   return deposit._tag === "Failure"
     ? (
       <div className="flex flex-col items-start gap-2">
-        <p role="alert" className="text-sm font-medium text-bad">Couldn't read your Deposit Address. {errorMessage(failure(deposit))}</p>
-        <Button variant="light" size="sm" loading={deposit.waiting} onClick={() => void invalidate({ depositAddress: [] })}>Try again</Button>
+        <p role="alert" className="text-sm font-medium text-bad">
+          Couldn't read your Deposit Address. {errorMessage(failure(deposit))}
+        </p>
+        <Button
+          variant="light"
+          size="sm"
+          loading={deposit.waiting}
+          onClick={() => void invalidate({ depositAddress: [] })}
+        >
+          Try again
+        </Button>
       </div>
     )
     : <span className="skeleton h-40 rounded-[1.5rem]" />
@@ -96,7 +117,9 @@ export function AddFundsPanel({ need, onDone, onContinue }: {
   const d = dataOf(deposit)
   if (!d) return <Unread deposit={deposit} />
   if (!d.approved) return <SetUp d={d} />
-  if (arrived) return <Arrived micro={arrived} d={d} onDone={onContinue} onMore={() => (setArrived(0), setPaying(false))} />
+  if (arrived) {
+    return <Arrived micro={arrived} d={d} onDone={onContinue} onMore={() => (setArrived(0), setPaying(false))} />
+  }
 
   const micro = toMicro(amount)
   if (paying) {
@@ -120,7 +143,9 @@ export function AddFundsPanel({ need, onDone, onContinue }: {
       >
         {micro > 0 && !(micro >= 1_000_000) ? "At least $1" : `Continue with ${way.symbol} on ${chainLabel(way.chain)}`}
       </Button>
-      <p className="-mt-2 text-sm text-muted"><HelpLink href="/docs/add-funds">All ways to add funds</HelpLink></p>
+      <p className="-mt-2 text-sm text-muted">
+        <HelpLink href="/docs/add-funds">All ways to add funds</HelpLink>
+      </p>
     </div>
   )
 }
@@ -132,21 +157,37 @@ const POPULAR = "popular"
  * The ways to pay as tiles, filtered by chain: the common six first, or every token on one chain. The chosen one
  * always shows; picking a chain picks its first token, so the button below says what's chosen.
  */
-function Ways({ ways, loading, value, onChange }: { ways: ReadonlyArray<Way>; loading: boolean; value: string; onChange: (id: string) => void }) {
+function Ways(
+  { ways, loading, value, onChange }: {
+    ways: ReadonlyArray<Way>
+    loading: boolean
+    value: string
+    onChange: (id: string) => void
+  }
+) {
   const [filter, setFilter] = useState(POPULAR)
   const chosen = ways.find((w) => w.id === value)
-  const shown = filter === POPULAR ? ways.filter((w, i) => i < SHOWN || w.id === value) : ways.filter((w) => w.chain === filter)
+  const shown = filter === POPULAR
+    ? ways.filter((w, i) => i < SHOWN || w.id === value)
+    : ways.filter((w) => w.chain === filter)
   const pick = (chain: string) => {
     setFilter(chain)
     const first = ways.find((w) => w.chain === chain)
     if (chain !== POPULAR && chosen?.chain !== chain && first) onChange(first.id)
   }
-  const chip = "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-soft px-3.5 text-sm font-semibold transition-colors hover:bg-[#ebe9f3] aria-pressed:bg-ink aria-pressed:text-white"
+  const chip =
+    "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-soft px-3.5 text-sm font-semibold transition-colors hover:bg-[#ebe9f3] aria-pressed:bg-ink aria-pressed:text-white"
   return (
     <>
       {/* Swiped sideways on a phone; wrapped on wider screens, where a mouse can't easily scroll sideways. */}
-      <div role="group" aria-label="Filter by chain" className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] sm:flex-wrap sm:overflow-visible [&::-webkit-scrollbar]:hidden">
-        <button type="button" aria-pressed={filter === POPULAR} onClick={() => pick(POPULAR)} className={chip}>Popular</button>
+      <div
+        role="group"
+        aria-label="Filter by chain"
+        className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] sm:flex-wrap sm:overflow-visible [&::-webkit-scrollbar]:hidden"
+      >
+        <button type="button" aria-pressed={filter === POPULAR} onClick={() => pick(POPULAR)} className={chip}>
+          Popular
+        </button>
         {!loading && chainsOf(ways).map((c) => {
           const icon = chainIcon(c)
           return (
@@ -173,14 +214,20 @@ function Ways({ ways, loading, value, onChange }: { ways: ReadonlyArray<Way>; lo
               <span className="flex min-w-0 flex-col leading-tight">
                 <span className="flex items-center gap-1.5 font-semibold">
                   {w.symbol}
-                  {!w.asset && <span className="rounded-full bg-good-soft px-1.5 py-px text-[11px] font-bold text-good">Free</span>}
+                  {!w.asset && (
+                    <span className="rounded-full bg-good-soft px-1.5 py-px text-[11px] font-bold text-good">Free</span>
+                  )}
                 </span>
-                <span className="truncate text-[13px] text-muted">{chainLabel(w.chain)}{w.asset?.swap ? " · swap" : ""}</span>
+                <span className="truncate text-[13px] text-muted">
+                  {chainLabel(w.chain)}
+                  {w.asset?.swap ? " · swap" : ""}
+                </span>
               </span>
             </button>
           )
         })}
-        {loading && Array.from({ length: SHOWN - 1 }, (_, i) => <span key={i} className="skeleton h-[60px] rounded-[1.25rem]" />)}
+        {loading &&
+          Array.from({ length: SHOWN - 1 }, (_, i) => <span key={i} className="skeleton h-[60px] rounded-[1.25rem]" />)}
       </div>
     </>
   )
@@ -203,12 +250,26 @@ function SendOnSolana({ d, way, micro, onBack, onContinue }: {
       <Back onClick={onBack} />
       <div className="flex items-center gap-4">
         <TokenMark symbol={way.symbol} chain="sol" size={44} />
-        <StepTitle sub={way.asset ? <>About {usd(micro)} worth, on <b>Solana</b>. Swap it here once it lands.</> : <>On <b>Solana</b>. Any amount from 1 USDC works.</>}>
+        <StepTitle
+          sub={way.asset
+            ? (
+              <>
+                About {usd(micro)} worth, on <b>Solana</b>. Swap it here once it lands.
+              </>
+            )
+            : (
+              <>
+                On <b>Solana</b>. Any amount from 1 USDC works.
+              </>
+            )}
+        >
           {way.asset ? `Send ${way.symbol}` : `Send ${dollars(micro)} USDC`}
         </StepTitle>
       </div>
       <AddressBox address={d.address} qr={qr} label="QR code of your Deposit Address" />
-      <p className="rounded-2xl bg-sky-soft px-4 py-3 text-[15px]">From an exchange, choose the <b>Solana</b> network when you withdraw.</p>
+      <p className="rounded-2xl bg-sky-soft px-4 py-3 text-[15px]">
+        From an exchange, choose the <b>Solana</b> network when you withdraw.
+      </p>
       <Incoming d={d} watching />
       {onContinue && <Button variant="soft" size="lg" onClick={onContinue}>I've sent it</Button>}
     </div>
@@ -254,13 +315,25 @@ function Incoming({ d, watching = false }: { d: DepositAddress; watching?: boole
           </p>
         )}
       {taps.map((t) => (
-        <div key={t.held.assetId} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-gold-soft p-4 text-gold-ink">
+        <div
+          key={t.held.assetId}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-gold-soft p-4 text-gold-ink"
+        >
           <p>
-            <b>{t.amount} {t.held.symbol}</b> arrived{t.usd !== undefined ? `, about ${usd(Math.floor(t.usd * 1e6))}` : ""}.
+            <b>{t.amount} {t.held.symbol}</b>{" "}
+            arrived{t.usd !== undefined ? `, about ${usd(Math.floor(t.usd * 1e6))}` : ""}.
             {!t.enough && <span className="block text-sm">Under the $1 minimum swap. Send a little more.</span>}
           </p>
           {t.enough && (
-            <Button size="sm" variant="light" loading={busy === t.held.assetId} disabled={!!busy} onClick={() => void swap(t)}>Swap to USDC</Button>
+            <Button
+              size="sm"
+              variant="light"
+              loading={busy === t.held.assetId}
+              disabled={!!busy}
+              onClick={() => void swap(t)}
+            >
+              Swap to USDC
+            </Button>
           )}
         </div>
       ))}
@@ -269,12 +342,23 @@ function Incoming({ d, watching = false }: { d: DepositAddress; watching?: boole
 }
 
 /** The money landed: how much, any token still to swap, and on. */
-function Arrived({ micro, d, onDone, onMore }: { micro: number; d: DepositAddress; onDone?: (() => void) | undefined; onMore: () => void }) {
+function Arrived(
+  { micro, d, onDone, onMore }: {
+    micro: number
+    d: DepositAddress
+    onDone?: (() => void) | undefined
+    onMore: () => void
+  }
+) {
   return (
     <div className="flex flex-col gap-5" aria-live="polite">
       <div className="flex flex-col items-center py-3 text-center">
-        <span className="grid size-16 place-items-center rounded-full bg-good-soft text-good"><Check size={30} strokeWidth={3} aria-hidden="true" /></span>
-        <StepTitle><span className="mt-4 block text-5xl tracking-[-0.03em]">+{usd(micro)}</span></StepTitle>
+        <span className="grid size-16 place-items-center rounded-full bg-good-soft text-good">
+          <Check size={30} strokeWidth={3} aria-hidden="true" />
+        </span>
+        <StepTitle>
+          <span className="mt-4 block text-5xl tracking-[-0.03em]">+{usd(micro)}</span>
+        </StepTitle>
         <p className="mt-1 text-ink-soft">is in your balance</p>
       </div>
       <Incoming d={d} />
@@ -299,12 +383,17 @@ function SetUp({ d }: { d: DepositAddress }) {
     await invalidate({ depositAddress: [] })
     setBusy(false)
   }
-  const waiting = d.waiting > 0 && <p className="text-[15px] font-medium">{usd(d.waiting)} USDC is waiting there. It moves in once you approve.</p>
+  const waiting = d.waiting > 0 && (
+    <p className="text-[15px] font-medium">{usd(d.waiting)} USDC is waiting there. It moves in once you approve.</p>
+  )
 
   if (account) {
     return (
       <div className="flex flex-col gap-4">
-        <p>Another app replaced your Deposit Address's approval. Until you approve again, deposits wait there, still yours.</p>
+        <p>
+          Another app replaced your Deposit Address's approval. Until you approve again, deposits wait there, still
+          yours.
+        </p>
         {waiting}
         <Button size="lg" className="self-start" loading={busy} onClick={() => void approve()}>Approve it again</Button>
       </div>
@@ -313,14 +402,21 @@ function SetUp({ d }: { d: DepositAddress }) {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-4 rounded-[1.5rem] bg-lilac-soft p-5">
-        <span className="grid size-12 place-items-center rounded-2xl bg-white"><Wallet size={22} aria-hidden="true" /></span>
+        <span className="grid size-12 place-items-center rounded-2xl bg-white">
+          <Wallet size={22} aria-hidden="true" />
+        </span>
         <div>
           <p className="font-display text-xl leading-tight font-extrabold">Open your Deposit Address</p>
-          <p className="mt-1 text-ink-soft">Your own Solana address. What you send there lands in your balance by itself.</p>
+          <p className="mt-1 text-ink-soft">
+            Your own Solana address. What you send there lands in your balance by itself.
+          </p>
         </div>
         <ul className="flex flex-col gap-2 text-[15px]">
           {["One tap, no fee", `Opens on ${modeName(mode)}, your default mode`, "Withdraw any time"].map((t) => (
-            <li key={t} className="flex items-center gap-2"><Check size={16} strokeWidth={3} className="shrink-0 text-good" aria-hidden="true" />{t}</li>
+            <li key={t} className="flex items-center gap-2">
+              <Check size={16} strokeWidth={3} className="shrink-0 text-good" aria-hidden="true" />
+              {t}
+            </li>
           ))}
         </ul>
       </div>
@@ -340,7 +436,15 @@ export function DepositNotices() {
   const d = dataOf(useDeposit())
   const assets = dataOf(useTopUpAssets(token)) ?? []
   if (!d) return null
-  if (!d.approved) return account ? <section className="card p-6"><SetUp d={d} /></section> : null
+  if (!d.approved) {
+    return account
+      ? (
+        <section className="card p-6">
+          <SetUp d={d} />
+        </section>
+      )
+      : null
+  }
   if (d.waiting === 0 && tapsFor(d.held, assets).length === 0) return null
   return (
     <section className="card flex flex-col gap-3 p-6">
@@ -363,7 +467,8 @@ export function WithdrawSheet({ open, onOpenChange }: { open: boolean; onOpenCha
   const feeRead = useWithdrawalFee(token, address && !withdrawProblem(address, accountId) ? address : undefined)
   const fee = dataOf(feeRead)?.fee
   const problem = address
-    ? withdrawProblem(address, accountId) ?? (feeRead._tag === "Failure" && fee === undefined ? errorMessage(failure(feeRead)) : undefined)
+    ? withdrawProblem(address, accountId) ??
+      (feeRead._tag === "Failure" && fee === undefined ? errorMessage(failure(feeRead)) : undefined)
     : undefined
   const short = fee !== undefined && fee > 0 && micro > 0 && micro <= fee
 
@@ -383,7 +488,8 @@ export function WithdrawSheet({ open, onOpenChange }: { open: boolean; onOpenCha
           label="Amount to withdraw in USDC"
           value={amount}
           onChange={setAmount}
-          picks={[{ label: "Half", micro: Math.floor(balance / 2) }, { label: `All ${usd(balance)}`, micro: balance }].filter((p) => p.micro > 0)}
+          picks={[{ label: "Half", micro: Math.floor(balance / 2) }, { label: `All ${usd(balance)}`, micro: balance }]
+            .filter((p) => p.micro > 0)}
         />
         <div className="flex flex-col gap-2">
           <label htmlFor="withdraw-to" className="text-sm font-semibold text-muted">To this Solana address</label>
@@ -405,8 +511,10 @@ export function WithdrawSheet({ open, onOpenChange }: { open: boolean; onOpenCha
             : fee
             ? (
               <p className={`text-sm ${short ? "font-medium text-bad" : ""}`} aria-live="polite">
-                This wallet has never held USDC: check the address. Opening its USDC account costs <b>{usd(fee)}</b>, taken
-                from this withdrawal{micro > fee ? <>, so {usd(micro - fee)} arrives.</> : ". Withdraw more than that."}
+                This wallet has never held USDC: check the address. Opening its USDC account costs{" "}
+                <b>{usd(fee)}</b>, taken from this withdrawal{micro > fee
+                  ? <>, so {usd(micro - fee)} arrives.</>
+                  : ". Withdraw more than that."}
               </p>
             )
             : <p className="text-sm text-muted">Check the address: transfers can't be undone. No fee.</p>}

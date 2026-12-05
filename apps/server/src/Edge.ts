@@ -17,7 +17,9 @@ export const edge = (allowedOrigins: ReadonlyArray<string>) =>
   Layer.mergeAll(
     // Answers carry session tokens, gift card codes and balances: no browser or proxy may keep one. Listed
     // first so it wraps the others and also marks their own answers (a 429).
-    HttpRouter.middleware((app) => Effect.map(app, HttpServerResponse.setHeader("cache-control", "no-store")), { global: true }),
+    HttpRouter.middleware((app) => Effect.map(app, HttpServerResponse.setHeader("cache-control", "no-store")), {
+      global: true
+    }),
     // Our pages send the session cookie with their calls (credentials), so only our own origins may read answers. A
     // browser keeps a preflight's answer for 2 hours (Chrome's most; 5 seconds unsaid), not an extra trip per JSON POST.
     HttpRouter.cors({ allowedOrigins, credentials: true, maxAge: 7200 }),
@@ -27,9 +29,15 @@ export const edge = (allowedOrigins: ReadonlyArray<string>) =>
     HttpRouter.middleware((app) =>
       Effect.flatMap(HttpServerRequest.HttpServerRequest, (r) => {
         const origin = r.headers.origin
-        return r.method === "GET" || r.method === "HEAD" || r.method === "OPTIONS" || origin === undefined || allowedOrigins.includes(origin)
+        return r.method === "GET" || r.method === "HEAD" || r.method === "OPTIONS" || origin === undefined ||
+            allowedOrigins.includes(origin)
           ? app
-          : Effect.succeed(HttpServerResponse.jsonUnsafe({ _tag: "Forbidden", message: "Use Luckout from its own site." }, { status: 403 }))
+          : Effect.succeed(
+            HttpServerResponse.jsonUnsafe(
+              { _tag: "Forbidden", message: "Use Luckout from its own site." },
+              { status: 403 }
+            )
+          )
       }), { global: true }),
     HttpRouter.middleware(rateLimit, { global: true }),
     // Read past the limit and the read fails: the API answers 413, and /mcp its own parse error.

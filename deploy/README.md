@@ -4,20 +4,20 @@ Luckout runs on Solana (ADR-0015): one program per environment, a server on our 
 
 ## Environments
 
-| | Staging | Production |
-|---|---|---|
-| Branch | `staging` (PRs from feature branches, with CI passing) | `main` (only by PR from `staging`, with CI passing) |
-| Program | `FM2mRU3R8jtCArHTK4fYiSseDmR9vjhJfPa9D5A2sv3F` (build `--features staging`) | `GCeZ67ann5G1hzNijYtqFiHyAJ4dJy2mwFA6g2eQfssr` (build `--features production`) |
-| Owner and upgrade authority | `59i8NfY9b2qkeQUzJSSg3c54PLbfYf4XmKEv2YLZxrJW`, the owner's own wallet; its key isn't on the operator's Mac | a key in the owner's own wallet |
-| Guardian (pause only) | `BcyJnVFpEX3ufMdqWEAuuNJte4TJM7p5q3Ao4Kd5SwVE`, on the operator's Mac | on the operator's Mac |
-| Operator, fee payer | `B6iF2cR8KUeQNS3Gqd6CskP48UZaqbtFa5eHe6KxfuEc`, `Ex44UESieWATsL8JngBeSi8uEKMTBWeMuAH1bPChVQcH`, made on the VM | made on the VM |
-| Pay Wallet | `9vQpDTkUwS8C4o3jpfS1FjdMoyvpbcyfx4UXgNRYq1RP`, made on the VM; Bitrefill tags it | made on the VM; Bitrefill tags it |
-| Web (Vercel) | Preview env vars for branch `staging`, domain `staging.luckout.wtf` | Production env vars, `www.luckout.wtf` (`luckout.wtf` redirects to it) |
-| API | `staging-api.luckout.wtf`, VM user `luckout-staging-api`, port 8791 | `api.luckout.wtf`, VM user `luckout-api`, port 8788 |
-| Database | `luckout_staging_solana` (role `luckout_staging`) | its own, new for Solana |
-| Privy app | `cmwz7cuc801kz0gjsauacf152` | `cmwz93eyl01fi0hgud1cnlncc` |
-| Telegram | the staging bot | the mainnet bot |
-| Bitrefill | its own guest client; its account's key reads the catalog | its own guest client; its account's key reads the catalog |
+|                             | Staging                                                                                                        | Production                                                                     |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Branch                      | `staging` (PRs from feature branches, with CI passing)                                                         | `main` (only by PR from `staging`, with CI passing)                            |
+| Program                     | `FM2mRU3R8jtCArHTK4fYiSseDmR9vjhJfPa9D5A2sv3F` (build `--features staging`)                                    | `GCeZ67ann5G1hzNijYtqFiHyAJ4dJy2mwFA6g2eQfssr` (build `--features production`) |
+| Owner and upgrade authority | `59i8NfY9b2qkeQUzJSSg3c54PLbfYf4XmKEv2YLZxrJW`, the owner's own wallet; its key isn't on the operator's Mac    | a key in the owner's own wallet                                                |
+| Guardian (pause only)       | `BcyJnVFpEX3ufMdqWEAuuNJte4TJM7p5q3Ao4Kd5SwVE`, on the operator's Mac                                          | on the operator's Mac                                                          |
+| Operator, fee payer         | `B6iF2cR8KUeQNS3Gqd6CskP48UZaqbtFa5eHe6KxfuEc`, `Ex44UESieWATsL8JngBeSi8uEKMTBWeMuAH1bPChVQcH`, made on the VM | made on the VM                                                                 |
+| Pay Wallet                  | `9vQpDTkUwS8C4o3jpfS1FjdMoyvpbcyfx4UXgNRYq1RP`, made on the VM; Bitrefill tags it                              | made on the VM; Bitrefill tags it                                              |
+| Web (Vercel)                | Preview env vars for branch `staging`, domain `staging.luckout.wtf`                                            | Production env vars, `www.luckout.wtf` (`luckout.wtf` redirects to it)         |
+| API                         | `staging-api.luckout.wtf`, VM user `luckout-staging-api`, port 8791                                            | `api.luckout.wtf`, VM user `luckout-api`, port 8788                            |
+| Database                    | `luckout_staging_solana` (role `luckout_staging`)                                                              | its own, new for Solana                                                        |
+| Privy app                   | `cmwz7cuc801kz0gjsauacf152`                                                                                    | `cmwz93eyl01fi0hgud1cnlncc`                                                    |
+| Telegram                    | the staging bot                                                                                                | the mainnet bot                                                                |
+| Bitrefill                   | its own guest client; its account's key reads the catalog                                                      | its own guest client; its account's key reads the catalog                      |
 
 Devnet is for local development: the program at `4Tziwbh1vEDremxPViXgEa91FP3Nv4hUyNmLXMzRK2Z3` (built with no feature), a test USDC mint, and only Bitrefill's free test cards.
 
@@ -33,16 +33,16 @@ SSH (22) and CloudPanel (8443) are open only to our Tailscale tailnet; only 80 a
 
 ## Keys
 
-| Key | Holds | Lives |
-|---|---|---|
-| Owner (also the upgrade authority) | the pause, the reserve, Proceeds, the caps, the operator, the Pay Wallet, ownership, upgrades | the owner's wallet, never on the VM. The server refuses to start if any of its keys is the owner's. The wallet pays its own transactions' fees and signs them alone, so keep a little SOL in it: a wallet that adds its own checks before signing (Phantom's Lighthouse) would break a transaction someone else co-signs. |
-| Guardian | only the pause: it can't resume, move money or change anything else | the operator's Mac (`~/.luckout/solana-<environment>-guardian.json`), never on the VM; about 0.01 SOL for its fees. The owner names or removes it in the Admin panel. |
-| Upload key | writes an upgrade's build to a buffer and hands the buffer to the upgrade authority | the operator's Mac (`~/.luckout/solana-<environment>-upload.json`); holds SOL only during an upgrade |
-| Program keypair | only the program's address, used once by the first deploy | the operator's Mac; worthless after the first deploy |
-| Operator | admits and settles Checkouts, and advances a Checkout's own money to the Pay Wallet when its float is short (ADR-0016), within the daily repay cap | the VM's `.env` (`SOLANA_OPERATOR_SECRET_KEY`) |
-| Fee payer | pays every transaction's fee and the rent of customers' accounts | the VM's `.env` (`SOLANA_FEE_PAYER_SECRET_KEY`); holds SOL |
-| Pay Wallet | pays Bitrefill's invoices in USDC; `settle` repays it; pays customers the refunds it owes for cards that failed after an advance | the VM's `.env` (`SOLANA_PAY_WALLET_SECRET_KEY`); holds USDC (the fee payer pays its fees) |
-| Verifier (ADR-0018) | once the owner names it, co-signs every `settle` that confirms a card and every `advance`, after checking Bitrefill and the chain itself; nothing else | the verifier Worker's `VERIFIER_SECRET_KEY` on Cloudflare, [below](#the-verifier-adr-0018); never on the VM (the server refuses to start with it). Holds nothing and pays nothing. |
+| Key                                | Holds                                                                                                                                                  | Lives                                                                                                                                                                                                                                                                                                                     |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Owner (also the upgrade authority) | the pause, the reserve, Proceeds, the caps, the operator, the Pay Wallet, ownership, upgrades                                                          | the owner's wallet, never on the VM. The server refuses to start if any of its keys is the owner's. The wallet pays its own transactions' fees and signs them alone, so keep a little SOL in it: a wallet that adds its own checks before signing (Phantom's Lighthouse) would break a transaction someone else co-signs. |
+| Guardian                           | only the pause: it can't resume, move money or change anything else                                                                                    | the operator's Mac (`~/.luckout/solana-<environment>-guardian.json`), never on the VM; about 0.01 SOL for its fees. The owner names or removes it in the Admin panel.                                                                                                                                                     |
+| Upload key                         | writes an upgrade's build to a buffer and hands the buffer to the upgrade authority                                                                    | the operator's Mac (`~/.luckout/solana-<environment>-upload.json`); holds SOL only during an upgrade                                                                                                                                                                                                                      |
+| Program keypair                    | only the program's address, used once by the first deploy                                                                                              | the operator's Mac; worthless after the first deploy                                                                                                                                                                                                                                                                      |
+| Operator                           | admits and settles Checkouts, and advances a Checkout's own money to the Pay Wallet when its float is short (ADR-0016), within the daily repay cap     | the VM's `.env` (`SOLANA_OPERATOR_SECRET_KEY`)                                                                                                                                                                                                                                                                            |
+| Fee payer                          | pays every transaction's fee and the rent of customers' accounts                                                                                       | the VM's `.env` (`SOLANA_FEE_PAYER_SECRET_KEY`); holds SOL                                                                                                                                                                                                                                                                |
+| Pay Wallet                         | pays Bitrefill's invoices in USDC; `settle` repays it; pays customers the refunds it owes for cards that failed after an advance                       | the VM's `.env` (`SOLANA_PAY_WALLET_SECRET_KEY`); holds USDC (the fee payer pays its fees)                                                                                                                                                                                                                                |
+| Verifier (ADR-0018)                | once the owner names it, co-signs every `settle` that confirms a card and every `advance`, after checking Bitrefill and the chain itself; nothing else | the verifier Worker's `VERIFIER_SECRET_KEY` on Cloudflare, [below](#the-verifier-adr-0018); never on the VM (the server refuses to start with it). Holds nothing and pays nothing.                                                                                                                                        |
 
 The VM's keys are made on the VM, so their secrets never travel: an ed25519 key in Solana's 64-byte form, base58, in `.env` (mode 600). Print only public keys when checking them.
 
@@ -144,7 +144,7 @@ A Cloudflare Worker (`apps/verifier`) per environment holds the verifier's key a
    - `SOLANA_RPC_URL`: a paid mainnet RPC (its own API key, if the provider allows);
    - `TELEGRAM_BOT_TOKEN`, `ALERT_TELEGRAM_CHAT_ID`: the environment's bot and admin chat, so it reports refusals and renewals itself;
    - optional, step 2's seed: `BITREFILL_CLIENT_ID`, `BITREFILL_CLIENT_SECRET`.
-   `PROGRAM_ID` and `BITREFILL_CLIENT_NAME` are set per environment in `wrangler.jsonc`.
+     `PROGRAM_ID` and `BITREFILL_CLIENT_NAME` are set per environment in `wrangler.jsonc`.
 4. **Deploy:** `pnpm deploy:staging` (or `pnpm deploy:production`) in `apps/verifier`. The first deploy creates the KV namespace (wrangler may offer to write its id into `wrangler.jsonc`: either way is fine) and the daily cron. It prints the Worker's address; `curl -X POST https://<it>/cosign` answers 401. `pnpm dlx wrangler@4.162.0 tail --env staging` follows its answers. With an API token instead of `wrangler login`, it needs Workers Scripts and Workers KV Storage, Edit.
 5. **The server:** add `VERIFIER_URL=https://<it>/cosign` and `VERIFIER_TOKEN` to the `.env`, then `pm2 reload`.
 6. **The owner names it** in the Admin panel: Program → Name a verifier, with step 1's address.

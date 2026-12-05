@@ -3,12 +3,24 @@ import { test } from "node:test"
 import { textBlocks } from "./text-blocks.ts"
 
 test("Bitrefill's steps read as titled, numbered lists, with a step's own items under it", () => {
-  assert.deepEqual(textBlocks("# On the app\n1. Open it\n2. Enter:\n  - Card number\n  - PIN\n3. Tap Add\n# On the website\n1. Go to example.com"), [
-    { kind: "title", text: "On the app" },
-    { kind: "steps", entries: [{ text: "Open it", sub: [] }, { text: "Enter:", sub: ["Card number", "PIN"] }, { text: "Tap Add", sub: [] }] },
-    { kind: "title", text: "On the website" },
-    { kind: "steps", entries: [{ text: "Go to example.com", sub: [] }] }
-  ])
+  assert.deepEqual(
+    textBlocks(
+      "# On the app\n1. Open it\n2. Enter:\n  - Card number\n  - PIN\n3. Tap Add\n# On the website\n1. Go to example.com"
+    ),
+    [
+      { kind: "title", text: "On the app" },
+      {
+        kind: "steps",
+        entries: [
+          { text: "Open it", sub: [] },
+          { text: "Enter:", sub: ["Card number", "PIN"] },
+          { text: "Tap Add", sub: [] }
+        ]
+      },
+      { kind: "title", text: "On the website" },
+      { kind: "steps", entries: [{ text: "Go to example.com", sub: [] }] }
+    ]
+  )
 })
 
 test("terms become separate points; without `list` a paragraph stays a paragraph", () => {

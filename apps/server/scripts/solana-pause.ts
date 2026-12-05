@@ -9,10 +9,15 @@ import { homedir } from "node:os"
 import { decodeAccount, programAt, type Config } from "../src/Program.ts"
 import { sendAndWait } from "./send.ts"
 
-const need = (k: string) => process.env[k] || (() => { throw new Error(`set ${k}`) })()
+const need = (k: string) =>
+  process.env[k] || (() => {
+    throw new Error(`set ${k}`)
+  })()
 const conn = new Connection(need("RPC_URL"), "confirmed")
 const program = programAt(new PublicKey(need("PROGRAM_ID")))
-const guardian = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(need("GUARDIAN_KEY").replace(/^~/, homedir()), "utf8"))))
+const guardian = Keypair.fromSecretKey(
+  Uint8Array.from(JSON.parse(readFileSync(need("GUARDIAN_KEY").replace(/^~/, homedir()), "utf8")))
+)
 const config = async () => decodeAccount<Config>("Config", (await conn.getAccountInfo(program.config))!.data)
 
 const before = await config()
@@ -25,5 +30,9 @@ if (before.paused) {
 }
 // Mainnet drops transactions without a priority fee when it's busy; a pause pays more to land first.
 const price = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: Number(process.env.MICROLAMPORTS ?? 200_000) })
-const sig = await sendAndWait(conn, [price, program.instruction("pause", { guardian: guardian.publicKey, config: program.config })], [guardian])
+const sig = await sendAndWait(
+  conn,
+  [price, program.instruction("pause", { guardian: guardian.publicKey, config: program.config })],
+  [guardian]
+)
 console.log(`paused: ${sig}, now ${(await config()).paused ? "paused" : "NOT paused"}`)

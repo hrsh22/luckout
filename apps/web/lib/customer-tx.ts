@@ -48,7 +48,12 @@ interface Wanted {
  * Why `transaction` (base64, as the server prepared it) isn't safe for `signer`, the customer's wallet, to sign for
  * `action`, or undefined if it is. `mint` is the cluster's USDC (USDC_MINT).
  */
-export async function customerTxProblem(transaction: string, action: CustomerAction, signer: string, mint: string): Promise<string | undefined> {
+export async function customerTxProblem(
+  transaction: string,
+  action: CustomerAction,
+  signer: string,
+  mint: string
+): Promise<string | undefined> {
   const message = decodeMessage(transaction)
   // The server builds legacy transactions, and v0 for a swap.
   if (message.version !== "legacy" && message.version !== 0) return "it's a kind of transaction this site doesn't know"
@@ -57,7 +62,8 @@ export async function customerTxProblem(transaction: string, action: CustomerAct
   const keys: ReadonlyArray<string | undefined> = message.staticAccounts
   if (keys[0] === signer) return "it has your wallet pay its fee"
   if (!mint) return "this site wasn't built with its USDC mint"
-  const ata = async (owner: string, m = mint) => (await findAssociatedTokenPda({ owner: address(owner), mint: address(m), tokenProgram: TOKEN_PROGRAM_ADDRESS }))[0]
+  const ata = async (owner: string, m = mint) =>
+    (await findAssociatedTokenPda({ owner: address(owner), mint: address(m), tokenProgram: TOKEN_PROGRAM_ADDRESS }))[0]
   const usdc = await ata(signer)
   const [vaultAuthority] = await getProgramDerivedAddress({ programAddress: address(PROGRAM_ID), seeds: ["vault"] })
 
@@ -73,32 +79,47 @@ export async function customerTxProblem(transaction: string, action: CustomerAct
     // Opening a token account (CreateIdempotent), its rent paid by our fee payer.
     else if (program === ASSOCIATED_TOKEN_PROGRAM_ADDRESS && same(data, [1]) && accounts[0] === keys[0]) continue
     // The approval: the wallet's USDC account lets the Vault's authority move what arrives into the Balance, and nowhere else.
-    else if (action._tag === "approve" && program === TOKEN_PROGRAM_ADDRESS && data[0] === 4 && data.length === 9 && accounts[0] === usdc && accounts[2] === signer) {
+    else if (
+      action._tag === "approve" && program === TOKEN_PROGRAM_ADDRESS && data[0] === 4 && data.length === 9 &&
+      accounts[0] === usdc && accounts[2] === signer
+    ) {
       if (accounts[1] !== vaultAuthority) return "it makes someone else your Deposit Address's delegate"
       approvals++
     } else if (action._tag === "swap" && program === JUPITER) swaps.push(accounts)
     else return `it also calls ${program}`
   }
 
-  const want = async (name: string, args: ReadonlyArray<number>, ...accounts: Wanted["accounts"]): Promise<Wanted> => ({ data: await anchorData(name, args), accounts })
+  const want = async (name: string, args: ReadonlyArray<number>, ...accounts: Wanted["accounts"]): Promise<Wanted> => ({
+    data: await anchorData(name, args),
+    accounts
+  })
   const wallet = [0, signer, "it's for another wallet"] as const
   let wanted: ReadonlyArray<Wanted>
   if (action._tag === "approve") {
     if (approvals !== 1) return "it isn't one approval of your Deposit Address"
     // Its account is opened with the first approval only.
-    wanted = ours.length === 0 ? [] : [await want("open", mode(action.mode), wallet, [1, keys[0], "it has your wallet pay for your account"])]
+    wanted = ours.length === 0
+      ? []
+      : [await want("open", mode(action.mode), wallet, [1, keys[0], "it has your wallet pay for your account"])]
   } else if (action._tag === "set_default_mode") wanted = [await want("set_default_mode", mode(action.mode), wallet)]
-  else if (action._tag === "set_limits") wanted = [await want("set_limits", [...u64(action.perPurchase), ...u64(action.daily)], wallet)]
-  else if (action._tag === "reclaim") wanted = [await want("reclaim", [ours[0]?.data[8] ?? 0], wallet)]
+  else if (action._tag === "set_limits") {
+    wanted = [await want("set_limits", [...u64(action.perPurchase), ...u64(action.daily)], wallet)]
+  } else if (action._tag === "reclaim") wanted = [await want("reclaim", [ours[0]?.data[8] ?? 0], wallet)]
   else if (action._tag === "withdraw") {
     if (action.fee > MAX_ACCOUNT_CHARGE) return "it charges more than 1 USDC to open that address's USDC account"
     // The server charges what opening the account costs as it prepares this, never more than the charge shown: less
     // if SOL's price moved since, nothing if the account opened meanwhile. Two Luckout instructions: the charge first.
     const head = ours.length === 2 ? ours[0]!.data : undefined
-    const charged = head ? (head.length === 16 ? Number(new DataView(head.buffer, head.byteOffset + 8).getBigUint64(0, true)) : Infinity) : 0
+    const charged = head
+      ? (head.length === 16 ? Number(new DataView(head.buffer, head.byteOffset + 8).getBigUint64(0, true)) : Infinity)
+      : 0
     if (charged > action.fee) return "it charges more than you were shown to open that address's USDC account"
     // To the typed address's USDC account, which may belong to a program (owner off the curve), as the server allows.
-    const arrives = await want("withdraw", u64(action.amount - charged), wallet, [5, await ata(action.to), "it sends your money to another address"])
+    const arrives = await want("withdraw", u64(action.amount - charged), wallet, [
+      5,
+      await ata(action.to),
+      "it sends your money to another address"
+    ])
     wanted = charged > 0 ? [await want("withdraw", u64(charged), wallet), arrives] : [arrives]
   } else {
     // ponytail: only the swap's own accounts are checked, not its route: its pools and its minimum out can't be judged
@@ -106,7 +127,9 @@ export async function customerTxProblem(transaction: string, action: CustomerAct
     // token is worth; a Jupiter quote fetched by the browser would bound it further.
     const swap = swaps.length === 1 ? swaps[0]! : undefined
     if (!swap) return `it has ${swaps.length} swaps, not 1`
-    if (![signer, await ata(signer, action.mint), usdc].every((k) => swap.includes(k))) return "it swaps from or into another account"
+    if (![signer, await ata(signer, action.mint), usdc].every((k) => swap.includes(k))) {
+      return "it swaps from or into another account"
+    }
     wanted = [await want("deposit_for", [], [2, usdc, "it deposits from another account"])]
   }
 

@@ -47,7 +47,10 @@ const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111")
 const loaderAccount = (a: RawAccount | undefined, tag: 1 | 3) => {
   if (!a?.owner.equals(LOADER) || a.data.length < 4 || a.data.readUInt32LE(0) !== tag) return undefined
   const at = tag === 1 ? 4 : 12
-  return { authority: a.data[at] === 1 ? new PublicKey(a.data.subarray(at + 1, at + 33)) : null, build: a.data.subarray(at + 33) }
+  return {
+    authority: a.data[at] === 1 ? new PublicKey(a.data.subarray(at + 1, at + 33)) : null,
+    build: a.data.subarray(at + 33)
+  }
 }
 
 /** solana-verify's executable hash: sha256 of the build without its trailing zeros. */
@@ -58,12 +61,17 @@ const buildHash = (build: Buffer) => {
 }
 
 const keyOf = (text: string) =>
-  Effect.try({ try: () => new PublicKey(text), catch: () => new AdminInvalid({ message: `${text} isn't a Solana address` }) })
+  Effect.try({
+    try: () => new PublicKey(text),
+    catch: () => new AdminInvalid({ message: `${text} isn't a Solana address` })
+  })
 
 /** What Bitrefill said about a checkout's invoice, as kept (Purchases, Monitor: without emails). */
 type Kept = Omit<InvoiceFacts, "recipients">
 const bitrefillTimes = (b: Kept) =>
-  Object.fromEntries((["created", "detected", "confirmed", "delivered"] as const).flatMap((k) => b[k] ? [[k, b[k]]] : []))
+  Object.fromEntries(
+    (["created", "detected", "confirmed", "delivered"] as const).flatMap((k) => b[k] ? [[k, b[k]]] : [])
+  )
 
 interface Row {
   id: string
@@ -90,7 +98,10 @@ export class Admin extends Context.Service<Admin, {
    * An owner transaction for admin `by`, unsigned: the owner pays its fee and signs it alone (the proposed owner, for
    * `accept_owner`), and `sendOwner` sends it.
    */
-  ownerTransaction(by: string, action: OwnerAction): Effect.Effect<{ readonly transaction: string; readonly token: string }, NotFound | AdminInvalid>
+  ownerTransaction(
+    by: string,
+    action: OwnerAction
+  ): Effect.Effect<{ readonly transaction: string; readonly token: string }, NotFound | AdminInvalid>
   /** Sends an owner transaction as the owner's wallet signed it (it pays its own fee), and waits until it lands. */
   sendOwner(by: string, transaction: string): Effect.Effect<{ readonly signature: string }, NotFound | AdminInvalid>
   /** A buffer holding a build for an upgrade: its hash, to check against CI's, and whether the program can take it. */
@@ -119,31 +130,36 @@ export class Admin extends Context.Service<Admin, {
       const alerts = yield* Alerts
       const bitrefill = yield* Bitrefill
       const admins = new Set(
-        (yield* Config.String("ADMIN_ACCOUNTS").pipe(Config.withDefault(""))).split(",").map((a) => a.trim()).filter(Boolean)
+        (yield* Config.String("ADMIN_ACCOUNTS").pipe(Config.withDefault(""))).split(",").map((a) => a.trim()).filter(
+          Boolean
+        )
       )
 
       const counted = sql.literal(GUEST_COUNTED_AT)
       const overview = Effect.gen(function*() {
         const config = yield* solana.config
-        const [verifier, vault, payWallet, feePayerSol, purchases, attention, shop, checkout, paying, undelivered] = yield* Effect.all([
-          solana.verifier,
-          solana.account(config.vault),
-          solana.account(config.pay_wallet),
-          solana.feePayer ? solana.balance(solana.feePayer) : Effect.succeed(undefined),
-          sql<{ today: number; delivered: number }>`
+        const [verifier, vault, payWallet, feePayerSol, purchases, attention, shop, checkout, paying, undelivered] =
+          yield* Effect.all([
+            solana.verifier,
+            solana.account(config.vault),
+            solana.account(config.pay_wallet),
+            solana.feePayer ? solana.balance(solana.feePayer) : Effect.succeed(undefined),
+            sql<{ today: number; delivered: number }>`
             SELECT count(*)::int AS today, count(*) FILTER (WHERE step = 'settled')::int AS delivered
             FROM purchases WHERE created_at > now() - interval '1 day'`,
-          // Oldest first: they are the closest to the customer's Reclaim at 24 hours. `total` counts them all,
-          // before the limit, so the panel can say how many it isn't showing.
-          sql<Row & { checkout_step: string; total: number }>`
+            // Oldest first: they are the closest to the customer's Reclaim at 24 hours. `total` counts them all,
+            // before the limit, so the panel can say how many it isn't showing.
+            sql<Row & { checkout_step: string; total: number }>`
             SELECT p.id, p.account_id, p.voucher_name, p.package_value, p.step, p.error, c.attempts, p.created_at, c.step AS checkout_step,
                    count(*) OVER ()::int AS total
             FROM purchases p JOIN checkouts c ON c.id = p.checkout_id
-            WHERE p.step IN ('stuck', 'waiting', 'restock') OR (p.step IN ${sql.in(OPEN_STEPS)} AND p.created_at < now() - interval '15 minutes')
+            WHERE p.step IN ('stuck', 'waiting', 'restock') OR (p.step IN ${
+              sql.in(OPEN_STEPS)
+            } AND p.created_at < now() - interval '15 minutes')
             ORDER BY p.created_at LIMIT ${ATTENTION_SHOWN}`,
-          sales.status,
-          // Per Checkout Email, counted the way Purchases checks Bitrefill's limits; the busiest on each figure.
-          sql<{ emails: number; connected: number; orders: number; daily: string; monthly: string }>`
+            sales.status,
+            // Per Checkout Email, counted the way Purchases checks Bitrefill's limits; the busiest on each figure.
+            sql<{ emails: number; connected: number; orders: number; daily: string; monthly: string }>`
             SELECT (SELECT count(*)::int FROM checkout_emails) AS emails, (SELECT count(*)::int FROM bitrefill_connections) AS connected,
                    COALESCE(max(orders), 0)::int AS orders, COALESCE(max(daily), 0)::text AS daily, COALESCE(max(monthly), 0)::text AS monthly
             FROM (
@@ -154,31 +170,31 @@ export class Admin extends Context.Service<Admin, {
               WHERE email_key IS NOT NULL AND created_at > now() - interval '32 days'
                 AND step <> 'rejected' AND NOT (step = 'failed' AND invoice_id IS NULL)
               GROUP BY email_key) per_email`,
-          payingUse(sql),
-          // Each card we paid Bitrefill for and it didn't deliver: a failed card of a checkout whose payment landed.
-          sql<{
-            id: string
-            checkout_id: string
-            account_id: string
-            voucher_name: string
-            package_value: string
-            invoice_id: string | null
-            pay_tx: { signature: string }
-            ordered_at: Date | string | null
-            reference_price: string | number
-            advance: string | number | null
-            refund_pending: string | number | null
-            refund_paid_at: Date | string | null
-            refund_tx: string | null
-            settle_tx: { signature: string } | null
-            claimed_tx: string | null
-            claimed_at: Date | string | null
-            claimed_by: string | null
-            refund_short: string | number | null
-            bitrefill: Kept | null
-            unsure: boolean
-            overdue: boolean
-          }>`
+            payingUse(sql),
+            // Each card we paid Bitrefill for and it didn't deliver: a failed card of a checkout whose payment landed.
+            sql<{
+              id: string
+              checkout_id: string
+              account_id: string
+              voucher_name: string
+              package_value: string
+              invoice_id: string | null
+              pay_tx: { signature: string }
+              ordered_at: Date | string | null
+              reference_price: string | number
+              advance: string | number | null
+              refund_pending: string | number | null
+              refund_paid_at: Date | string | null
+              refund_tx: string | null
+              settle_tx: { signature: string } | null
+              claimed_tx: string | null
+              claimed_at: Date | string | null
+              claimed_by: string | null
+              refund_short: string | number | null
+              bitrefill: Kept | null
+              unsure: boolean
+              overdue: boolean
+            }>`
             SELECT p.id, p.checkout_id, p.account_id, p.voucher_name, p.package_value, COALESCE(p.invoice_id, c.invoice_id) AS invoice_id, c.pay_tx,
                    c.ordered_at, p.reference_price, c.advance, p.refund_pending, p.refund_paid_at, p.refund_tx, p.settle_tx, c.claimed_tx, c.claimed_at, c.claimed_by,
                    c.refund_short, c.bitrefill,
@@ -187,7 +203,7 @@ export class Admin extends Context.Service<Admin, {
             FROM purchases p JOIN checkouts c ON c.id = p.checkout_id
             WHERE p.step = 'failed' AND c.pay_tx IS NOT NULL
             ORDER BY c.claimed_at IS NOT NULL, c.ordered_at DESC NULLS LAST, c.id, p.position LIMIT ${UNDELIVERED_SHOWN}`
-        ], { concurrency: "unbounded" })
+          ], { concurrency: "unbounded" })
         const p = purchases[0] ?? { today: 0, delivered: 0 }
         const held = vault ? Number(vault.data.readBigUInt64LE(64)) : 0
         const free = Number(config.free_reserve)
@@ -224,15 +240,26 @@ export class Admin extends Context.Service<Admin, {
             advanced: Number(config.advanced),
             refundsPending: Number(config.refunds_pending)
           },
-          stats: { luckySettled: Number(config.lucky_settled), luckyAmountTotal: Number(config.lucky_amount_total), luckyPaidTotal: Number(config.lucky_paid_total) },
+          stats: {
+            luckySettled: Number(config.lucky_settled),
+            luckyAmountTotal: Number(config.lucky_amount_total),
+            luckyPaidTotal: Number(config.lucky_paid_total)
+          },
           keys: [
             ...(solana.feePayer && feePayerSol !== undefined
-              ? [{ role: "feePayer" as const, address: solana.feePayer.toBase58(), balance: String(feePayerSol), alertBelow: String(LOW_LINES.feePayer) }]
+              ? [{
+                role: "feePayer" as const,
+                address: solana.feePayer.toBase58(),
+                balance: String(feePayerSol),
+                alertBelow: String(LOW_LINES.feePayer)
+              }]
               : []),
             {
               role: "payWallet" as const,
               // The program keeps the Pay Wallet's USDC account; USDC is sent to the wallet that owns it.
-              address: (payWallet ? new PublicKey(payWallet.data.subarray(32, 64)) : solana.payWallet ?? config.pay_wallet).toBase58(),
+              address:
+                (payWallet ? new PublicKey(payWallet.data.subarray(32, 64)) : solana.payWallet ?? config.pay_wallet)
+                  .toBase58(),
               usdcAccount: config.pay_wallet.toBase58(),
               balance: String(payWallet ? payWallet.data.readBigUInt64LE(64) : 0n),
               alertBelow: String(LOW_LINES.float)
@@ -261,7 +288,11 @@ export class Admin extends Context.Service<Admin, {
             emails: checkout[0]?.emails ?? 0,
             connected: checkout[0]?.connected ?? 0,
             limits: { orders: GUEST_LIMITS.orders, daily: GUEST_LIMITS.daily, monthly: GUEST_LIMITS.monthly },
-            busiest: { orders: checkout[0]?.orders ?? 0, daily: Number(checkout[0]?.daily ?? 0), monthly: Number(checkout[0]?.monthly ?? 0) }
+            busiest: {
+              orders: checkout[0]?.orders ?? 0,
+              daily: Number(checkout[0]?.daily ?? 0),
+              monthly: Number(checkout[0]?.monthly ?? 0)
+            }
           },
           paying: { ...paying, limits: PAYING_LIMITS },
           undelivered: undelivered.map((r) => {
@@ -279,7 +310,11 @@ export class Admin extends Context.Service<Admin, {
               advance: Number(r.advance ?? 0),
               refund: pending === 0 ? "paid" : r.refund_paid_at ? "paidLater" : "pending",
               ...(pending > 0 ? { refundPending: pending } : {}),
-              ...(pending === 0 && r.settle_tx ? { refundTx: r.settle_tx.signature } : r.refund_tx ? { refundTx: r.refund_tx } : {}),
+              ...(pending === 0 && r.settle_tx
+                ? { refundTx: r.settle_tx.signature }
+                : r.refund_tx
+                ? { refundTx: r.refund_tx }
+                : {}),
               ...(r.claimed_tx && r.claimed_at
                 ? {
                   claimed: {
@@ -300,22 +335,24 @@ export class Admin extends Context.Service<Admin, {
       }).pipe(Effect.orDie)
 
       const purchaseList = (accountId?: string, id?: string) =>
-        sql<Row & {
-          checkout_id: string
-          currency: string | null
-          requested_mode: AdminPurchase["mode"] | null
-          admitted: { mode: AdminPurchase["mode"]; max_price: string } | null
-          reference_price: string | number
-          draw: { final_price: string | number; cashback: string | number } | null
-          invoice_id: string | null
-          pay_tx: { signature: string } | null
-          pay_amount: string | number | null
-          admit_tx: { signature: string } | null
-          settle_tx: { signature: string } | null
-          ordered_at: Date | string | null
-          bitrefill: Kept | null
-          updated_at: Date | string
-        }>`
+        sql<
+          Row & {
+            checkout_id: string
+            currency: string | null
+            requested_mode: AdminPurchase["mode"] | null
+            admitted: { mode: AdminPurchase["mode"]; max_price: string } | null
+            reference_price: string | number
+            draw: { final_price: string | number; cashback: string | number } | null
+            invoice_id: string | null
+            pay_tx: { signature: string } | null
+            pay_amount: string | number | null
+            admit_tx: { signature: string } | null
+            settle_tx: { signature: string } | null
+            ordered_at: Date | string | null
+            bitrefill: Kept | null
+            updated_at: Date | string
+          }
+        >`
           SELECT p.id, p.checkout_id, p.account_id, p.voucher_name, p.package_value, p.currency, p.step, p.error, c.attempts, p.created_at, p.updated_at,
                  p.requested_mode, p.admitted, p.reference_price, p.draw, p.invoice_id, c.pay_tx, c.pay_amount, p.admit_tx, p.settle_tx,
                  CASE WHEN c.pay_tx IS NOT NULL THEN c.ordered_at END AS ordered_at, c.bitrefill
@@ -326,7 +363,11 @@ export class Admin extends Context.Service<Admin, {
             rows.map((r) => {
               const mode = r.admitted?.mode ?? r.requested_mode
               // Same as the customer's own view: the Draw's final price, else the admitted maximum, else the reference price.
-              const paid = r.draw ? Number(r.draw.final_price) : r.step === "settled" ? Number(r.admitted?.max_price ?? r.reference_price) : undefined
+              const paid = r.draw
+                ? Number(r.draw.final_price)
+                : r.step === "settled"
+                ? Number(r.admitted?.max_price ?? r.reference_price)
+                : undefined
               return new AdminPurchase({
                 id: r.id,
                 checkoutId: r.checkout_id,
@@ -394,11 +435,23 @@ export class Admin extends Context.Service<Admin, {
           ORDER BY max(p.created_at) DESC NULLS LAST, EXISTS (SELECT 1 FROM balance_moves m WHERE m.account_id = k.account_id AND m.kind = 'deposit') DESC,
                    k.first_seen DESC
           LIMIT ${USERS_SHOWN}`.pipe(Effect.orDie)
-        const accounts = yield* Effect.forEach(rows, (r) =>
-          Effect.suspend(() => solana.customer(new PublicKey(r.account_id))).pipe(
-            Effect.map((c) => c ? { balance: c.balance, per_purchase_limit: String(c.per_purchase_limit), daily_limit: String(c.daily_limit) } : null),
-            Effect.orElseSucceed(() => undefined)
-          ), { concurrency: 8 })
+        const accounts = yield* Effect.forEach(
+          rows,
+          (r) =>
+            Effect.suspend(() => solana.customer(new PublicKey(r.account_id))).pipe(
+              Effect.map((c) =>
+                c
+                  ? {
+                    balance: c.balance,
+                    per_purchase_limit: String(c.per_purchase_limit),
+                    daily_limit: String(c.daily_limit)
+                  }
+                  : null
+              ),
+              Effect.orElseSucceed(() => undefined)
+            ),
+          { concurrency: 8 }
+        )
         return rows.map((r, i) => {
           const a = accounts[i]
           const createdWith = unsealed<AdminLogin>(`created-with:${r.account_id}`, r.created_with)
@@ -406,11 +459,17 @@ export class Admin extends Context.Service<Admin, {
             accountId: r.account_id,
             firstSeen: new Date(r.first_seen).toISOString(),
             ...(r.privy_id ? { privyId: r.privy_id } : {}),
-            logins: (unsealed<ReadonlyArray<AdminLogin>>(`logins:${r.account_id}`, r.logins) ?? []).map((l) => new AdminLogin(l)),
+            logins: (unsealed<ReadonlyArray<AdminLogin>>(`logins:${r.account_id}`, r.logins) ?? []).map((l) =>
+              new AdminLogin(l)
+            ),
             ...(createdWith ? { createdWith: new AdminLogin(createdWith) } : {}),
             ...(r.last_sign_in ? { lastSignIn: new Date(r.last_sign_in).toISOString() } : {}),
             // null from the contract: never deposited, so nothing held.
-            ...(a === null ? { balance: 0 } : a ? { balance: Number(a.balance), perPurchaseLimit: a.per_purchase_limit, dailyLimit: a.daily_limit } : {}),
+            ...(a === null
+              ? { balance: 0 }
+              : a
+              ? { balance: Number(a.balance), perPurchaseLimit: a.per_purchase_limit, dailyLimit: a.daily_limit }
+              : {}),
             ...(r.telegram_name ? { telegram: r.telegram_name } : {}),
             purchases: r.purchases,
             delivered: r.delivered,
@@ -444,7 +503,11 @@ export class Admin extends Context.Service<Admin, {
             hash: buildHash(buffer.build),
             size: buffer.build.length,
             authority: buffer.authority?.toBase58() ?? null,
-            program: { hash: buildHash(live.build), upgradeAuthority: live.authority?.toBase58() ?? null, room: live.build.length }
+            program: {
+              hash: buildHash(live.build),
+              upgradeAuthority: live.authority?.toBase58() ?? null,
+              room: live.build.length
+            }
           })
         }).pipe(Effect.catchTag("SolanaUnavailable", (e) => Effect.fail(new AdminInvalid({ message: e.message }))))
 
@@ -457,10 +520,12 @@ export class Admin extends Context.Service<Admin, {
           const key = keyOf
           const usdc = (wallet: PublicKey) => getAssociatedTokenAddressSync(config.usdc_mint, wallet)
           // Opened, if it has none, at the owner's cost: the owner pays for its own transactions.
-          const open = (wallet: PublicKey) => createAssociatedTokenAccountIdempotentInstruction(owner, usdc(wallet), wallet, config.usdc_mint)
+          const open = (wallet: PublicKey) =>
+            createAssociatedTokenAccountIdempotentInstruction(owner, usdc(wallet), wallet, config.usdc_mint)
           const ix = (accounts: Readonly<Record<string, PublicKey>>, args: Readonly<Record<string, unknown>> = {}) =>
             p.instruction(action._tag, { owner, config: p.config, ...accounts }, args)
-          const payout = (to: PublicKey, amount: number) => ix({ vault: p.vault, vault_authority: p.vaultAuthority, to }, { amount: BigInt(amount) })
+          const payout = (to: PublicKey, amount: number) =>
+            ix({ vault: p.vault, vault_authority: p.vaultAuthority, to }, { amount: BigInt(amount) })
 
           let signer = owner
           let ixs: Array<TransactionInstruction>
@@ -469,7 +534,9 @@ export class Admin extends Context.Service<Admin, {
               ixs = [ix({}, { paused: action.paused })]
               break
             case "set_cashback_cap":
-              ixs = [ix({}, { fixed: action.fixed === null ? null : BigInt(action.fixed), reserve_bps: action.reserveBps })]
+              ixs = [
+                ix({}, { fixed: action.fixed === null ? null : BigInt(action.fixed), reserve_bps: action.reserveBps })
+              ]
               break
             case "set_repay_cap":
               ixs = [ix({}, { daily: BigInt(action.daily) })]
@@ -484,7 +551,9 @@ export class Admin extends Context.Service<Admin, {
               ixs = [open(owner), payout(usdc(owner), action.amount)]
               break
             case "withdraw_proceeds":
-              ixs = action.to === "payWallet" ? [payout(config.pay_wallet, action.amount)] : [open(owner), payout(usdc(owner), action.amount)]
+              ixs = action.to === "payWallet"
+                ? [payout(config.pay_wallet, action.amount)]
+                : [open(owner), payout(usdc(owner), action.amount)]
               break
             case "set_operator":
               ixs = [ix({}, { operator: yield* key(action.operator) })]
@@ -506,16 +575,31 @@ export class Admin extends Context.Service<Admin, {
               ixs = [ix({}, { guardian: action.guardian === null ? null : yield* key(action.guardian) })]
               break
             case "set_verifier":
-              ixs = [ix({ verifier: p.verifier }, { verifier: action.verifier === null ? null : yield* key(action.verifier) })]
+              ixs = [
+                ix(
+                  { verifier: p.verifier },
+                  { verifier: action.verifier === null ? null : yield* key(action.verifier) }
+                )
+              ]
               break
             case "upgrade": {
               const b = yield* upgradable(action.buffer)
-              if (!b.program.upgradeAuthority) return yield* new AdminInvalid({ message: "The program can no longer be upgraded" })
+              if (!b.program.upgradeAuthority) {
+                return yield* new AdminInvalid({ message: "The program can no longer be upgraded" })
+              }
               if (b.authority !== b.program.upgradeAuthority) {
-                return yield* new AdminInvalid({ message: `The buffer's authority is ${b.authority ?? "none"}, not the upgrade authority ${b.program.upgradeAuthority}` })
+                return yield* new AdminInvalid({
+                  message: `The buffer's authority is ${
+                    b.authority ?? "none"
+                  }, not the upgrade authority ${b.program.upgradeAuthority}`
+                })
               }
               if (b.size > b.program.room) {
-                return yield* new AdminInvalid({ message: `The build needs ${b.size - b.program.room} more bytes than the program has: extend it first (deploy/README.md)` })
+                return yield* new AdminInvalid({
+                  message: `The build needs ${
+                    b.size - b.program.room
+                  } more bytes than the program has: extend it first (deploy/README.md)`
+                })
               }
               signer = new PublicKey(b.program.upgradeAuthority)
               ixs = [new TransactionInstruction({
@@ -556,7 +640,9 @@ export class Admin extends Context.Service<Admin, {
             WHERE id = ${id} AND pay_tx IS NOT NULL AND EXISTS (SELECT 1 FROM purchases WHERE checkout_id = ${id} AND step = 'failed')
             RETURNING invoice_id`.pipe(Effect.orDie)
           if (!row) return yield* new NotFound()
-          yield* alerts.admin(`${by} marked Bitrefill's refund for invoice ${row.invoice_id ?? "?"} (checkout ${id}) received: ${tx}`)
+          yield* alerts.admin(
+            `${by} marked Bitrefill's refund for invoice ${row.invoice_id ?? "?"} (checkout ${id}) received: ${tx}`
+          )
         })
 
       // The server's mark or an admin's: either way its transfer is noted as not this checkout's refund, so the watch
@@ -569,7 +655,11 @@ export class Admin extends Context.Service<Admin, {
             WHERE c.id = o.id
             RETURNING c.invoice_id, o.claimed_tx AS tx`.pipe(Effect.orDie)
           if (!row) return yield* new NotFound()
-          yield* alerts.admin(`${by} cleared the refund mark on invoice ${row.invoice_id ?? "?"} (checkout ${id}): ${row.tx} isn't Bitrefill's refund for it`)
+          yield* alerts.admin(
+            `${by} cleared the refund mark on invoice ${
+              row.invoice_id ?? "?"
+            } (checkout ${id}): ${row.tx} isn't Bitrefill's refund for it`
+          )
         })
 
       return Admin.of({

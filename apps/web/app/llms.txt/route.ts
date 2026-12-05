@@ -11,7 +11,14 @@ export function GET() {
     "",
     "> Buy gift cards for thousands of brands with USDC, at their price or with a little extra up front for a fair chance at cashback. You always get the card.",
     "",
-    ...sections.flatMap((s) => [`## ${s}`, "", ...DOCS.filter((d) => d.section === s).map((d) => `- [${d.title}](${siteUrl}${docHref(d)}): ${d.description}`), ""])
+    ...sections.flatMap((
+      s
+    ) => [
+      `## ${s}`,
+      "",
+      ...DOCS.filter((d) => d.section === s).map((d) => `- [${d.title}](${siteUrl}${docHref(d)}): ${d.description}`),
+      ""
+    ])
   ].join("\n")
   return new Response(body, { headers: { "Content-Type": "text/plain; charset=utf-8" } })
 }

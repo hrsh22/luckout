@@ -70,7 +70,8 @@ test("a polled read asks again while the tab is visible, waits while it's hidden
 })
 
 test("a card marked used here beats a read that started before the mark, and loses to one that started after", () => {
-  const card = (usedAt?: string) => ({ id: "a", status: "delivered", ...(usedAt ? { usedAt } : {}) }) as unknown as Purchase
+  const card = (usedAt?: string) =>
+    ({ id: "a", status: "delivered", ...(usedAt ? { usedAt } : {}) }) as unknown as Purchase
   // The server answered the mark at 2000.
   const marks = new Map([["a", { p: card("2026-11-29T10:00:00Z"), at: 2000 }]])
   const before = card()

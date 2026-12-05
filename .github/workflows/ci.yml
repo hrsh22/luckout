@@ -164,4 +164,3 @@ jobs:
           # --retry retries transient errors, timeouts included; a second build of the same commit is harmless.
           curl -fsS -m 30 --retry 3 -X POST -o /dev/null "$hook"
           echo "Vercel is building the web for $GITHUB_REF_NAME"
-

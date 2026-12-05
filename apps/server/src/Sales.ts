@@ -46,10 +46,11 @@ export class Sales extends Context.Service<Sales, {
       const programPaused = solana.recentConfig.pipe(Effect.map((c) => c.paused), Effect.orElseSucceed(() => false))
 
       // Purchases admitted but not yet ordered take a slot too, so two buyers can't both take the last one.
-      const inFlight = sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step IN ('admit', 'ordering')`.pipe(
-        Effect.map((r) => r[0]?.n ?? 0),
-        Effect.orDie
-      )
+      const inFlight = sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step IN ('admit', 'ordering')`
+        .pipe(
+          Effect.map((r) => r[0]?.n ?? 0),
+          Effect.orDie
+        )
 
       // ponytail: in memory, one process; a restart may repeat an alert.
       let told = 0
@@ -61,19 +62,25 @@ export class Sales extends Context.Service<Sales, {
         if (level <= was) return Effect.void
         return Effect.asVoid(alerts.admin(
           level === 2
-            ? `Bitrefill's daily order limit is reached: the shop reopens at ${new Date(room.reopensAt!).toISOString().slice(11, 16)} UTC.`
+            ? `Bitrefill's daily order limit is reached: the shop reopens at ${
+              new Date(room.reopensAt!).toISOString().slice(11, 16)
+            } UTC.`
             : `Bitrefill orders: ${room.used} of ${ORDERS_PER_DAY} used in the last 24 hours.`
         ))
       }
 
       const status = Effect.gen(function*() {
-        const setting = yield* readSetting("sales", SalesSetting, OPEN).pipe(Effect.provideService(SqlClient.SqlClient, sql))
+        const setting = yield* readSetting("sales", SalesSetting, OPEN).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql)
+        )
         if (!setting.open) return new ShopStatus({ open: false, reason: "stopped" })
         if (yield* programPaused) return new ShopStatus({ open: false, reason: "paused" })
         // Unreadable: assume there's room; Bitrefill refuses an order past its limit anyway (and it's refunded).
         const room = yield* bitrefill.orderLimit(yield* inFlight)
         if (room) yield* watch(room)
-        if (room?.reopensAt !== undefined) return new ShopStatus({ open: false, reason: "limit", reopensAt: room.reopensAt })
+        if (room?.reopensAt !== undefined) {
+          return new ShopStatus({ open: false, reason: "limit", reopensAt: room.reopensAt })
+        }
         return new ShopStatus({ open: true })
       })
 

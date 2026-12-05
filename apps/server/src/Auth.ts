@@ -3,7 +3,14 @@ import { Config, Context, Effect, Layer, Option, Redacted } from "effect"
 import { HttpServerRequest } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { SqlClient } from "effect/sql"
-import { createHmac, createPublicKey, type KeyObject, randomBytes, timingSafeEqual, verify as verifySignature } from "node:crypto"
+import {
+  createHmac,
+  createPublicKey,
+  type KeyObject,
+  randomBytes,
+  timingSafeEqual,
+  verify as verifySignature
+} from "node:crypto"
 import { SealKey, sealWith } from "./Seal.ts"
 import { Cluster, ProgramId } from "./Solana.ts"
 
@@ -75,7 +82,10 @@ const NEW_USER_SECONDS = 15 * 60
  * A JWT's claims if it's an ES256 token signed by one of `keys`; "unknown key" if it names a key we don't have
  * (Privy rotated them); undefined for anything else.
  */
-export const jwtClaims = (token: string, keys: ReadonlyMap<string, KeyObject>): Record<string, unknown> | "unknown key" | undefined => {
+export const jwtClaims = (
+  token: string,
+  keys: ReadonlyMap<string, KeyObject>
+): Record<string, unknown> | "unknown key" | undefined => {
   const [h, p, sig, ...rest] = token.split(".")
   if (!h || !p || !sig || rest.length > 0) return undefined
   try {
@@ -83,7 +93,12 @@ export const jwtClaims = (token: string, keys: ReadonlyMap<string, KeyObject>): 
     if (header.alg !== "ES256") return undefined
     const key = typeof header.kid === "string" ? keys.get(header.kid) : undefined
     if (!key) return "unknown key"
-    const ok = verifySignature("sha256", Buffer.from(`${h}.${p}`), { key, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url"))
+    const ok = verifySignature(
+      "sha256",
+      Buffer.from(`${h}.${p}`),
+      { key, dsaEncoding: "ieee-p1363" },
+      Buffer.from(sig, "base64url")
+    )
     return ok ? (JSON.parse(Buffer.from(p, "base64url").toString()) as Record<string, unknown>) : undefined
   } catch {
     return undefined
@@ -109,10 +124,17 @@ export class Auth extends Context.Service<Auth, {
       const cluster = yield* Cluster
       const programId = (yield* ProgramId).toBase58()
       const appId = yield* Config.String("PRIVY_APP_ID").pipe(Config.withDefault(""))
-      const jwksUrl = yield* Config.String("PRIVY_JWKS_URL").pipe(Config.withDefault(`https://auth.privy.io/api/v1/apps/${appId}/jwks.json`))
+      const jwksUrl = yield* Config.String("PRIVY_JWKS_URL").pipe(
+        Config.withDefault(`https://auth.privy.io/api/v1/apps/${appId}/jwks.json`)
+      )
       const configured = yield* Config.option(Config.Redacted("SESSION_SECRET"))
-      if (Option.isNone(configured)) yield* Effect.logWarning("SESSION_SECRET not set: sessions end when the server restarts")
-      const secret = Option.match(configured, { onNone: () => randomBytes(32), onSome: (s) => Buffer.from(Redacted.value(s)) })
+      if (Option.isNone(configured)) {
+        yield* Effect.logWarning("SESSION_SECRET not set: sessions end when the server restarts")
+      }
+      const secret = Option.match(configured, {
+        onNone: () => randomBytes(32),
+        onSome: (s) => Buffer.from(Redacted.value(s))
+      })
 
       const mac = (payload: string) => createHmac("sha256", secret).update(payload).digest("base64url")
       const denied = (message: string) => new Unauthorized({ message })
@@ -124,9 +146,16 @@ export class Auth extends Context.Service<Auth, {
         const res = await fetch(jwksUrl, { signal: AbortSignal.timeout(10_000) })
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const body = (await res.json()) as { keys?: Array<{ kid?: string; kty?: string } & Record<string, unknown>> }
-        keys = new Map((body.keys ?? []).filter((k) => k.kid && k.kty === "EC").map((k) => [k.kid!, createPublicKey({ key: k as never, format: "jwk" })]))
+        keys = new Map(
+          (body.keys ?? []).filter((k) => k.kid && k.kty === "EC").map((
+            k
+          ) => [k.kid!, createPublicKey({ key: k as never, format: "jwk" })])
+        )
         fetchedAt = Date.now()
-      }).pipe(Effect.tapError((e) => Effect.logWarning(`couldn't read Privy's keys: ${e}`)), Effect.orElseSucceed(() => undefined))
+      }).pipe(
+        Effect.tapError((e) => Effect.logWarning(`couldn't read Privy's keys: ${e}`)),
+        Effect.orElseSucceed(() => undefined)
+      )
 
       /** A Privy token's claims, checked: signed by Privy, for our app, not expired. */
       const privyClaims = (token: string, what: string) =>
@@ -139,8 +168,12 @@ export class Auth extends Context.Service<Auth, {
           }
           if (!claims || claims === "unknown key") return yield* denied(`That ${what} isn't from Privy; sign in again`)
           const aud = claims.aud
-          if (claims.iss !== "privy.io" || (Array.isArray(aud) ? !aud.includes(appId) : aud !== appId)) return yield* denied(`That ${what} is for another app`)
-          if (typeof claims.exp !== "number" || claims.exp * 1000 < Date.now()) return yield* denied("Your sign-in expired; sign in again")
+          if (claims.iss !== "privy.io" || (Array.isArray(aud) ? !aud.includes(appId) : aud !== appId)) {
+            return yield* denied(`That ${what} is for another app`)
+          }
+          if (typeof claims.exp !== "number" || claims.exp * 1000 < Date.now()) {
+            return yield* denied("Your sign-in expired; sign in again")
+          }
           if (typeof claims.sub !== "string") return yield* denied(`That ${what} names nobody`)
           return claims as Record<string, unknown> & { readonly sub: string }
         })
@@ -148,7 +181,9 @@ export class Auth extends Context.Service<Auth, {
       const privy = Effect.fn("Auth.privy")(function*(tokens: PrivyTokens) {
         const access = yield* privyClaims(tokens.accessToken, "access token")
         const identity = yield* privyClaims(tokens.identityToken, "identity token")
-        if (identity.sub !== access.sub) return yield* denied("Those tokens are for two different people; sign in again")
+        if (identity.sub !== access.sub) {
+          return yield* denied("Those tokens are for two different people; sign in again")
+        }
         const linked = yield* Effect.try({
           try: () => {
             const raw = identity.linked_accounts
@@ -157,9 +192,12 @@ export class Auth extends Context.Service<Auth, {
           catch: () => denied("Privy's identity token couldn't be read; sign in again")
         })
         // Everyone has a Privy Solana wallet, even one who signs in with Phantom: their account belongs to it.
-        const wallet = linked.find((a) => a.type === "wallet" && a.chain_type === "solana" && a.wallet_client_type === "privy")?.address
+        const wallet = linked.find((a) =>
+          a.type === "wallet" && a.chain_type === "solana" && a.wallet_client_type === "privy"
+        )?.address
         if (!wallet) return yield* denied("Your Solana wallet is still being made; try again in a moment")
-        const email = linked.find((a) => a.type === "email")?.address ?? linked.find((a) => a.type === "google_oauth")?.email
+        const email = linked.find((a) => a.type === "email")?.address ??
+          linked.find((a) => a.type === "google_oauth")?.email
         const tg = linked.find((a) => a.type === "telegram" && a.telegram_user_id !== undefined)
         const telegram = tg ? { id: String(tg.telegram_user_id), name: tg.username ?? tg.first_name ?? "" } : undefined
         // The bot knows the customer by the Telegram account they linked in Privy (its private chat has the user's id).
@@ -180,7 +218,9 @@ export class Auth extends Context.Service<Auth, {
           const isNew = Date.now() / 1000 - Number(identity.cr) < NEW_USER_SECONDS
           const made = isNew && logins[0] ? sealWith(sealKey.value, `created-with:${wallet}`, logins[0]) : null
           yield* sql`UPDATE known_accounts SET privy_id = ${identity.sub}, last_sign_in = now(),
-                       logins = ${sealWith(sealKey.value, `logins:${wallet}`, logins)}, created_with = COALESCE(created_with, ${made})
+                       logins = ${
+                         sealWith(sealKey.value, `logins:${wallet}`, logins)
+                       }, created_with = COALESCE(created_with, ${made})
                      WHERE account_id = ${wallet}`.pipe(Effect.orDie)
         }
         return { ...signedIn, linked: { ...(email ? { email } : {}), ...(telegram ? { telegram } : {}) } }
@@ -189,11 +229,15 @@ export class Auth extends Context.Service<Auth, {
       const issue = (accountId: string) =>
         Effect.gen(function*() {
           // Remembered so the solvency check can count this customer's balance (Monitor).
-          yield* sql`INSERT INTO known_accounts (account_id) VALUES (${accountId}) ON CONFLICT DO NOTHING`.pipe(Effect.orDie)
+          yield* sql`INSERT INTO known_accounts (account_id) VALUES (${accountId}) ON CONFLICT DO NOTHING`.pipe(
+            Effect.orDie
+          )
           const issuedAt = Date.now()
           const expiresAt = issuedAt + SESSION_TTL_MS
           // `c`: staging and production share mainnet, so the program, not the cluster, says which deployment it's for.
-          const payload = Buffer.from(JSON.stringify({ a: accountId, e: expiresAt, n: cluster, c: programId, i: issuedAt })).toString("base64url")
+          const payload = Buffer.from(
+            JSON.stringify({ a: accountId, e: expiresAt, n: cluster, c: programId, i: issuedAt })
+          ).toString("base64url")
           return { accountId, token: `${payload}.${mac(payload)}`, expiresAt } satisfies SignedIn
         })
 
@@ -202,13 +246,23 @@ export class Auth extends Context.Service<Auth, {
           const [payload = "", tag = ""] = token.split(".")
           const expected = Buffer.from(mac(payload))
           const given = Buffer.from(tag)
-          if (given.length !== expected.length || !timingSafeEqual(given, expected)) return yield* denied("Invalid session")
+          if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+            return yield* denied("Invalid session")
+          }
           const session = yield* Effect.try({
-            try: () => JSON.parse(Buffer.from(payload, "base64url").toString()) as { a: string; e: number; n: string; c?: unknown; i: number },
+            try: () =>
+              JSON.parse(Buffer.from(payload, "base64url").toString()) as {
+                a: string
+                e: number
+                n: string
+                c?: unknown
+                i: number
+              },
             catch: () => denied("Invalid session")
           })
           if (
-            typeof session.a !== "string" || typeof session.e !== "number" || typeof session.i !== "number" || session.n !== cluster ||
+            typeof session.a !== "string" || typeof session.e !== "number" || typeof session.i !== "number" ||
+            session.n !== cluster ||
             session.c !== programId
           ) {
             return yield* denied("Invalid session")
@@ -218,7 +272,9 @@ export class Auth extends Context.Service<Auth, {
             SELECT (SELECT after FROM session_resets WHERE account_id = ${session.a}) AS after,
                    EXISTS (SELECT 1 FROM ended_sessions WHERE tag = ${tag}) AS ended`.pipe(Effect.orDie)
           if (state?.ended) return yield* denied("Signed out; sign in again")
-          if (state?.after && session.i <= new Date(state.after).getTime()) return yield* denied("Signed out everywhere; sign in again")
+          if (state?.after && session.i <= new Date(state.after).getTime()) {
+            return yield* denied("Signed out everywhere; sign in again")
+          }
           return { accountId: session.a }
         })
 
@@ -227,10 +283,14 @@ export class Auth extends Context.Service<Auth, {
       const signOut = (token: string) =>
         Effect.gen(function*() {
           const [payload = "", tag = ""] = token.split(".")
-          const expiresAt = yield* Effect.try(() => Number((JSON.parse(Buffer.from(payload, "base64url").toString()) as { e: number }).e)).pipe(Effect.orElseSucceed(() => Number.NaN))
+          const expiresAt = yield* Effect.try(() =>
+            Number((JSON.parse(Buffer.from(payload, "base64url").toString()) as { e: number }).e)
+          ).pipe(Effect.orElseSucceed(() => Number.NaN))
           if (!tag || !Number.isFinite(expiresAt)) return
           yield* sql`DELETE FROM ended_sessions WHERE expires_at < now()`
-          yield* sql`INSERT INTO ended_sessions (tag, expires_at) VALUES (${tag}, ${new Date(expiresAt).toISOString()}) ON CONFLICT DO NOTHING`
+          yield* sql`INSERT INTO ended_sessions (tag, expires_at) VALUES (${tag}, ${
+            new Date(expiresAt).toISOString()
+          }) ON CONFLICT DO NOTHING`
         }).pipe(Effect.orDie)
 
       const signOutEverywhere = (accountId: string) =>
@@ -268,7 +328,10 @@ export const AuthorizationLive = Layer.effect(
     const auth = yield* Auth
     return Authorization.of({
       cookie: (httpEffect, { credential }) =>
-        Effect.flatMap(auth.authenticate(Redacted.value(credential)), (who) => Effect.provideService(httpEffect, CurrentAccount, who))
+        Effect.flatMap(
+          auth.authenticate(Redacted.value(credential)),
+          (who) => Effect.provideService(httpEffect, CurrentAccount, who)
+        )
     })
   })
 )

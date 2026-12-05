@@ -1,5 +1,12 @@
 import { address, getTransactionDecoder, lamports as kitLamports } from "@solana/kit"
-import { ComputeBudgetProgram, Keypair, PublicKey, Transaction, TransactionInstruction, VersionedTransaction } from "@solana/web3.js"
+import {
+  ComputeBudgetProgram,
+  Keypair,
+  PublicKey,
+  Transaction,
+  TransactionInstruction,
+  VersionedTransaction
+} from "@solana/web3.js"
 import { createTransferCheckedInstruction } from "@solana/spl-token"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql"
@@ -9,7 +16,16 @@ import { readFileSync } from "node:fs"
 import { Alerts } from "./Alerts.ts"
 import { Bitrefill } from "./Bitrefill.ts"
 import { type Client, GuestClient } from "./GuestClient.ts"
-import { base58, IDL_PROGRAM_ID, type Mode, type Program, programAt, VRF_ORACLE, VRF_PROGRAM, VRF_QUEUE } from "./Program.ts"
+import {
+  base58,
+  IDL_PROGRAM_ID,
+  type Mode,
+  type Program,
+  programAt,
+  VRF_ORACLE,
+  VRF_PROGRAM,
+  VRF_QUEUE
+} from "./Program.ts"
 import { Chain, type Ran, Refused, Solana, type TxError } from "./Solana.ts"
 
 // Fakes for tests: everything a test doesn't override dies loudly if it's called.
@@ -35,7 +51,9 @@ export const fakeBitrefill = (overrides: Partial<Bitrefill["Service"]> = {}) =>
  * Our guest clients, faked: these, the newest last (push one to stand for a renewal), each logging in as "guest-login".
  * One past its `expiresAt` is gone, as in GuestClient.ts. Nothing is registered.
  */
-export const fakeGuestClient = (clients: Array<Client> = [{ id: "luckout-client", secret: "client-secret", expiresAt: 0 }]) =>
+export const fakeGuestClient = (
+  clients: Array<Client> = [{ id: "luckout-client", secret: "client-secret", expiresAt: 0 }]
+) =>
   GuestClient.of({
     newest: () => clients.at(-1),
     byId: (id) => clients.find((c) => c.id === id && !(c.expiresAt && c.expiresAt * 1000 <= Date.now())),
@@ -44,7 +62,10 @@ export const fakeGuestClient = (clients: Array<Client> = [{ id: "luckout-client"
 
 /** Alerts that only keep what the admins would hear, in `said`. */
 export const alertsInto = (said: Array<string> = []) =>
-  Layer.succeed(Alerts, Alerts.of({ admin: (t) => Effect.sync(() => void said.push(t)), customer: () => Effect.succeed(true) }))
+  Layer.succeed(
+    Alerts,
+    Alerts.of({ admin: (t) => Effect.sync(() => void said.push(t)), customer: () => Effect.succeed(true) })
+  )
 
 /**
  * Bitrefill's OAuth endpoints, faked at fetch (Connect.ts). A code, or a refresh token, buys the next tokens:
@@ -59,7 +80,9 @@ export const fakeBitrefillOAuth = (firstExpiresIn = 6 * 3600) => {
   const spent = new Set<string>()
   const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input instanceof Request ? input.url : input)).pathname
-    const params = new URLSearchParams(typeof init?.body === "string" ? init.body : new TextDecoder().decode(init?.body as Uint8Array))
+    const params = new URLSearchParams(
+      typeof init?.body === "string" ? init.body : new TextDecoder().decode(init?.body as Uint8Array)
+    )
     calls.push({ path, params })
     if (path === "/oauth/mcp/revoke") return new Response(null, { status: 200 })
     if (path !== "/oauth/mcp/token") throw new Error(`unexpected request to ${path}`)
@@ -71,9 +94,19 @@ export const fakeBitrefillOAuth = (firstExpiresIn = 6 * 3600) => {
     }
     issued++
     const expiresIn = params.get("grant_type") === "authorization_code" ? firstExpiresIn : 6 * 3600
-    return Response.json({ access_token: `access-${issued}`, refresh_token: `refresh-${issued}`, expires_in: expiresIn, token_type: "Bearer" })
+    return Response.json({
+      access_token: `access-${issued}`,
+      refresh_token: `refresh-${issued}`,
+      expires_in: expiresIn,
+      token_type: "Bearer"
+    })
   }) as typeof globalThis.fetch
-  return { fetch, calls, lapse: () => void (lapsed = true), grants: (type: string) => calls.filter((c) => c.params.get("grant_type") === type) }
+  return {
+    fetch,
+    calls,
+    lapse: () => void (lapsed = true),
+    grants: (type: string) => calls.filter((c) => c.params.get("grant_type") === type)
+  }
 }
 
 // ---------- Solana on LiteSVM (ADR-0015) ----------
@@ -105,7 +138,11 @@ export interface SolanaWorld {
    * MagicBlock answers a Checkout's round: our `store_randomness` runs as their program calls it (signing as our VRF
    * identity, unchecked here), and the transaction is kept as theirs would land, with the input and `output`.
    */
-  readonly answer: (checkout: PublicKey, round: number, output?: Uint8Array) => { readonly signature: string; readonly value: Buffer }
+  readonly answer: (
+    checkout: PublicKey,
+    round: number,
+    output?: Uint8Array
+  ) => { readonly signature: string; readonly value: Buffer }
   readonly warp: (seconds: number) => void
   /** Moves the chain past every blockhash handed out so far. */
   readonly expire: () => void
@@ -162,9 +199,19 @@ export const solanaWorld = (): SolanaWorld => {
   const svm = new LiteSVM()
   const program = programAt(IDL_PROGRAM_ID)
   svm.addProgram(address(program.id.toBase58()), readFileSync(new URL("target/deploy/luckout.so", ROOT)))
-  svm.addProgram(address(VRF_PROGRAM.toBase58()), readFileSync(new URL("luckout/tests/fixtures/magicblock_vrf.so", ROOT)))
+  svm.addProgram(
+    address(VRF_PROGRAM.toBase58()),
+    readFileSync(new URL("luckout/tests/fixtures/magicblock_vrf.so", ROOT))
+  )
   const put = (key: PublicKey, owner: PublicKey, data: Uint8Array, lamports = 10_000_000_000n) =>
-    svm.setAccount({ address: address(key.toBase58()), data, executable: false, lamports: kitLamports(lamports), programAddress: address(owner.toBase58()), space: BigInt(data.length) })
+    svm.setAccount({
+      address: address(key.toBase58()),
+      data,
+      executable: false,
+      lamports: kitLamports(lamports),
+      programAddress: address(owner.toBase58()),
+      space: BigInt(data.length)
+    })
   // MagicBlock's queue as on mainnet, emptied of whatever it held when copied.
   const queue = JSON.parse(readFileSync(new URL("luckout/tests/fixtures/magicblock_queue.json", ROOT), "utf8"))
   const queueData = Buffer.from(queue.account.data[0], "base64")
@@ -172,8 +219,15 @@ export const solanaWorld = (): SolanaWorld => {
   queueData.fill(0, 8, 16)
   put(VRF_QUEUE, VRF_PROGRAM, queueData, BigInt(queue.account.lamports))
 
-  const [owner, operator, feePayer, payWallet] = [Keypair.generate(), Keypair.generate(), Keypair.generate(), Keypair.generate()]
-  for (const k of [owner.publicKey, operator.publicKey, feePayer.publicKey, VRF_ORACLE]) svm.airdrop(address(k.toBase58()), kitLamports(100_000_000_000n))
+  const [owner, operator, feePayer, payWallet] = [
+    Keypair.generate(),
+    Keypair.generate(),
+    Keypair.generate(),
+    Keypair.generate()
+  ]
+  for (const k of [owner.publicKey, operator.publicKey, feePayer.publicKey, VRF_ORACLE]) {
+    svm.airdrop(address(k.toBase58()), kitLamports(100_000_000_000n))
+  }
 
   // LiteSVM deploys with no upgrade authority: make the owner the program's, as `initialize` requires.
   const pd = svm.getAccount(address(program.programData.toBase58()))
@@ -208,12 +262,20 @@ export const solanaWorld = (): SolanaWorld => {
   const byAccount = new Map<string, Array<string>>()
   /** The token accounts among `bytes`' accounts, as they stand: read before and after it runs, for its token changes. */
   const tokenState = (bytes: Uint8Array) =>
-    new Map(VersionedTransaction.deserialize(bytes).message.staticAccountKeys.flatMap((k) => {
-      const a = svm.getAccount(address(k.toBase58()))
-      if (!a.exists || String(a.programAddress) !== TOKEN_ID.toBase58() || a.data.length !== 165) return []
-      const d = Buffer.from(a.data)
-      return [[k.toBase58(), { mint: new PublicKey(d.subarray(0, 32)), owner: new PublicKey(d.subarray(32, 64)), amount: d.readBigUInt64LE(64) }] as const]
-    }))
+    new Map(
+      VersionedTransaction.deserialize(bytes).message.staticAccountKeys.flatMap((k) => {
+        const a = svm.getAccount(address(k.toBase58()))
+        if (!a.exists || String(a.programAddress) !== TOKEN_ID.toBase58() || a.data.length !== 165) return []
+        const d = Buffer.from(a.data)
+        return [
+          [k.toBase58(), {
+            mint: new PublicKey(d.subarray(0, 32)),
+            owner: new PublicKey(d.subarray(32, 64)),
+            amount: d.readBigUInt64LE(64)
+          }] as const
+        ]
+      })
+    )
   const record = (signature: string, bytes: Uint8Array, ran: Ran, before: ReturnType<typeof tokenState>) => {
     const message = VersionedTransaction.deserialize(bytes).message
     const after = tokenState(bytes)
@@ -239,7 +301,9 @@ export const solanaWorld = (): SolanaWorld => {
     accounts: (keys) =>
       Effect.sync(() => keys.map((k) => {
         const a = svm.getAccount(address(k.toBase58()))
-        return a.exists ? { owner: new PublicKey(a.programAddress), lamports: BigInt(a.lamports), data: Buffer.from(a.data) } : undefined
+        return a.exists
+          ? { owner: new PublicKey(a.programAddress), lamports: BigInt(a.lamports), data: Buffer.from(a.data) }
+          : undefined
       })),
     blockhash: Effect.sync(() => ({ blockhash: svm.latestBlockhash(), lastValidBlockHeight: height + 150 })),
     blockHeight: Effect.sync(() => height),
@@ -265,14 +329,18 @@ export const solanaWorld = (): SolanaWorld => {
         svm.withSigverify(false)
         const res = svm.simulateTransaction(kitTx.decode(tx.serialize()))
         svm.withSigverify(true)
-        if (res instanceof FailedTransactionMetadata) return { ...ranFrom(res.meta(), txError(res.err())), accounts: watch.map(() => undefined) }
+        if (res instanceof FailedTransactionMetadata) {
+          return { ...ranFrom(res.meta(), txError(res.err())), accounts: watch.map(() => undefined) }
+        }
         const post = new Map(res.postAccounts().map((a) => [String(a.address), a]))
         return {
           ...ranFrom(res.meta(), undefined),
           accounts: watch.map((k) => {
             const now = svm.getAccount(address(k.toBase58()))
             const a = post.get(k.toBase58()) ?? (now.exists ? now : undefined)
-            return a && a.lamports > 0n ? { owner: new PublicKey(a.programAddress), lamports: BigInt(a.lamports), data: Buffer.from(a.data) } : undefined
+            return a && a.lamports > 0n
+              ? { owner: new PublicKey(a.programAddress), lamports: BigInt(a.lamports), data: Buffer.from(a.data) }
+              : undefined
           })
         }
       }),
@@ -286,7 +354,11 @@ export const solanaWorld = (): SolanaWorld => {
   })
 
   const send = (ixs: ReadonlyArray<TransactionInstruction>, signers: ReadonlyArray<Keypair>) => {
-    const tx = new Transaction({ feePayer: feePayer.publicKey, blockhash: svm.latestBlockhash(), lastValidBlockHeight: height + 150 }).add(
+    const tx = new Transaction({
+      feePayer: feePayer.publicKey,
+      blockhash: svm.latestBlockhash(),
+      lastValidBlockHeight: height + 150
+    }).add(
       ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
       ...ixs
     )
@@ -303,19 +375,30 @@ export const solanaWorld = (): SolanaWorld => {
 
   const payWalletUsdc = tokenAccount(payWallet.publicKey, 0n)
   const ownerUsdc = tokenAccount(owner.publicKey, 10_000_000_000n)
-  send([
-    program.instruction("initialize", {
-      owner: owner.publicKey,
-      config: program.config,
-      vault_authority: program.vaultAuthority,
-      vault: program.vault,
-      usdc_mint: mint,
-      pay_wallet: payWalletUsdc,
-      program: program.id,
-      program_data: program.programData
-    }, { operator: operator.publicKey }),
-    program.instruction("fund_reserve", { owner: owner.publicKey, config: program.config, from: ownerUsdc, vault: program.vault }, { amount: 1_000_000_000n })
-  ], [owner])
+  send(
+    [
+      program.instruction(
+        "initialize",
+        {
+          owner: owner.publicKey,
+          config: program.config,
+          vault_authority: program.vaultAuthority,
+          vault: program.vault,
+          usdc_mint: mint,
+          pay_wallet: payWalletUsdc,
+          program: program.id,
+          program_data: program.programData
+        },
+        { operator: operator.publicKey }
+      ),
+      program.instruction(
+        "fund_reserve",
+        { owner: owner.publicKey, config: program.config, from: ownerUsdc, vault: program.vault },
+        { amount: 1_000_000_000n }
+      )
+    ],
+    [owner]
+  )
 
   const shopper = (mode: Mode = { kind: "Normal" }) => {
     const wallet = Keypair.generate()
@@ -329,10 +412,22 @@ export const solanaWorld = (): SolanaWorld => {
       ],
       data: Buffer.concat([Uint8Array.of(4), Buffer.from(new BigUint64Array([2n ** 64n - 1n]).buffer)])
     })
-    send([
-      approve,
-      program.instruction("open", { wallet: wallet.publicKey, payer: feePayer.publicKey, config: program.config, customer: program.customer(wallet.publicKey) }, { default_mode: mode })
-    ], [wallet])
+    send(
+      [
+        approve,
+        program.instruction(
+          "open",
+          {
+            wallet: wallet.publicKey,
+            payer: feePayer.publicKey,
+            config: program.config,
+            customer: program.customer(wallet.publicKey)
+          },
+          { default_mode: mode }
+        )
+      ],
+      [wallet]
+    )
     return { wallet, usdc }
   }
 
@@ -344,7 +439,11 @@ export const solanaWorld = (): SolanaWorld => {
     const input = Buffer.from(a.data.subarray(42, 74))
     const value = createHash("sha256").update(output).digest()
     const identity = PublicKey.findProgramAddressSync([Buffer.from("identity"), program.id.toBuffer()], VRF_PROGRAM)[0]
-    const tx = new Transaction({ feePayer: feePayer.publicKey, blockhash: svm.latestBlockhash(), lastValidBlockHeight: height + 150 }).add(
+    const tx = new Transaction({
+      feePayer: feePayer.publicKey,
+      blockhash: svm.latestBlockhash(),
+      lastValidBlockHeight: height + 150
+    }).add(
       program.instruction("store_randomness", { vrf_identity: identity, randomness: account }, { randomness: value })
     )
     tx.partialSign(feePayer)
@@ -360,7 +459,11 @@ export const solanaWorld = (): SolanaWorld => {
     const provide = Buffer.concat([Uint8Array.of(4, 0, 0, 0, 0, 0, 0, 0), input, output, Buffer.alloc(96)])
     record(signature, bytes, {
       ...ranFrom(res, undefined),
-      outer: [{ program: VRF_PROGRAM, accounts: [VRF_ORACLE, identity, oracleData, VRF_QUEUE, program.id, account], data: provide }]
+      outer: [{
+        program: VRF_PROGRAM,
+        accounts: [VRF_ORACLE, identity, oracleData, VRF_QUEUE, program.id, account],
+        data: provide
+      }]
     }, before)
     svm.expireBlockhash()
     return { signature, value }
@@ -419,7 +522,12 @@ export const usdcWallet = (world: SolanaWorld, usdc = 0n) => {
 }
 
 /** A USDC transfer as a wallet sends one, signed by `from`'s owner; returns its signature. */
-export const sendUsdc = (world: SolanaWorld, from: { readonly key: Keypair; readonly usdc: PublicKey }, to: PublicKey, amount: bigint) =>
+export const sendUsdc = (
+  world: SolanaWorld,
+  from: { readonly key: Keypair; readonly usdc: PublicKey },
+  to: PublicKey,
+  amount: bigint
+) =>
   world.send([createTransferCheckedInstruction(from.usdc, world.mint, to, from.key.publicKey, amount, 6)], [from.key])
 
 /**
@@ -428,19 +536,29 @@ export const sendUsdc = (world: SolanaWorld, from: { readonly key: Keypair; read
  */
 export const paidCheckout = (
   world: SolanaWorld,
-  o: { readonly invoice: string; readonly payTo: { readonly key: Keypair; readonly usdc: PublicKey }; readonly amount: bigint; readonly cards: ReadonlyArray<readonly [step: string, price: bigint]>; readonly hoursAgo?: number }
+  o: {
+    readonly invoice: string
+    readonly payTo: { readonly key: Keypair; readonly usdc: PublicKey }
+    readonly amount: bigint
+    readonly cards: ReadonlyArray<readonly [step: string, price: bigint]>
+    readonly hoursAgo?: number
+  }
 ) =>
   Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const signature = sendUsdc(world, { key: world.payWallet, usdc: world.payWalletUsdc }, o.payTo.usdc, o.amount)
     const [co] = yield* sql<{ id: string }>`
       INSERT INTO checkouts (account_id, step, invoice_id, pay_to, pay_amount, pay_tx, ordered_at)
-      VALUES ('alice', 'done', ${o.invoice}, ${o.payTo.key.publicKey.toBase58()}, ${Number(o.amount)}, ${JSON.stringify({ signature, bytes: "", lastValidBlockHeight: 0 })}::jsonb,
+      VALUES ('alice', 'done', ${o.invoice}, ${o.payTo.key.publicKey.toBase58()}, ${Number(o.amount)}, ${
+        JSON.stringify({ signature, bytes: "", lastValidBlockHeight: 0 })
+      }::jsonb,
               now() - make_interval(hours => ${o.hoursAgo ?? 1}))
       RETURNING id`
     for (const [i, [step, price]] of o.cards.entries()) {
       yield* sql`INSERT INTO purchases (checkout_id, position, account_id, idempotency_key, voucher_id, voucher_name, package_value, reference_price, step, invoice_id)
-                 VALUES (${co!.id}, ${i}, 'alice', ${crypto.randomUUID()}, 'amazon-us', 'Card', '10', ${Number(price)}, ${step}, ${o.invoice})`
+                 VALUES (${co!.id}, ${i}, 'alice', ${crypto.randomUUID()}, 'amazon-us', 'Card', '10', ${
+                   Number(price)
+                 }, ${step}, ${o.invoice})`
     }
     return { id: co!.id, payment: signature }
   }).pipe(Effect.orDie)

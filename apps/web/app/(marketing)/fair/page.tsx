@@ -25,18 +25,28 @@ export default async function Fair() {
     <main id="main" className="relative mx-auto flex w-full max-w-[1000px] flex-col gap-10 px-6 pt-14 sm:px-10">
       <div className="blob top-0 -right-40 size-[380px] bg-[#CDBEFF] opacity-60" aria-hidden="true" />
       <div className="relative">
-        <h1 className="font-display text-[56px] leading-[0.93] font-extrabold tracking-[-0.03em] sm:text-[80px]">Is it fair?</h1>
-        <p className="mt-6 max-w-[56ch] text-lg text-ink-soft">What lucky buyers have actually paid, and the reserve behind every cashback, live from Solana.</p>
+        <h1 className="font-display text-[56px] leading-[0.93] font-extrabold tracking-[-0.03em] sm:text-[80px]">
+          Is it fair?
+        </h1>
+        <p className="mt-6 max-w-[56ch] text-lg text-ink-soft">
+          What lucky buyers have actually paid, and the reserve behind every cashback, live from Solana.
+        </p>
       </div>
 
-      {!stats && <p role="alert" className="font-medium text-bad">Couldn't reach Solana just now. Reload in a moment.</p>}
+      {!stats && (
+        <p role="alert" className="font-medium text-bad">Couldn't reach Solana just now. Reload in a moment.</p>
+      )}
 
       <section className="relative grid gap-4 sm:grid-cols-2">
         <div className="relative overflow-hidden rounded-[2.25rem] bg-ink p-8 text-white">
           <div className="blob -top-20 -right-10 size-64 bg-gold opacity-35" aria-hidden="true" />
           <h2 className="relative text-white/70">Live Average</h2>
-          <p className="font-display relative mt-1 text-7xl font-extrabold text-gold">{avg === undefined ? "None yet" : `${avg.toFixed(1)}%`}</p>
-          <p className="relative mt-2 text-white/70">of the price, over {stats?.luckySettled ?? 0} settled lucky buys</p>
+          <p className="font-display relative mt-1 text-7xl font-extrabold text-gold">
+            {avg === undefined ? "None yet" : `${avg.toFixed(1)}%`}
+          </p>
+          <p className="relative mt-2 text-white/70">
+            of the price, over {stats?.luckySettled ?? 0} settled lucky buys
+          </p>
         </div>
         <div className="card p-8">
           <h2 className="text-ink-soft">Promised</h2>
@@ -45,9 +55,20 @@ export default async function Fair() {
         </div>
       </section>
       <p className="max-w-[64ch] text-ink-soft">
-        A few Draws swing a lot; thousands settle near the promise.{" "}
-        {EXAMPLE_DRAW_HREF && <><Link href={EXAMPLE_DRAW_HREF} className="font-semibold text-ink underline underline-offset-4">See a Draw Proof</Link>{" · "}</>}
-        <Link href="/docs/fairness#what-the-program-guarantees" className="font-semibold text-ink underline underline-offset-4">What the program guarantees, and what it can't</Link>
+        A few Draws swing a lot; thousands settle near the promise. {EXAMPLE_DRAW_HREF && (
+          <>
+            <Link href={EXAMPLE_DRAW_HREF} className="font-semibold text-ink underline underline-offset-4">
+              See a Draw Proof
+            </Link>
+            {" · "}
+          </>
+        )}
+        <Link
+          href="/docs/fairness#what-the-program-guarantees"
+          className="font-semibold text-ink underline underline-offset-4"
+        >
+          What the program guarantees, and what it can't
+        </Link>
       </p>
 
       {reserve && (
@@ -66,7 +87,8 @@ export default async function Fair() {
         <section className="card flex flex-col gap-4 p-8">
           <h2 className="font-display text-3xl font-extrabold">The bot's AI runs in a verified enclave</h2>
           <p className="max-w-[64ch] text-ink-soft">
-            <code className="font-mono text-sm text-ink">{tee.model}</code> on NEAR AI Cloud, checked hourly. Unsigned replies are never sent.
+            <code className="font-mono text-sm text-ink">{tee.model}</code>{" "}
+            on NEAR AI Cloud, checked hourly. Unsigned replies are never sent.
           </p>
           <div className="grid gap-4 sm:grid-cols-3">
             <Figure label="Latest check" value={tee.ok ? "Passed" : "Failed"} />
@@ -77,7 +99,11 @@ export default async function Fair() {
           <details className="group rounded-2xl bg-soft">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 font-semibold [&::-webkit-details-marker]:hidden">
               {tee.checks.filter((c) => c.ok).length} of {tee.checks.length} checks passed
-              <ChevronDown size={18} className="shrink-0 text-muted transition-transform group-open:rotate-180" aria-hidden="true" />
+              <ChevronDown
+                size={18}
+                className="shrink-0 text-muted transition-transform group-open:rotate-180"
+                aria-hidden="true"
+              />
             </summary>
             <div className="flex flex-col gap-3 px-4 pb-4">
               <ul className="grid gap-1 text-ink-soft">
@@ -90,9 +116,17 @@ export default async function Fair() {
                 ))}
               </ul>
               <p className="text-sm break-all text-muted">
-                Checked {new Date(tee.checkedAt).toUTCString()} with nonce <code className="font-mono">{tee.nonce}</code>. Model signing key{" "}
+                Checked {new Date(tee.checkedAt).toUTCString()} with nonce{" "}
+                <code className="font-mono">{tee.nonce}</code>. Model signing key{" "}
                 <code className="font-mono">{tee.modelKeys.join(", ")}</code>.{" "}
-                <a href="https://docs.near.ai/cloud/verification" className="font-semibold text-ink underline underline-offset-4" target="_blank" rel="noreferrer">How NEAR AI attestation works</a>
+                <a
+                  href="https://docs.near.ai/cloud/verification"
+                  className="font-semibold text-ink underline underline-offset-4"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  How NEAR AI attestation works
+                </a>
               </p>
             </div>
           </details>
@@ -100,7 +134,12 @@ export default async function Fair() {
       )}
 
       {program && (
-        <a className="self-start text-sm font-medium break-all text-muted underline underline-offset-4 hover:text-ink" href={explorerAccount(program.programId)} target="_blank" rel="noreferrer">
+        <a
+          className="self-start text-sm font-medium break-all text-muted underline underline-offset-4 hover:text-ink"
+          href={explorerAccount(program.programId)}
+          target="_blank"
+          rel="noreferrer"
+        >
           Program {program.programId} on Solana Explorer
         </a>
       )}

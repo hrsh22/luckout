@@ -27,21 +27,33 @@ export async function DocView({ doc }: { doc: Doc }) {
   const children = childrenOf(doc)
 
   return (
-    <main id="main" className="relative mx-auto grid w-full max-w-[1240px] gap-6 px-6 pt-8 sm:px-10 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-10 lg:pt-14 xl:grid-cols-[240px_minmax(0,1fr)_180px]">
+    <main
+      id="main"
+      className="relative mx-auto grid w-full max-w-[1240px] gap-6 px-6 pt-8 sm:px-10 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-10 lg:pt-14 xl:grid-cols-[240px_minmax(0,1fr)_180px]"
+    >
       <div className="blob top-0 -right-40 size-[380px] bg-[#CDBEFF] opacity-50" aria-hidden="true" />
 
       <nav aria-label="Docs" className="relative lg:hidden">
         <details className="group card">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 font-semibold [&::-webkit-details-marker]:hidden">
             All docs pages
-            <ChevronDown size={18} className="shrink-0 text-muted transition-transform group-open:rotate-180" aria-hidden="true" />
+            <ChevronDown
+              size={18}
+              className="shrink-0 text-muted transition-transform group-open:rotate-180"
+              aria-hidden="true"
+            />
           </summary>
           {/* In this white box the page you're on is marked grey, not white. */}
-          <div className="px-2 pb-4 [&_[aria-current=page]]:bg-soft! [&_[aria-current=page]]:shadow-none!"><Pages current={doc} /></div>
+          <div className="px-2 pb-4 [&_[aria-current=page]]:bg-soft! [&_[aria-current=page]]:shadow-none!">
+            <Pages current={doc} />
+          </div>
         </details>
       </nav>
       {/* No box of its own: a plain list on the page, like "On this page", so it reads light beside the sheet. */}
-      <nav aria-label="Docs" className="scroll-soft sticky top-28 hidden max-h-[calc(100dvh-7.5rem)] self-start overflow-y-auto pr-2 lg:block">
+      <nav
+        aria-label="Docs"
+        className="scroll-soft sticky top-28 hidden max-h-[calc(100dvh-7.5rem)] self-start overflow-y-auto pr-2 lg:block"
+      >
         <Pages current={doc} />
       </nav>
 
@@ -50,9 +62,15 @@ export async function DocView({ doc }: { doc: Doc }) {
         <article className="doc-sheet rounded-[1.75rem] bg-white p-6 text-[17px] leading-relaxed text-ink-soft shadow-card [counter-reset:section] sm:rounded-[2rem] sm:p-10 lg:p-12">
           <div className="max-w-[68ch]">
             {parent
-              ? <Link href={docHref(parent)} className="text-sm font-semibold text-muted hover:text-ink">{parent.title}</Link>
+              ? (
+                <Link href={docHref(parent)} className="text-sm font-semibold text-muted hover:text-ink">
+                  {parent.title}
+                </Link>
+              )
               : <p className="text-sm font-semibold text-muted">{doc.section}</p>}
-            <h1 className="font-display mt-2 text-[44px] leading-[0.95] font-extrabold tracking-[-0.03em] text-ink sm:text-[60px]">{doc.title}</h1>
+            <h1 className="font-display mt-2 text-[44px] leading-[0.95] font-extrabold tracking-[-0.03em] text-ink sm:text-[60px]">
+              {doc.title}
+            </h1>
             <div className="mt-6 [&>p:first-child]:text-lg">
               <Content />
             </div>
@@ -62,9 +80,17 @@ export async function DocView({ doc }: { doc: Doc }) {
                 <ul className="mt-6 grid gap-3 sm:grid-cols-2">
                   {children.map((c) => (
                     <li key={c.slug} className="flex">
-                      <Link href={docHref(c)} className="card group flex flex-1 flex-col p-5 transition-colors hover:bg-lilac-soft">
+                      <Link
+                        href={docHref(c)}
+                        className="card group flex flex-1 flex-col p-5 transition-colors hover:bg-lilac-soft"
+                      >
                         <span className="flex items-center justify-between gap-3 font-semibold text-ink">
-                          {c.title}<ArrowRight size={18} className="shrink-0 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                          {c.title}
+                          <ArrowRight
+                            size={18}
+                            className="shrink-0 transition-transform group-hover:translate-x-0.5"
+                            aria-hidden="true"
+                          />
                         </span>
                         <span className="mt-1 text-[15px] leading-snug">{c.description}</span>
                       </Link>
@@ -101,7 +127,11 @@ function Pages({ current }: { current: Doc }) {
                 {/* A part's subpages always show under it, so the menu never moves when you open one. */}
                 {childrenOf(d).length > 0 && (
                   <ul className="mt-0.5 mb-1 ml-4 flex flex-col gap-0.5 border-l border-line pl-2 text-sm">
-                    {childrenOf(d).map((c) => <li key={c.slug}><PageLink doc={c} current={current} /></li>)}
+                    {childrenOf(d).map((c) => (
+                      <li key={c.slug}>
+                        <PageLink doc={c} current={current} />
+                      </li>
+                    ))}
                   </ul>
                 )}
               </li>

@@ -63,7 +63,13 @@ export function UpgradeSheet({ open, onClose, owner }: { open: boolean; onClose:
       <div className="flex flex-col gap-5">
         <label className="flex flex-col gap-1.5">
           <span className="text-sm font-semibold">Buffer's address</span>
-          <input className="field font-mono text-sm!" value={value} onChange={(e) => setValue(e.target.value)} autoCapitalize="none" spellCheck={false} />
+          <input
+            className="field font-mono text-sm!"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            autoCapitalize="none"
+            spellCheck={false}
+          />
         </label>
         {error && <p role="alert" className="text-sm text-bad">{error}</p>}
         {b && (
@@ -75,18 +81,29 @@ export function UpgradeSheet({ open, onClose, owner }: { open: boolean; onClose:
             <dt className="text-muted">Size</dt>
             <dd>{b.size.toLocaleString()} of {b.program.room.toLocaleString()} bytes</dd>
             <dt className="text-muted">Signs</dt>
-            <dd>{b.program.upgradeAuthority ? shortAccount(b.program.upgradeAuthority) : "nobody"} (upgrade authority)</dd>
+            <dd>
+              {b.program.upgradeAuthority ? shortAccount(b.program.upgradeAuthority) : "nobody"} (upgrade authority)
+            </dd>
           </dl>
         )}
         {!b
-          ? <Button size="lg" disabled={!isAddress(v) || busy} onClick={() => void check()}>{busy ? "Checking…" : isAddress(v) ? "Check the build" : "Paste a buffer's address"}</Button>
+          ? (
+            <Button size="lg" disabled={!isAddress(v) || busy} onClick={() => void check()}>
+              {busy ? "Checking…" : isAddress(v) ? "Check the build" : "Paste a buffer's address"}
+            </Button>
+          )
           : (
             <Button
               size="lg"
               variant="danger"
               disabled={!!problem}
               onClick={async () =>
-                (await owner.sign({ _tag: "upgrade", buffer: b.address }, "Upgrading the program", "The program runs the new build", b.program.upgradeAuthority!)) && onClose()}
+                (await owner.sign(
+                  { _tag: "upgrade", buffer: b.address },
+                  "Upgrading the program",
+                  "The program runs the new build",
+                  b.program.upgradeAuthority!
+                )) && onClose()}
             >
               {problem ?? `Upgrade to ${b.hash.slice(0, 8)}…`}
             </Button>

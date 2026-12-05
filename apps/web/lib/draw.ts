@@ -17,9 +17,17 @@ export async function drawSeed(checkout: string, round: number) {
 
 /** The round's Randomness account: the only place the program reads that round's value from. */
 export const randomnessAccount = async (programId: string, checkout: string, round: number) =>
-  (await getProgramDerivedAddress({ programAddress: address(programId), seeds: ["randomness", getAddressEncoder().encode(address(checkout)), Uint8Array.of(round)] }))[0]
+  (await getProgramDerivedAddress({
+    programAddress: address(programId),
+    seeds: ["randomness", getAddressEncoder().encode(address(checkout)), Uint8Array.of(round)]
+  }))[0]
 
-const row = (label: string, expected: string, recomputed: string): Check => ({ label, expected, recomputed, ok: expected === recomputed })
+const row = (label: string, expected: string, recomputed: string): Check => ({
+  label,
+  expected,
+  recomputed,
+  ok: expected === recomputed
+})
 
 /**
  * Every step of one card's Draw, recomputed in this browser and compared with what the program recorded: the seed and

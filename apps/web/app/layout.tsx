@@ -28,8 +28,7 @@ export const metadata: Metadata = {
   // Shared Draw Proof links and Win Cards should point at our domain, not *.vercel.app.
   metadataBase: new URL(siteUrl),
   title: { default: "Luckout: checkout, but lucky", template: "%s | Luckout" },
-  description:
-    "Gift cards paid in USDC on Solana, with a provable shot at cashback. You always get the card.",
+  description: "Gift cards paid in USDC on Solana, with a provable shot at cashback. You always get the card.",
   openGraph: { siteName: "Luckout", type: "website" }
 }
 
