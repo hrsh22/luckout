@@ -23,7 +23,19 @@ import { usd, usdDown, usdUp } from "@/lib/format"
 import { luckyCheckout, modeInfo, modeName, modeSlug, playable, pricedOutcomes, simpleQuote } from "@/lib/modes"
 import { pendingMode } from "@/lib/onboarding"
 import { modePalette } from "@/lib/palette"
-import { dataOf, rememberViewed, useAction, useCheckoutEmail, usePolledPurchase, useProgram, useQuote, useReserve, useShopStatus, useSummary, useVoucher } from "@/lib/queries"
+import {
+  dataOf,
+  rememberViewed,
+  useAction,
+  useCheckoutEmail,
+  usePolledPurchase,
+  useProgram,
+  useQuote,
+  useReserve,
+  useShopStatus,
+  useSummary,
+  useVoucher
+} from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { openingAmount, openingMode } from "@/lib/voucher-choice"
 import { MAX_CART, type Mode, type Quote } from "@luckout/api"
@@ -95,7 +107,8 @@ function Voucher() {
     // Exactly what the quote showed: its mode, and the program refuses to debit above maxPrice
     // or to play a Lucky Amount other than the one shown.
     const payload = purchaseRequest({ voucherId: id, value: value! }, idempotencyKey, q)
-    const create = (timeout?: "150 seconds") => request((c) => c.purchases.create({ payload }), { endSession: !!token, ...(timeout ? { timeout } : {}) })
+    const create = (timeout?: "150 seconds") =>
+      request((c) => c.purchases.create({ payload }), { endSession: !!token, ...(timeout ? { timeout } : {}) })
     return create("150 seconds").pipe(
       // Still running on the server: the same key returns the same purchase, then we follow it.
       Effect.catchTag("TimedOut", () => create()),
@@ -109,8 +122,24 @@ function Voucher() {
   // Several of this card: one checkout, each copy with its own key (fresh per choice, like the single one's).
   const [quantity, setQuantity] = useState(1)
   const many = quantity > 1
-  const keys = useMemo(() => Array.from({ length: quantity }, () => crypto.randomUUID()), [id, value, modeSlug(mode), round, quantity]) // eslint-disable-line react-hooks/exhaustive-deps
-  const card: CartCard | undefined = look && value ? { voucherId: id, value, mode, name: look.name, currency: look.currency, image: look.image, background: look.background } : undefined
+  const keys = useMemo(() => Array.from({ length: quantity }, () => crypto.randomUUID()), [
+    id,
+    value,
+    modeSlug(mode),
+    round,
+    quantity
+  ]) // eslint-disable-line react-hooks/exhaustive-deps
+  const card: CartCard | undefined = look && value
+    ? {
+      voucherId: id,
+      value,
+      mode,
+      name: look.name,
+      currency: look.currency,
+      image: look.image,
+      background: look.background
+    }
+    : undefined
   const units = card && many ? keys.map((key) => ({ line: card, key })) : []
   const checkout = useCheckout()
   const cartQuote = useCartQuote(units, many && !checkout.result.waiting).quotes
@@ -145,7 +174,11 @@ function Voucher() {
 
   return (
     <div className="flex flex-col gap-8">
-      <Link href="/shop" onClick={(e) => (e.preventDefault(), router.push(lastSearch()))} className="inline-flex items-center gap-2 self-start font-semibold text-muted hover:text-ink">
+      <Link
+        href="/shop"
+        onClick={(e) => (e.preventDefault(), router.push(lastSearch()))}
+        className="inline-flex items-center gap-2 self-start font-semibold text-muted hover:text-ink"
+      >
         <ArrowLeft size={18} />All cards
       </Link>
 
@@ -157,12 +190,18 @@ function Voucher() {
               : <span className="skeleton aspect-[1.6] w-full max-w-[300px] rounded-[1.25rem] sm:w-[260px]" />}
             <div className="flex flex-col gap-2">
               {look
-                ? <h1 className="font-display text-4xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-5xl">{look.name}</h1>
+                ? (
+                  <h1 className="font-display text-4xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-5xl">
+                    {look.name}
+                  </h1>
+                )
                 : <span className="skeleton h-10 w-56 rounded-full" />}
               {look && (
                 <>
                   <p className="self-start rounded-full bg-ink px-3 py-1 text-sm font-semibold text-white">
-                    {flag(look.countryCode)} {look.countryCode === WORLDWIDE ? "Works worldwide" : `Works in ${countryName(look.countryCode, look.countryName)} only`}
+                    {flag(look.countryCode)} {look.countryCode === WORLDWIDE
+                      ? "Works worldwide"
+                      : `Works in ${countryName(look.countryCode, look.countryName)} only`}
                   </p>
                   {v?.subtitle && <p className="text-lg text-ink-soft">{v.subtitle}</p>}
                   <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
@@ -173,7 +212,9 @@ function Voucher() {
                         ({v.rating.count.toLocaleString()})
                       </span>
                     )}
-                    <span className="inline-flex items-center gap-1.5"><Zap size={14} className="text-ink" aria-hidden="true" />Code in about a minute</span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Zap size={14} className="text-ink" aria-hidden="true" />Code in about a minute
+                    </span>
                   </p>
                 </>
               )}
@@ -183,7 +224,8 @@ function Voucher() {
           <section className="flex flex-col gap-4" aria-labelledby="amount">
             <h2 id="amount" className="font-display text-2xl font-extrabold">Amount</h2>
             <div className="flex flex-wrap gap-2" role="radiogroup" aria-labelledby="amount">
-              {AsyncResult.isInitial(voucher.result) && [0, 1, 2, 3].map((i) => <span key={i} className="skeleton h-12 w-24 rounded-full" />)}
+              {AsyncResult.isInitial(voucher.result) &&
+                [0, 1, 2, 3].map((i) => <span key={i} className="skeleton h-12 w-24 rounded-full" />)}
               {packages.map((p) => (
                 <button
                   key={p.value}
@@ -194,11 +236,17 @@ function Voucher() {
                   className="relative h-12 rounded-full bg-white px-5 font-semibold shadow-card transition-colors aria-checked:text-white"
                 >
                   {value === p.value && (
-                    <motion.span layoutId="amount-current" className="absolute inset-0 rounded-full bg-ink" transition={{ type: "spring", stiffness: 420, damping: 34 }} />
+                    <motion.span
+                      layoutId="amount-current"
+                      className="absolute inset-0 rounded-full bg-ink"
+                      transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                    />
                   )}
                   <span className="relative">
                     {p.value} {v?.currency}
-                    {v?.currency !== "USD" && <span className="ml-1.5 font-medium opacity-70">{usd(p.priceMicroUsdc)}</span>}
+                    {v?.currency !== "USD" && (
+                      <span className="ml-1.5 font-medium opacity-70">{usd(p.priceMicroUsdc)}</span>
+                    )}
                   </span>
                 </button>
               ))}
@@ -212,9 +260,7 @@ function Voucher() {
                 </span>
               ))}
             </div>
-            {!!v?.tooSmall?.length && (
-              <p className="text-sm text-muted">Dashed amounts are under the $0.50 minimum.</p>
-            )}
+            {!!v?.tooSmall?.length && <p className="text-sm text-muted">Dashed amounts are under the $0.50 minimum.</p>}
             {v?.packages.length === 0 && <p className="text-ink-soft">No amounts for sale right now.</p>}
             {asked !== null && value !== undefined && value !== asked && (
               <p className="text-sm text-muted">{asked} {v?.currency} isn't sold right now, so {value} is chosen.</p>
@@ -224,21 +270,41 @@ function Voucher() {
           <section className="flex flex-col gap-4" aria-labelledby="mode">
             <div>
               <h2 id="mode" className="font-display text-2xl font-extrabold">How do you want to pay?</h2>
-              <p className="mt-1 text-ink-soft"><HelpLink href="/docs/modes">How modes work</HelpLink></p>
-              {unknownDefault && <p className="mt-1 text-sm text-muted">Your default mode isn't offered here, so it opens on Normal.</p>}
+              <p className="mt-1 text-ink-soft">
+                <HelpLink href="/docs/modes">How modes work</HelpLink>
+              </p>
+              {unknownDefault && (
+                <p className="mt-1 text-sm text-muted">Your default mode isn't offered here, so it opens on Normal.</p>
+              )}
             </div>
-            <ModePicker value={fellBack ? "normal" : mode} onChange={(m) => choose({ mode: m })} price={pkg?.priceMicroUsdc} savedDefault={account?.default_mode} />
+            <ModePicker
+              value={fellBack ? "normal" : mode}
+              onChange={(m) => choose({ mode: m })}
+              price={pkg?.priceMicroUsdc}
+              savedDefault={account?.default_mode}
+            />
           </section>
-
         </div>
 
         {/* Below lg the panel follows the modes, before the details; from lg it has the right column. */}
-        <aside ref={panel} className="flex flex-col gap-4 lg:sticky lg:top-28 lg:col-start-2 lg:row-span-2 lg:row-start-1" aria-live="polite">
+        <aside
+          ref={panel}
+          className="flex flex-col gap-4 lg:sticky lg:top-28 lg:col-start-2 lg:row-span-2 lg:row-start-1"
+          aria-live="polite"
+        >
           <AnimatePresence mode="wait" initial={false}>
             {live
               ? <PurchaseResult key="result" p={live} onAgain={() => (buy.reset(), setRound((r) => r + 1))} />
               : buying || checkout.result.waiting
-              ? <Buying key="buying" mode={shown?.mode ?? mode} name={look?.name ?? ""} value={value ?? ""} count={quantity} />
+              ? (
+                <Buying
+                  key="buying"
+                  mode={shown?.mode ?? mode}
+                  name={look?.name ?? ""}
+                  value={value ?? ""}
+                  count={quantity}
+                />
+              )
               : (
                 <motion.div key="receipt" exit={{ opacity: 0, scale: 0.97 }} transition={{ duration: 0.15 }}>
                   <Receipt
@@ -247,7 +313,14 @@ function Voucher() {
                     info={shownInfo}
                     count={quantity}
                     total={many ? cartQuote && totals(cartQuote).pay : undefined}
-                    copies={copies ?? (fellBack ? { line: { keys: [idempotencyKey] }, normal: true, belowMin: !!first && "belowMin" in first, plays: undefined } : undefined)}
+                    copies={copies ?? (fellBack
+                      ? {
+                        line: { keys: [idempotencyKey] },
+                        normal: true,
+                        belowMin: !!first && "belowMin" in first,
+                        plays: undefined
+                      }
+                      : undefined)}
                     error={buy.result._tag === "Failure"
                       ? errorMessage(failure(buy.result))
                       : checkout.result._tag === "Failure"
@@ -270,14 +343,21 @@ function Voucher() {
                       <ul className="flex flex-col gap-1.5 text-sm text-ink-soft">
                         {look.countryCode !== WORLDWIDE && (
                           <li className="flex items-center gap-2">
-                            <span className="w-4 text-center" aria-hidden="true">{flag(look.countryCode)}</span>Works in {countryName(look.countryCode, look.countryName)} only
+                            <span className="w-4 text-center" aria-hidden="true">{flag(look.countryCode)}</span>Works in
+                            {" "}
+                            {countryName(look.countryCode, look.countryName)} only
                           </li>
                         )}
                         {v?.useBy && (
                           // Bitrefill gives no date before an order: this is the last delivered card's, said as such.
                           <li className="flex items-center gap-2">
                             <CalendarClock size={16} className="text-muted" aria-hidden="true" />
-                            <span>Recent ones expire <span className="font-semibold text-ink">{new Date(v.useBy).toLocaleDateString(undefined, { dateStyle: "long" })}</span></span>
+                            <span>
+                              Recent ones expire{" "}
+                              <span className="font-semibold text-ink">
+                                {new Date(v.useBy).toLocaleDateString(undefined, { dateStyle: "long" })}
+                              </span>
+                            </span>
                           </li>
                         )}
                       </ul>
@@ -285,7 +365,12 @@ function Voucher() {
                     {shown && (
                       <div className="flex items-center justify-between gap-3">
                         <span className="font-semibold">Quantity</span>
-                        <Quantity label={`Quantity of ${look?.name ?? "this card"}`} value={quantity} max={MAX_CART} onChange={setQuantity} />
+                        <Quantity
+                          label={`Quantity of ${look?.name ?? "this card"}`}
+                          value={quantity}
+                          max={MAX_CART}
+                          onChange={setQuantity}
+                        />
                       </div>
                     )}
                     {shown && (many
@@ -294,7 +379,8 @@ function Voucher() {
                           need={cartQuote ? totals(cartQuote).pay : shown.maxPrice * quantity}
                           largest={cartQuote ? totals(cartQuote).largest : shown.maxPrice}
                           label={cartQuote && `Buy ${quantity} for ${usdUp(totals(cartQuote).pay)}`}
-                          onBuy={() => cartQuote && void checkout.run(units.map((u, i) => ({ ...u, quote: cartQuote[i]! })))}
+                          onBuy={() =>
+                            cartQuote && void checkout.run(units.map((u, i) => ({ ...u, quote: cartQuote[i]! })))}
                         />
                       )
                       : (
@@ -314,13 +400,25 @@ function Voucher() {
         {(v?.howToRedeem || v?.terms) && (
           <section className="flex flex-col gap-3 lg:col-start-1" aria-labelledby="about">
             <h2 id="about" className="font-display text-2xl font-extrabold">Before you buy</h2>
-            {v.howToRedeem && <Details title="How to redeem"><RichText text={v.howToRedeem} /></Details>}
-            {v.terms && <Details title="Terms and validity"><RichText text={v.terms} list /></Details>}
+            {v.howToRedeem && (
+              <Details title="How to redeem">
+                <RichText text={v.howToRedeem} />
+              </Details>
+            )}
+            {v.terms && (
+              <Details title="Terms and validity">
+                <RichText text={v.terms} list />
+              </Details>
+            )}
           </section>
         )}
       </div>
       {shown && !live && !buying && !checkout.result.waiting && (
-        <JumpToBuy panel={panel} name={many ? `${quantity} × ${info.name}` : shownInfo.name} amount={many && cartQuote ? totals(cartQuote).pay : shown.maxPrice * quantity} />
+        <JumpToBuy
+          panel={panel}
+          name={many ? `${quantity} × ${info.name}` : shownInfo.name}
+          amount={many && cartQuote ? totals(cartQuote).pay : shown.maxPrice * quantity}
+        />
       )}
     </div>
   )
@@ -330,7 +428,9 @@ function Voucher() {
  * Phones: the price and the buy panel sit below the amounts and modes, so a bar keeps the price in sight and
  * takes you to the panel (which handles adding funds and limits), or signs you in first. Gone once the panel is on screen.
  */
-export function JumpToBuy({ panel, name, amount }: { panel: RefObject<HTMLElement | null>; name: string; amount: number }) {
+export function JumpToBuy(
+  { panel, name, amount }: { panel: RefObject<HTMLElement | null>; name: string; amount: number }
+) {
   const { accountId } = useSession()
   const [inView, setInView] = useState(true)
   useEffect(() => {
@@ -349,7 +449,11 @@ export function JumpToBuy({ panel, name, amount }: { panel: RefObject<HTMLElemen
           <p className="font-display text-2xl font-extrabold">{usdUp(amount)}</p>
         </div>
         {accountId
-          ? <Button size="lg" onClick={() => panel.current?.scrollIntoView({ behavior: "smooth", block: "center" })}>Review and buy</Button>
+          ? (
+            <Button size="lg" onClick={() => panel.current?.scrollIntoView({ behavior: "smooth", block: "center" })}>
+              Review and buy
+            </Button>
+          )
           : <SignInButton size="lg" label="Sign in to buy" />}
       </div>
     </div>
@@ -362,7 +466,11 @@ function Details({ title, children }: { title: string; children: React.ReactNode
     <details className="card group overflow-hidden">
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-5 font-semibold [&::-webkit-details-marker]:hidden">
         {title}
-        <ChevronDown size={18} className="shrink-0 text-muted transition-transform group-open:rotate-180" aria-hidden="true" />
+        <ChevronDown
+          size={18}
+          className="shrink-0 text-muted transition-transform group-open:rotate-180"
+          aria-hidden="true"
+        />
       </summary>
       <div className="border-t border-line px-5 pt-4 pb-5 break-words">{children}</div>
     </details>
@@ -408,14 +516,20 @@ function Receipt({ shown, exact, info, count = 1, total, copies, error, retry, c
   return (
     <div className="card flex flex-col gap-5 p-6">
       <div className="flex items-center justify-between gap-3">
-        <span className="inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm font-semibold" style={{ background: pal.soft, color: pal.ink }}>
-          <span className="size-2.5 rounded-full" style={{ background: pal.solid }} />{info.name}
+        <span
+          className="inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm font-semibold"
+          style={{ background: pal.soft, color: pal.ink }}
+        >
+          <span className="size-2.5 rounded-full" style={{ background: pal.solid }} />
+          {info.name}
         </span>
         {!exact && <span className="animate-pulse text-sm text-muted">Checking the price</span>}
       </div>
       <div>
         <p className="text-ink-soft">{lucky ? "You pay now" : "You pay"}</p>
-        <p className="font-display text-6xl leading-none font-extrabold tracking-[-0.03em]"><Money micro={total ?? shown.maxPrice * count} up /></p>
+        <p className="font-display text-6xl leading-none font-extrabold tracking-[-0.03em]">
+          <Money micro={total ?? shown.maxPrice * count} up />
+        </p>
         {differ
           ? (
             <div className="mt-2 flex flex-col gap-1">
@@ -427,7 +541,11 @@ function Receipt({ shown, exact, info, count = 1, total, copies, error, retry, c
             <p className="mt-2 text-[15px] text-ink-soft">
               {count > 1 && <span className="font-semibold text-ink">{count} cards. Each: </span>}
               {lucky
-                ? `${usd(shown.referencePrice)} + ${usdUp(shown.maxPrice - shown.referencePrice)} for a chance at ${capped ? `cashback, capped at ${usdDown(best.cashback)} right now` : `up to ${best.price === 0 ? "all of it" : usdDown(best.cashback)} back`}.`
+                ? `${usd(shown.referencePrice)} + ${usdUp(shown.maxPrice - shown.referencePrice)} for a chance at ${
+                  capped
+                    ? `cashback, capped at ${usdDown(best.cashback)} right now`
+                    : `up to ${best.price === 0 ? "all of it" : usdDown(best.cashback)} back`
+                }.`
                 : `${count > 1 ? "exactly" : "Exactly"} the price, no cashback.`}
             </p>
           )}
@@ -445,7 +563,8 @@ function Receipt({ shown, exact, info, count = 1, total, copies, error, retry, c
           {later
             ? (
               <p className="rounded-2xl bg-soft p-3 text-sm text-ink-soft">
-                The first card's chances{capped ? `, with ${usd(shown.luckyAmount)} playing` : ""}. Later cards may play less.
+                The first card's chances{capped ? `, with ${usd(shown.luckyAmount)} playing` : ""}. Later cards may play
+                less.
               </p>
             )
             : capped && (
@@ -460,7 +579,12 @@ function Receipt({ shown, exact, info, count = 1, total, copies, error, retry, c
 }
 
 /** A line as pricedLines gives it: its copies, and what the reserve did to them. */
-type Copies = { readonly line: { readonly keys: ReadonlyArray<string> }; readonly normal: boolean; readonly belowMin?: boolean; readonly plays: number | undefined }
+type Copies = {
+  readonly line: { readonly keys: ReadonlyArray<string> }
+  readonly normal: boolean
+  readonly belowMin?: boolean
+  readonly plays: number | undefined
+}
 
 /**
  * What the reserve does to a line's copies right now, in the same words on the card page and in the Cart: some bought
@@ -471,9 +595,20 @@ export function CopiesNote({ priced: { line, normal, belowMin, plays } }: { pric
   const many = line.keys.length > 1
   const min = dataOf(useProgram())?.minLuckyCheckout
   if (belowMin && min !== undefined) {
-    return <p className="text-sm text-warn">Lucky plays from {usd(min)} a checkout, so {many ? "these are" : "this is"} at the normal price. Add more Lucky cards to play.</p>
+    return (
+      <p className="text-sm text-warn">
+        Lucky plays from {usd(min)} a checkout, so {many ? "these are" : "this is"}{" "}
+        at the normal price. Add more Lucky cards to play.
+      </p>
+    )
   }
-  if (normal) return <p className="text-sm text-warn">Cashback Reserve used up: {many ? "some of these are" : "this is"} at the normal price.</p>
+  if (normal) {
+    return (
+      <p className="text-sm text-warn">
+        Cashback Reserve used up: {many ? "some of these are" : "this is"} at the normal price.
+      </p>
+    )
+  }
   if (plays === undefined) return null
   return (
     <p className="text-sm text-muted">
@@ -543,16 +678,22 @@ function BuyAction({ need, largest = need, label, onBuy, onAdd }: {
   if (account === undefined) return <span className="skeleton h-14 rounded-full" />
   const balance = Number(account?.balance ?? 0)
   // Before the first deposit there's no account, and so no limit in the way yet.
-  const { today, overPer, overDay, per, daily } = account ? spendingCheck(account, need, largest) : { today: 0, overPer: false, overDay: false, per: undefined, daily: undefined }
+  const { today, overPer, overDay, per, daily } = account
+    ? spendingCheck(account, need, largest)
+    : { today: 0, overPer: false, overDay: false, per: undefined, daily: undefined }
 
   if (balance < need) {
-    return <Button size="lg" variant="gold" onClick={() => onAdd(need - balance)}>Add {usdUp(need - balance)} to buy</Button>
+    return (
+      <Button size="lg" variant="gold" onClick={() => onAdd(need - balance)}>Add {usdUp(need - balance)} to buy</Button>
+    )
   }
   if ((overPer || overDay) && per && daily) {
     return (
       <div className="flex flex-col gap-3 rounded-2xl bg-warn-soft p-4 text-[15px] text-warn">
         {overPer && <p className="font-medium">Above your {usd(account!.per_purchase_limit)} per-purchase limit.</p>}
-        {overDay && <p className="font-medium">Over your {usd(account!.daily_limit)} daily limit ({usd(today)} used today).</p>}
+        {overDay && (
+          <p className="font-medium">Over your {usd(account!.daily_limit)} daily limit ({usd(today)} used today).</p>
+        )}
         <Button
           size="lg"
           loading={raising}
@@ -565,7 +706,10 @@ function BuyAction({ need, largest = need, label, onBuy, onAdd }: {
           Raise to {[overPer && `${usd(per)} a purchase`, overDay && `${usd(daily)} a day`].filter(Boolean).join(", ")}
         </Button>
         <p className="text-sm">
-          Or <Link href="/settings#limits" className="font-semibold underline underline-offset-4">set your own limits</Link>.
+          Or{" "}
+          <Link href="/settings#limits" className="font-semibold underline underline-offset-4">
+            set your own limits
+          </Link>.
         </p>
       </div>
     )
@@ -609,4 +753,3 @@ function Buying({ mode, name, value, count = 1 }: { mode: Mode; name: string; va
     </motion.div>
   )
 }
-

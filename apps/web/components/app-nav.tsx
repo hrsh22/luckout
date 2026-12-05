@@ -17,7 +17,19 @@ import { ACTIVE_PHASES, arriving, dataOf, useIsAdmin, useTransfers } from "@/lib
 import { usd } from "@/lib/format"
 import type { Transfer, TransferPhase } from "@luckout/api"
 import { useExportWallet } from "@privy-io/react-auth/solana"
-import { ChevronDown, Copy, KeyRound, LoaderCircle, LogOut, MonitorSmartphone, RotateCw, Settings, ShieldCheck, ShoppingCart, Wallet } from "lucide-react"
+import {
+  ChevronDown,
+  Copy,
+  KeyRound,
+  LoaderCircle,
+  LogOut,
+  MonitorSmartphone,
+  RotateCw,
+  Settings,
+  ShieldCheck,
+  ShoppingCart,
+  Wallet
+} from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
@@ -40,35 +52,37 @@ export function AppNav() {
           <ActivityToasts />
           <CartButton />
           {accountId
-        ? (
-          <>
-            {account === undefined && accountError
-              ? (
-                <button
-                  type="button"
-                  title={`Couldn't read your balance. ${accountError}`}
-                  aria-label="Couldn't read your balance. Try again"
-                  onClick={() => refresh().catch(() => {})}
-                  className="flex h-10 items-center gap-2 rounded-full bg-bad-soft px-4 text-sm font-semibold text-bad"
-                >
-                  <RotateCw size={16} aria-hidden="true" />Retry
-                </button>
-              )
-              : (
-                <Link
-                  href="/wallet"
-                  title="Your Luckout balance"
-                  className="relative flex h-10 items-center gap-2 rounded-full bg-gold-soft px-4 text-sm font-semibold text-gold-ink transition-colors hover:bg-gold/40"
-                >
-                  <Wallet size={16} aria-hidden="true" />
-                  {account === undefined ? <span className="skeleton h-4 w-12 rounded-full" /> : <Money micro={account?.balance ?? 0} down />}
-                  <Arriving />
-                </Link>
-              )}
-            <AccountMenu id={accountId} />
-          </>
-        )
-        : ready && <SignInButton size="sm" />}
+            ? (
+              <>
+                {account === undefined && accountError
+                  ? (
+                    <button
+                      type="button"
+                      title={`Couldn't read your balance. ${accountError}`}
+                      aria-label="Couldn't read your balance. Try again"
+                      onClick={() => refresh().catch(() => {})}
+                      className="flex h-10 items-center gap-2 rounded-full bg-bad-soft px-4 text-sm font-semibold text-bad"
+                    >
+                      <RotateCw size={16} aria-hidden="true" />Retry
+                    </button>
+                  )
+                  : (
+                    <Link
+                      href="/wallet"
+                      title="Your Luckout balance"
+                      className="relative flex h-10 items-center gap-2 rounded-full bg-gold-soft px-4 text-sm font-semibold text-gold-ink transition-colors hover:bg-gold/40"
+                    >
+                      <Wallet size={16} aria-hidden="true" />
+                      {account === undefined
+                        ? <span className="skeleton h-4 w-12 rounded-full" />
+                        : <Money micro={account?.balance ?? 0} down />}
+                      <Arriving />
+                    </Link>
+                  )}
+                <AccountMenu id={accountId} />
+              </>
+            )
+            : ready && <SignInButton size="sm" />}
         </>
       }
     />
@@ -161,14 +175,20 @@ function AccountMenu({ id }: { id: string }) {
                   <p className="text-sm text-muted">Solana {cluster}</p>
                 </div>
               </div>
-              <Menu.Item className={item} onClick={() => navigator.clipboard.writeText(id).then(() => toast.success("Address copied"))}>
+              <Menu.Item
+                className={item}
+                onClick={() => navigator.clipboard.writeText(id).then(() => toast.success("Address copied"))}
+              >
                 <Copy size={18} className="text-muted" />Copy address
               </Menu.Item>
               <Menu.Item className={item} onClick={() => router.push("/settings")}>
                 <Settings size={18} className="text-muted" />Settings
               </Menu.Item>
               {/* The wallet is theirs (ADR-0015): Privy shows the key in its own window, which this page can't read. */}
-              <Menu.Item className={item} onClick={() => void exportWallet({ address: id }).catch((e: unknown) => toast.error(errorMessage(e)))}>
+              <Menu.Item
+                className={item}
+                onClick={() => void exportWallet({ address: id }).catch((e: unknown) => toast.error(errorMessage(e)))}
+              >
                 <KeyRound size={18} className="text-muted" />Export your key
               </Menu.Item>
               {isAdmin && (
@@ -205,19 +225,24 @@ function SignOutEverywhere({ open, onOpenChange }: { open: boolean; onOpenChange
       description="Including this one. Your balance and purchases stay."
     >
       <div className="flex flex-col gap-2">
-        <Button size="lg" variant="danger" loading={busy} onClick={async () => {
-          setBusy(true)
-          try {
-            await api((c) => c.session.signOutEverywhere(), token)
-            toast.success("Signed out everywhere")
-            onOpenChange(false)
-            await signOut()
-            router.push("/shop")
-          } catch (e) {
-            toast.error(errorMessage(e))
-          }
-          setBusy(false)
-        }}>
+        <Button
+          size="lg"
+          variant="danger"
+          loading={busy}
+          onClick={async () => {
+            setBusy(true)
+            try {
+              await api((c) => c.session.signOutEverywhere(), token)
+              toast.success("Signed out everywhere")
+              onOpenChange(false)
+              await signOut()
+              router.push("/shop")
+            } catch (e) {
+              toast.error(errorMessage(e))
+            }
+            setBusy(false)
+          }}
+        >
           Sign out everywhere
         </Button>
         <Button size="lg" variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
@@ -231,8 +256,14 @@ const landed = (t: Transfer, toWallet: () => void) => {
   const amount = usd(t.usdc)
   const look = { id: t.depositAddress, action: { label: "Wallet", onClick: toWallet } }
   // Delivered to their Deposit Address, from where the server moves it into the Balance within a couple of minutes.
-  if (t.phase === "done") toast.success(`Your ${amount} top-up arrived`, { id: t.depositAddress, description: "In your balance in a minute or two." })
-  else if (t.phase === "refunded") toast.error(`Your ${amount} top-up didn't go through`, { ...look, description: "Refunded to your refund address." })
+  if (t.phase === "done") {
+    toast.success(`Your ${amount} top-up arrived`, {
+      id: t.depositAddress,
+      description: "In your balance in a minute or two."
+    })
+  } else if (t.phase === "refunded") {
+    toast.error(`Your ${amount} top-up didn't go through`, { ...look, description: "Refunded to your refund address." })
+  }
 }
 
 /** "+$2.50" while a top-up is on its way into the balance, so it never looks like it vanished. */
@@ -250,7 +281,9 @@ function Arriving() {
     const before = phases.current
     phases.current = new Map(list.map((t) => [t.depositAddress, t.phase]))
     // Only what changed while we watched: nothing is announced on page load.
-    const ended = before ? list.filter((t) => ACTIVE_PHASES.has(before.get(t.depositAddress)!) && !ACTIVE_PHASES.has(t.phase)) : []
+    const ended = before
+      ? list.filter((t) => ACTIVE_PHASES.has(before.get(t.depositAddress)!) && !ACTIVE_PHASES.has(t.phase))
+      : []
     if (ended.length === 0) return
     void refresh().catch(() => {})
     for (const t of ended) landed(t, () => router.push("/wallet"))
@@ -258,7 +291,10 @@ function Arriving() {
   if (coming.length === 0) return null
   const total = coming.reduce((sum, t) => sum + t.usdc, 0)
   return (
-    <span className="font-medium opacity-70" title={`${coming.length === 1 ? "A top-up is" : `${coming.length} top-ups are`} on its way into your balance`}>
+    <span
+      className="font-medium opacity-70"
+      title={`${coming.length === 1 ? "A top-up is" : `${coming.length} top-ups are`} on its way into your balance`}
+    >
       +<Money micro={total} />
     </span>
   )

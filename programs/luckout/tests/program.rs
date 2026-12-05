@@ -6,17 +6,21 @@
 
 use anchor_lang::{
     prelude::{Clock, Pubkey},
-    solana_program::{instruction::{AccountMeta, Instruction}, system_program},
-    AccountDeserialize, AccountSerialize, AnchorDeserialize, AnchorSerialize, Discriminator, InstructionData, ToAccountMetas,
+    solana_program::{
+        instruction::{AccountMeta, Instruction},
+        system_program,
+    },
+    AccountDeserialize, AccountSerialize, AnchorDeserialize, AnchorSerialize, Discriminator, InstructionData,
+    ToAccountMetas,
 };
 use anchor_spl::token::TokenAccount;
 use curve25519_dalek::{constants::RISTRETTO_BASEPOINT_POINT as G, ristretto::CompressedRistretto, scalar::Scalar};
 use litesvm::LiteSVM;
 use luckout::{error::LuckoutError, game::Quote, state::*, CardOrder, QuoteItem};
 use solana_account::Account;
-use solana_sha256_hasher::hashv;
 use solana_keypair::Keypair;
 use solana_message::{Message, VersionedMessage};
+use solana_sha256_hasher::hashv;
 use solana_signer::Signer;
 use solana_transaction::versioned::VersionedTransaction;
 
@@ -119,7 +123,10 @@ impl Env {
             let data = base64_decode(a["data"][0].as_str().unwrap());
             let owner = a["owner"].as_str().unwrap().parse().unwrap();
             let lamports = a["lamports"].as_u64().unwrap();
-            (v["pubkey"].as_str().unwrap().parse().unwrap(), Account { lamports, data, owner, executable: false, rent_epoch: 0 })
+            (
+                v["pubkey"].as_str().unwrap().parse().unwrap(),
+                Account { lamports, data, owner, executable: false, rent_epoch: 0 },
+            )
         };
         // The queue as on mainnet, emptied of whatever it held when copied.
         let (queue, mut q) = account(include_str!("fixtures/magicblock_queue.json"));
@@ -139,17 +146,40 @@ impl Env {
         }
 
         // LiteSVM deploys with no upgrade authority: make the owner the program's upgrade authority.
-        let programdata = Pubkey::find_program_address(&[luckout::ID.as_ref()], &anchor_lang::solana_program::bpf_loader_upgradeable::ID).0;
+        let programdata = Pubkey::find_program_address(
+            &[luckout::ID.as_ref()],
+            &anchor_lang::solana_program::bpf_loader_upgradeable::ID,
+        )
+        .0;
         let mut pd = svm.get_account(&programdata).unwrap();
         pd.data[12] = 1;
         pd.data[13..45].copy_from_slice(owner.pubkey().as_ref());
         svm.set_account(programdata, pd).unwrap();
 
         let mint = Pubkey::new_unique();
-        svm.set_account(mint, Account { lamports: 1_461_600, data: mint_data(&owner.pubkey()), owner: TOKEN, executable: false, rent_epoch: 0 })
-            .unwrap();
+        svm.set_account(
+            mint,
+            Account {
+                lamports: 1_461_600,
+                data: mint_data(&owner.pubkey()),
+                owner: TOKEN,
+                executable: false,
+                rent_epoch: 0,
+            },
+        )
+        .unwrap();
         let pay_key = Keypair::new();
-        let mut env = Env { svm, owner, operator, fee_payer, mint, pay_wallet: Pubkey::default(), pay_key, owner_usdc: Pubkey::default(), vrf_key };
+        let mut env = Env {
+            svm,
+            owner,
+            operator,
+            fee_payer,
+            mint,
+            pay_wallet: Pubkey::default(),
+            pay_key,
+            owner_usdc: Pubkey::default(),
+            vrf_key,
+        };
         env.pay_wallet = env.token_account(&env.pay_key.pubkey(), 0);
         env.owner_usdc = env.token_account(&env.owner.pubkey(), 10_000 * USDC);
 
@@ -178,7 +208,16 @@ impl Env {
     fn token_account(&mut self, owner: &Pubkey, amount: u64) -> Pubkey {
         let k = Pubkey::new_unique();
         self.svm
-            .set_account(k, Account { lamports: 2_039_280, data: token_data(&self.mint, owner, amount), owner: TOKEN, executable: false, rent_epoch: 0 })
+            .set_account(
+                k,
+                Account {
+                    lamports: 2_039_280,
+                    data: token_data(&self.mint, owner, amount),
+                    owner: TOKEN,
+                    executable: false,
+                    rent_epoch: 0,
+                },
+            )
             .unwrap();
         k
     }
@@ -363,7 +402,10 @@ impl Env {
     }
 
     fn randomness(&self, checkout: &Pubkey, round: u8) -> Option<Randomness> {
-        self.svm.get_account(&randomness(checkout, round)).filter(|a| !a.data.is_empty()).map(|a| Randomness::try_deserialize(&mut &a.data[..]).unwrap())
+        self.svm
+            .get_account(&randomness(checkout, round))
+            .filter(|a| !a.data.is_empty())
+            .map(|a| Randomness::try_deserialize(&mut &a.data[..]).unwrap())
     }
 
     /// MagicBlock's oracle answering the request for a Checkout's round, as theirs does: one `provide_randomness` to their
@@ -391,7 +433,11 @@ impl Env {
         };
         // An answer comes in a later slot than its request.
         self.warp(0);
-        let limit = Instruction { program_id: COMPUTE_BUDGET, accounts: vec![], data: [&[2u8][..], &300_000u32.to_le_bytes()].concat() };
+        let limit = Instruction {
+            program_id: COMPUTE_BUDGET,
+            accounts: vec![],
+            data: [&[2u8][..], &300_000u32.to_le_bytes()].concat(),
+        };
         (self.send_unchecked(&[limit, ix], ORACLE), output)
     }
 
@@ -399,7 +445,10 @@ impl Env {
     /// test that signs as MagicBlock's program would.
     fn send_unchecked(&mut self, ixs: &[Instruction], payer: Pubkey) -> Sent {
         let msg = Message::new_with_blockhash(ixs, Some(&payer), &self.svm.latest_blockhash());
-        let tx = VersionedTransaction { signatures: vec![Default::default(); msg.header.num_required_signatures as usize], message: VersionedMessage::Legacy(msg) };
+        let tx = VersionedTransaction {
+            signatures: vec![Default::default(); msg.header.num_required_signatures as usize],
+            message: VersionedMessage::Legacy(msg),
+        };
         self.svm = std::mem::take(&mut self.svm).with_sigverify(false);
         let res = self.svm.send_transaction(tx);
         self.svm = std::mem::take(&mut self.svm).with_sigverify(true);
@@ -558,7 +607,8 @@ impl Env {
     fn owner_ix(&self, signer: &Pubkey, data: Vec<u8>) -> Instruction {
         Instruction {
             program_id: luckout::ID,
-            accounts: luckout::accounts::OwnerOnly { owner: *signer, config: pda(&[CONFIG_SEED]) }.to_account_metas(None),
+            accounts: luckout::accounts::OwnerOnly { owner: *signer, config: pda(&[CONFIG_SEED]) }
+                .to_account_metas(None),
             data,
         }
     }
@@ -620,18 +670,25 @@ fn randomness(checkout: &Pubkey, round: u8) -> Pubkey {
 fn prove(sk: Scalar, input: &[u8; 32]) -> [[u8; 32]; 4] {
     let sha = |parts: &[&[u8]]| hashv(parts).to_bytes();
     let h = (0u16..512)
-        .find_map(|i| CompressedRistretto(sha(&[b"VRF-Ephem-v2-HashToRistretto", &i.to_le_bytes(), input])).decompress())
+        .find_map(|i| {
+            CompressedRistretto(sha(&[b"VRF-Ephem-v2-HashToRistretto", &i.to_le_bytes(), input])).decompress()
+        })
         .unwrap();
     let (output, pk) = ((sk * h).compress(), (sk * G).compress());
     let k = Scalar::from_bytes_mod_order(sha(&[b"test nonce", sk.as_bytes(), input]));
     let (base, hash) = ((k * G).compress(), (k * h).compress());
-    let challenge = sha(&[b"VRF-Ephem-Challenge", output.as_bytes(), base.as_bytes(), hash.as_bytes(), pk.as_bytes(), input]);
+    let challenge =
+        sha(&[b"VRF-Ephem-Challenge", output.as_bytes(), base.as_bytes(), hash.as_bytes(), pk.as_bytes(), input]);
     let c = Scalar::from_bytes_mod_order(sha(&[b"VRF-Ephem-HashToScalar", &challenge]));
     [output.to_bytes(), base.to_bytes(), hash.to_bytes(), (k + c * sk).to_bytes()]
 }
 
 fn budget() -> Instruction {
-    Instruction { program_id: COMPUTE_BUDGET, accounts: vec![], data: [&[2u8][..], &1_400_000u32.to_le_bytes()].concat() }
+    Instruction {
+        program_id: COMPUTE_BUDGET,
+        accounts: vec![],
+        data: [&[2u8][..], &1_400_000u32.to_le_bytes()].concat(),
+    }
 }
 
 fn base64_decode(s: &str) -> Vec<u8> {
@@ -725,8 +782,12 @@ fn a_full_cart_is_admitted_card_by_card_settled_and_drawn() {
     e.deposit(&alice, 500 * USDC);
     let limits = Instruction {
         program_id: luckout::ID,
-        accounts: luckout::accounts::CustomerSetting { wallet: alice.wallet(), config: pda(&[CONFIG_SEED]), customer: alice.account() }
-            .to_account_metas(None),
+        accounts: luckout::accounts::CustomerSetting {
+            wallet: alice.wallet(),
+            config: pda(&[CONFIG_SEED]),
+            customer: alice.account(),
+        }
+        .to_account_metas(None),
         data: luckout::instruction::SetLimits { per_purchase: u64::MAX, daily: u64::MAX }.data(),
     };
     let kp = alice.kp.insecure_clone();
@@ -754,7 +815,10 @@ fn a_full_cart_is_admitted_card_by_card_settled_and_drawn() {
     // One request to MagicBlock, its id kept in the round's Randomness account, which our fee payer paid for.
     let r = e.randomness(&alice.checkout(0), 0).expect("the round's Randomness account");
     assert_eq!((r.filled, r.payer), (false, e.fee_payer.pubkey()));
-    assert_eq!(luckout::queued_in(&e.svm.get_account(&luckout::VRF_QUEUE).unwrap().data, &randomness(&alice.checkout(0), 0)), Some(r.input));
+    assert_eq!(
+        luckout::queued_in(&e.svm.get_account(&luckout::VRF_QUEUE).unwrap().data, &randomness(&alice.checkout(0), 0)),
+        Some(r.input)
+    );
     assert!(settled.logs.iter().any(|l| l == "Program log: Idx: 16"), "MagicBlock's program queued it");
     e.assert_conserved(&[&alice]);
 
@@ -766,7 +830,10 @@ fn a_full_cart_is_admitted_card_by_card_settled_and_drawn() {
     let answered = ok(answered);
     let value = e.randomness(&alice.checkout(0), 0).unwrap().value;
     assert_eq!(value, hashv(&[&output]).to_bytes(), "the stored value is sha256 of the VRF output");
-    assert_eq!(luckout::queued_in(&e.svm.get_account(&luckout::VRF_QUEUE).unwrap().data, &randomness(&alice.checkout(0), 0)), None);
+    assert_eq!(
+        luckout::queued_in(&e.svm.get_account(&luckout::VRF_QUEUE).unwrap().data, &randomness(&alice.checkout(0), 0)),
+        None
+    );
     let finished = ok(e.finish(&alice, 0, 0));
     assert!(e.closed(&alice, 0), "the Checkout closed");
     assert!(e.randomness(&alice.checkout(0), 0).is_none(), "and so did the Randomness account");
@@ -780,7 +847,13 @@ fn a_full_cart_is_admitted_card_by_card_settled_and_drawn() {
     let expected: u64 = (0..13u8)
         .map(|i| {
             let roll = luckout::game::roll_from_random(&luckout::game::card_random(&value, i));
-            7_200_000 - luckout::game::final_price(6 * USDC, 6 * USDC, 7_200_000, luckout::game::final_bps_for_roll(classic, roll))
+            7_200_000
+                - luckout::game::final_price(
+                    6 * USDC,
+                    6 * USDC,
+                    7_200_000,
+                    luckout::game::final_bps_for_roll(classic, roll),
+                )
         })
         .sum();
     assert_eq!(e.customer(&alice).cashback_received, expected);
@@ -817,7 +890,10 @@ fn a_checkout_number_is_used_once_even_after_its_account_closed() {
     // A retry while it's open: its address is taken.
     assert!(e.admit(&alice, 0, vec![card(5 * USDC, Mode::Normal)]).is_err());
     ok(e.settle(&alice, 0, vec![0], vec![]));
-    assert!(e.svm.get_account(&alice.checkout(0)).map_or(true, |a| a.data.is_empty()), "a Normal Checkout closes at settle");
+    assert!(
+        e.svm.get_account(&alice.checkout(0)).map_or(true, |a| a.data.is_empty()),
+        "a Normal Checkout closes at settle"
+    );
     // A retry after it closed: the address is free, but the number is spent.
     assert_fails(e.admit(&alice, 0, vec![card(5 * USDC, Mode::Normal)]), LuckoutError::WrongCheckoutNumber);
     assert_eq!(e.customer(&alice).balance, 45 * USDC);
@@ -835,7 +911,14 @@ fn admission_checks_price_limits_balance_pause_and_the_operator() {
         LuckoutError::PriceChanged,
     );
     assert_fails(e.admit(&alice, 0, vec![card(250 * USDC, Mode::Normal)]), LuckoutError::OverPerPurchaseLimit);
-    assert_fails(e.admit(&alice, 0, vec![card(100 * USDC, Mode::Normal), card(200 * USDC, Mode::Normal), card(100 * USDC, Mode::Normal)]), LuckoutError::InsufficientBalance);
+    assert_fails(
+        e.admit(
+            &alice,
+            0,
+            vec![card(100 * USDC, Mode::Normal), card(200 * USDC, Mode::Normal), card(100 * USDC, Mode::Normal)],
+        ),
+        LuckoutError::InsufficientBalance,
+    );
     // Any Lucky card can be bought (0.5 USDC is the smallest card) until the owner sets a higher floor.
     assert_eq!(e.config().min_lucky_checkout, 500_000);
     let owner = e.owner.insecure_clone();
@@ -930,7 +1013,8 @@ fn only_magicblocks_program_answers_with_a_proof_that_checks_and_only_once() {
     let stranger = Keypair::new();
     let store = |signer: Pubkey| Instruction {
         program_id: luckout::ID,
-        accounts: luckout::accounts::StoreRandomness { vrf_identity: signer, randomness: randomness(&checkout, 0) }.to_account_metas(None),
+        accounts: luckout::accounts::StoreRandomness { vrf_identity: signer, randomness: randomness(&checkout, 0) }
+            .to_account_metas(None),
         data: luckout::instruction::StoreRandomness { randomness: [9; 32] }.data(),
     };
     assert_fails(e.send(&[store(stranger.pubkey())], &[&stranger]), LuckoutError::NotVrf);
@@ -961,7 +1045,11 @@ fn an_answer_lands_whatever_changed_since_the_request() {
     e.fund_reserve(1_000 * USDC);
     let alice = e.shopper(Mode::Normal);
     e.deposit(&alice, 100 * USDC);
-    ok(e.admit(&alice, 0, vec![card(10 * USDC, Mode::Lucky(1)), card(10 * USDC, Mode::Lucky(0)), card(10 * USDC, Mode::Normal)]));
+    ok(e.admit(
+        &alice,
+        0,
+        vec![card(10 * USDC, Mode::Lucky(1)), card(10 * USDC, Mode::Lucky(0)), card(10 * USDC, Mode::Normal)],
+    ));
     ok(e.settle(&alice, 0, vec![0], vec![]));
     // Before MagicBlock answers: the program is paused, another card is delivered (a new round), one fails, a day goes
     // by, and the owner changes the operator and the Cashback Cap.
@@ -969,8 +1057,10 @@ fn an_answer_lands_whatever_changed_since_the_request() {
     ok(e.settle(&alice, 0, vec![1], vec![2]));
     e.warp(luckout::DAY);
     let owner = e.owner.insecure_clone();
-    let cap = e.owner_ix(&owner.pubkey(), luckout::instruction::SetCashbackCap { fixed: Some(USDC), reserve_bps: 100 }.data());
-    let operator = e.owner_ix(&owner.pubkey(), luckout::instruction::SetOperator { operator: Pubkey::new_unique() }.data());
+    let cap = e
+        .owner_ix(&owner.pubkey(), luckout::instruction::SetCashbackCap { fixed: Some(USDC), reserve_bps: 100 }.data());
+    let operator =
+        e.owner_ix(&owner.pubkey(), luckout::instruction::SetOperator { operator: Pubkey::new_unique() }.data());
     ok(e.send(&[cap, operator], &[&owner]));
     // Both answers land, in either order, and both rounds finish.
     e.answer(&alice.checkout(0), 1);
@@ -1006,7 +1096,10 @@ fn a_request_is_made_again_only_once_magicblock_can_no_longer_answer_it() {
     assert_eq!((co.rounds, co.cards[0].round), (2, 1));
     assert!(e.randomness(&checkout, 0).is_none());
     let spent = fee_payer_before - e.svm.get_account(&e.fee_payer.pubkey()).unwrap().lamports;
-    assert!(spent < 600_000, "a new request costs MagicBlock's fee and the fee: the old account's rent paid for the new one ({spent})");
+    assert!(
+        spent < 600_000,
+        "a new request costs MagicBlock's fee and the fee: the old account's rent paid for the new one ({spent})"
+    );
     assert_code(e.answer_with(&checkout, 0, false).0, REQUEST_NOT_FOUND);
     // Once the new one is answered, it can't be replaced, only finished.
     e.answer(&checkout, 1);
@@ -1112,7 +1205,10 @@ fn an_advance_is_the_operators_to_the_pay_wallet_and_never_more_than_the_pending
     assert_fails(e.advance(&alice, 0, 5 * USDC + 1), LuckoutError::BadAdvance);
     ok(e.advance(&alice, 0, 5 * USDC));
     let co = e.checkout(&alice, 0);
-    assert_eq!((co.advanced, co.layout, e.config().advanced, e.config().repaid_today), (30 * USDC, LAYOUT, 30 * USDC, 30 * USDC));
+    assert_eq!(
+        (co.advanced, co.layout, e.config().advanced, e.config().repaid_today),
+        (30 * USDC, LAYOUT, 30 * USDC, 30 * USDC)
+    );
     e.assert_conserved(&[&alice]);
 
     // A delivered card takes its price from the advance, and the room shrinks with the Pending cards.
@@ -1136,7 +1232,10 @@ fn advances_share_the_daily_repay_cap_with_settle_and_are_refused_past_it() {
     assert_fails(e.advance(&alice, 0, 1), LuckoutError::OverRepayCap);
     // Settle past the cap still goes through: what the advance didn't cover waits as Proceeds.
     ok(e.settle(&alice, 0, vec![0, 1], vec![]));
-    assert_eq!((e.tokens(&e.pay_wallet), e.config().proceeds, e.config().repaid_today), (25 * USDC, 5 * USDC, 25 * USDC));
+    assert_eq!(
+        (e.tokens(&e.pay_wallet), e.config().proceeds, e.config().repaid_today),
+        (25 * USDC, 5 * USDC, 25 * USDC)
+    );
     e.assert_conserved(&[&alice]);
     // A new day, new room.
     ok(e.admit(&alice, 2, vec![card(10 * USDC, Mode::Normal)]));
@@ -1204,7 +1303,11 @@ fn advanced_money_of_failed_cards_is_owed_as_a_pending_refund_and_paid_in_part_o
     let alice = e.shopper(Mode::Normal);
     e.deposit(&alice, 100 * USDC);
     // Normal, Lucky (Classic: 12 debited), Normal; the whole invoice advanced.
-    ok(e.admit(&alice, 0, vec![card(10 * USDC, Mode::Normal), card(10 * USDC, Mode::Lucky(1)), card(10 * USDC, Mode::Normal)]));
+    ok(e.admit(
+        &alice,
+        0,
+        vec![card(10 * USDC, Mode::Normal), card(10 * USDC, Mode::Lucky(1)), card(10 * USDC, Mode::Normal)],
+    ));
     assert!(e.config().locked_reserve > 0);
     ok(e.advance(&alice, 0, 30 * USDC));
     e.assert_conserved(&[&alice]);
@@ -1389,50 +1492,63 @@ fn accounts_written_by_layout_1_load_and_work_and_an_advance_marks_its_checkout_
     ok(e.admit(&alice, 0, vec![card(10 * USDC, Mode::Normal), card(10 * USDC, Mode::Normal)]));
     // The upgrade finds a Config, a Customer and an open Checkout that layout 1 wrote.
     let c = e.config();
-    e.rewrite(&pda(&[CONFIG_SEED]), Config::DISCRIMINATOR, ConfigV1 {
-        layout: 1,
-        bump: c.bump,
-        vault_authority_bump: c.vault_authority_bump,
-        owner: c.owner,
-        pending_owner: c.pending_owner,
-        operator: c.operator,
-        usdc_mint: c.usdc_mint,
-        vault: c.vault,
-        pay_wallet: c.pay_wallet,
-        paused: c.paused,
-        cashback_cap: c.cashback_cap,
-        min_lucky_checkout: c.min_lucky_checkout,
-        free_reserve: c.free_reserve,
-        locked_reserve: c.locked_reserve,
-        proceeds: c.proceeds,
-        repay_daily_cap: c.repay_daily_cap,
-        repay_day: c.repay_day,
-        repaid_today: c.repaid_today,
-        lucky_settled: c.lucky_settled,
-        lucky_amount_total: c.lucky_amount_total,
-        lucky_paid_total: c.lucky_paid_total,
-        guardian: c.guardian,
-        spare: [0; 32],
-        versions: c.versions.clone(),
-    }, c);
+    e.rewrite(
+        &pda(&[CONFIG_SEED]),
+        Config::DISCRIMINATOR,
+        ConfigV1 {
+            layout: 1,
+            bump: c.bump,
+            vault_authority_bump: c.vault_authority_bump,
+            owner: c.owner,
+            pending_owner: c.pending_owner,
+            operator: c.operator,
+            usdc_mint: c.usdc_mint,
+            vault: c.vault,
+            pay_wallet: c.pay_wallet,
+            paused: c.paused,
+            cashback_cap: c.cashback_cap,
+            min_lucky_checkout: c.min_lucky_checkout,
+            free_reserve: c.free_reserve,
+            locked_reserve: c.locked_reserve,
+            proceeds: c.proceeds,
+            repay_daily_cap: c.repay_daily_cap,
+            repay_day: c.repay_day,
+            repaid_today: c.repaid_today,
+            lucky_settled: c.lucky_settled,
+            lucky_amount_total: c.lucky_amount_total,
+            lucky_paid_total: c.lucky_paid_total,
+            guardian: c.guardian,
+            spare: [0; 32],
+            versions: c.versions.clone(),
+        },
+        c,
+    );
     let mut a = e.svm.get_account(&alice.account()).unwrap();
     a.data[8] = 1;
     e.svm.set_account(alice.account(), a).unwrap();
     let co = e.checkout(&alice, 0);
-    e.rewrite(&alice.checkout(0), Checkout::DISCRIMINATOR, CheckoutV1 {
-        layout: 1,
-        bump: co.bump,
-        customer: co.customer,
-        number: co.number,
-        payer: co.payer,
-        created_at: co.created_at,
-        rounds: co.rounds,
-        requested_at: co.requested_at,
-        spare: [0; 16],
-        cards: co.cards.clone(),
-    }, co);
+    e.rewrite(
+        &alice.checkout(0),
+        Checkout::DISCRIMINATOR,
+        CheckoutV1 {
+            layout: 1,
+            bump: co.bump,
+            customer: co.customer,
+            number: co.number,
+            payer: co.payer,
+            created_at: co.created_at,
+            rounds: co.rounds,
+            requested_at: co.requested_at,
+            spare: [0; 16],
+            cards: co.cards.clone(),
+        },
+        co,
+    );
     let (c, co) = (e.config(), e.checkout(&alice, 0));
-    assert_eq!((c.layout, c.advanced, c.refunds_pending, co.layout, co.advanced, co.refund_pending), (1, 0, 0, 1, 0, 0));
+    assert_eq!(
+        (c.layout, c.advanced, c.refunds_pending, co.layout, co.advanced, co.refund_pending),
+        (1, 0, 0, 1, 0, 0)
+    );
     e.assert_conserved(&[&alice]);
 
     // Everything works on them: a deposit, a new Checkout, an advance (which marks the old Checkout layout 2, so a
@@ -1529,7 +1645,11 @@ fn with_a_verifier_confirming_a_card_and_advancing_need_its_signature_and_failin
     let alice = e.shopper(Mode::Normal);
     e.deposit(&alice, 100 * USDC);
     let (v, stranger, op) = (Keypair::new(), Keypair::new(), e.operator.insecure_clone());
-    ok(e.admit(&alice, 0, vec![card(10 * USDC, Mode::Normal), card(10 * USDC, Mode::Normal), card(10 * USDC, Mode::Normal)]));
+    ok(e.admit(
+        &alice,
+        0,
+        vec![card(10 * USDC, Mode::Normal), card(10 * USDC, Mode::Normal), card(10 * USDC, Mode::Normal)],
+    ));
     e.set_verifier(Some(v.pubkey()));
     assert_eq!(e.verifier(), (true, v.pubkey()));
 
@@ -1548,12 +1668,18 @@ fn with_a_verifier_confirming_a_card_and_advancing_need_its_signature_and_failin
 
     // Confirming a card: the same.
     assert_fails(e.settle(&alice, 0, vec![0], vec![]), LuckoutError::NotVerified);
-    assert_fails(e.send(&[budget(), as_before(e.settle_ix(&alice, 0, vec![0], vec![1], false))], &[&op]), LuckoutError::NotVerified);
+    assert_fails(
+        e.send(&[budget(), as_before(e.settle_ix(&alice, 0, vec![0], vec![1], false))], &[&op]),
+        LuckoutError::NotVerified,
+    );
     let theirs = signed_by(e.settle_ix(&alice, 0, vec![0], vec![], false), &stranger.pubkey(), e.settled_as(&alice, 0));
     assert_fails(e.send(&[budget(), theirs], &[&op, &stranger]), LuckoutError::NotVerified);
     let elsewhere = signed_by(e.settle_ix(&alice, 0, vec![0], vec![], false), &v.pubkey(), Pubkey::new_unique());
     assert_fails(e.send(&[budget(), elsewhere], &[&op, &v]), LuckoutError::NotVerified);
-    ok(e.send(&[budget(), signed_by(e.settle_ix(&alice, 0, vec![0], vec![], false), &v.pubkey(), e.settled_as(&alice, 0))], &[&op, &v]));
+    ok(e.send(
+        &[budget(), signed_by(e.settle_ix(&alice, 0, vec![0], vec![], false), &v.pubkey(), e.settled_as(&alice, 0))],
+        &[&op, &v],
+    ));
     assert_eq!(e.tokens(&e.pay_wallet), 10 * USDC, "the advance and the rest of the card's price");
 
     // Failing a card repays nothing, so it needs no verifier; nor does a Reclaim.
@@ -1577,15 +1703,23 @@ fn a_verified_settle_or_advance_lands_only_on_the_state_the_verifier_checked_so_
     let alice = e.shopper(Mode::Normal);
     e.deposit(&alice, 100 * USDC);
     let (v, op) = (Keypair::new(), e.operator.insecure_clone());
-    ok(e.admit(&alice, 0, vec![card(10 * USDC, Mode::Normal), card(10 * USDC, Mode::Normal), card(10 * USDC, Mode::Normal)]));
+    ok(e.admit(
+        &alice,
+        0,
+        vec![card(10 * USDC, Mode::Normal), card(10 * USDC, Mode::Normal), card(10 * USDC, Mode::Normal)],
+    ));
     ok(e.admit(&alice, 1, vec![card(10 * USDC, Mode::Normal)]));
     e.set_verifier(Some(v.pubkey()));
 
     // Settles of two different cards, both checked against the Checkout with none delivered: only the first lands.
     let state = e.settled_as(&alice, 0);
-    let (first, second) = (e.settle_ix(&alice, 0, vec![0], vec![], false), e.settle_ix(&alice, 0, vec![1], vec![], false));
+    let (first, second) =
+        (e.settle_ix(&alice, 0, vec![0], vec![], false), e.settle_ix(&alice, 0, vec![1], vec![], false));
     ok(e.send(&[budget(), signed_by(first, &v.pubkey(), state)], &[&op, &v]));
-    assert_fails(e.send(&[budget(), signed_by(second.clone(), &v.pubkey(), state)], &[&op, &v]), LuckoutError::NotVerified);
+    assert_fails(
+        e.send(&[budget(), signed_by(second.clone(), &v.pubkey(), state)], &[&op, &v]),
+        LuckoutError::NotVerified,
+    );
     ok(e.send(&[budget(), signed_by(second, &v.pubkey(), e.settled_as(&alice, 0))], &[&op, &v]));
     // An advance, or a refund paid, changes it too.
     let state = e.settled_as(&alice, 0);
@@ -1596,7 +1730,10 @@ fn a_verified_settle_or_advance_lands_only_on_the_state_the_verifier_checked_so_
     // Advances signed together, even for different Checkouts: only the first lands.
     let next = e.next_advance();
     ok(e.send(&[signed_by(e.advance_ix(&alice, 0, USDC), &v.pubkey(), next)], &[&op, &v]));
-    assert_fails(e.send(&[signed_by(e.advance_ix(&alice, 1, USDC), &v.pubkey(), next)], &[&op, &v]), LuckoutError::NotVerified);
+    assert_fails(
+        e.send(&[signed_by(e.advance_ix(&alice, 1, USDC), &v.pubkey(), next)], &[&op, &v]),
+        LuckoutError::NotVerified,
+    );
     assert_eq!(e.config().verified_advances, 2);
     ok(e.send(&[signed_by(e.advance_ix(&alice, 1, USDC), &v.pubkey(), e.next_advance())], &[&op, &v]));
     // Without a verifier, advances aren't counted.
@@ -1640,7 +1777,8 @@ fn ownership_moves_only_when_the_new_owner_accepts() {
     let (owner, heir, stranger) = (e.owner.insecure_clone(), Keypair::new(), Keypair::new());
     let accept = |who: &Keypair| Instruction {
         program_id: luckout::ID,
-        accounts: luckout::accounts::AcceptOwner { new_owner: who.pubkey(), config: pda(&[CONFIG_SEED]) }.to_account_metas(None),
+        accounts: luckout::accounts::AcceptOwner { new_owner: who.pubkey(), config: pda(&[CONFIG_SEED]) }
+            .to_account_metas(None),
         data: luckout::instruction::AcceptOwner {}.data(),
     };
     let propose = |to| e.owner_ix(&owner.pubkey(), luckout::instruction::ProposeOwner { new_owner: to }.data());
@@ -1662,14 +1800,16 @@ fn the_guardian_can_only_pause() {
     let (owner, guardian, stranger) = (e.owner.insecure_clone(), Keypair::new(), Keypair::new());
     let pause = |who: &Keypair| Instruction {
         program_id: luckout::ID,
-        accounts: luckout::accounts::Pause { guardian: who.pubkey(), config: pda(&[CONFIG_SEED]) }.to_account_metas(None),
+        accounts: luckout::accounts::Pause { guardian: who.pubkey(), config: pda(&[CONFIG_SEED]) }
+            .to_account_metas(None),
         data: luckout::instruction::Pause {}.data(),
     };
     let set = |to| e.owner_ix(&owner.pubkey(), luckout::instruction::SetGuardian { guardian: to }.data());
     let (appoint, remove) = (set(Some(guardian.pubkey())), set(None));
     assert_eq!(e.config().guardian, Pubkey::default(), "none until the owner appoints one");
     assert_fails(e.send(&[pause(&guardian)], &[&guardian]), LuckoutError::NotGuardian);
-    let by_guardian = e.owner_ix(&guardian.pubkey(), luckout::instruction::SetGuardian { guardian: Some(guardian.pubkey()) }.data());
+    let by_guardian =
+        e.owner_ix(&guardian.pubkey(), luckout::instruction::SetGuardian { guardian: Some(guardian.pubkey()) }.data());
     assert_fails(e.send(&[by_guardian], &[&guardian]), LuckoutError::NotOwner);
     ok(e.send(&[appoint], &[&owner]));
     assert_fails(e.send(&[pause(&stranger)], &[&stranger]), LuckoutError::NotGuardian);
@@ -1713,7 +1853,10 @@ fn only_the_owner_moves_the_reserve_and_never_the_locked_part() {
     let theirs = e.token_account(&stranger.pubkey(), 0);
     assert_fails(e.send(&[ix(stranger.pubkey(), theirs, USDC)], &[&stranger]), LuckoutError::NotOwner);
     assert_fails(e.send(&[ix(owner.pubkey(), theirs, USDC)], &[&owner]), LuckoutError::WrongTokenAccount);
-    assert_fails(e.send(&[ix(owner.pubkey(), e.owner_usdc, 100 * USDC - locked + 1)], &[&owner]), LuckoutError::ExceedsFreeReserve);
+    assert_fails(
+        e.send(&[ix(owner.pubkey(), e.owner_usdc, 100 * USDC - locked + 1)], &[&owner]),
+        LuckoutError::ExceedsFreeReserve,
+    );
     ok(e.send(&[ix(owner.pubkey(), e.owner_usdc, 100 * USDC - locked)], &[&owner]));
     e.assert_conserved(&[&alice]);
 }
@@ -1739,8 +1882,13 @@ fn an_account_written_by_a_newer_build_is_refused() {
 fn quote_many_prices_a_full_cart_as_admit_would() {
     let mut e = Env::new();
     e.fund_reserve(1_000 * USDC);
-    let items: Vec<QuoteItem> =
-        (0..15).map(|i| QuoteItem { reference_price: (i + 1) * 10 * USDC, mode: Mode::Lucky((i % 3) as u32), lucky_amount: None }).collect();
+    let items: Vec<QuoteItem> = (0..15)
+        .map(|i| QuoteItem {
+            reference_price: (i + 1) * 10 * USDC,
+            mode: Mode::Lucky((i % 3) as u32),
+            lucky_amount: None,
+        })
+        .collect();
     let ix = Instruction {
         program_id: luckout::ID,
         accounts: luckout::accounts::ReadConfig { config: pda(&[CONFIG_SEED]) }.to_account_metas(None),

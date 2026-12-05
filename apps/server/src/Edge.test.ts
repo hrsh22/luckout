@@ -25,7 +25,9 @@ const AuthHandlers = HttpApiBuilder.group(Api, "auth", (handlers) =>
     privy: ({ payload }) =>
       payload.accessToken === "refused"
         ? Effect.fail(new Unauthorized({ message: "refused in this test" }))
-        : Effect.sync(() => (signedIn.push(payload.accessToken), new Session({ accountId: payload.accessToken, expiresAt: 0 })))
+        : Effect.sync(
+          () => (signedIn.push(payload.accessToken), new Session({ accountId: payload.accessToken, expiresAt: 0 }))
+        )
   }))
 const Routes = Layer.mergeAll(
   HttpApiBuilder.layer(Api).pipe(Layer.provide(AuthHandlers)),
@@ -42,14 +44,20 @@ const served = <A>(body: (url: string) => Promise<A>) => {
   const node = createServer()
   return Effect.runPromise(
     Effect.promise(() => body(`http://127.0.0.1:${(node.address() as AddressInfo).port}`)).pipe(
-      Effect.provide(HttpRouter.serve(Layer.mergeAll(Routes, edge(["https://luckout.test"])), { disableLogger: true, disableListenLog: true }).pipe(
-        Layer.provide(NodeHttpServer.layer(() => node, { port: 0, host: "127.0.0.1" }))
-      ))
+      Effect.provide(
+        HttpRouter.serve(Layer.mergeAll(Routes, edge(["https://luckout.test"])), {
+          disableLogger: true,
+          disableListenLog: true
+        }).pipe(
+          Layer.provide(NodeHttpServer.layer(() => node, { port: 0, host: "127.0.0.1" }))
+        )
+      )
     )
   )
 }
 
-const post = (url: string, body: string) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body })
+const post = (url: string, body: string) =>
+  fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body })
 /** Valid JSON of about `bytes` bytes: what is asked for, plus padding a handler would ignore. */
 const padded = (message: object, bytes: number) => JSON.stringify({ ...message, pad: "x".repeat(bytes) })
 
@@ -62,7 +70,11 @@ test("a request body over the limit never reaches a handler; one under it is ser
     // The biggest thing a customer sends is a signed delegate of at most 8,192 characters: far under the limit.
     assert.ok(JSON.stringify({ signedDelegate: "A".repeat(8192) }).length * 4 < limit)
     assert.equal((await post(`${url}/auth/privy`, padded(signIn, limit - 1024))).status, 200)
-    assert.deepEqual(await (await post(`${url}/mcp`, padded(ping, limit - 1024))).json(), { jsonrpc: "2.0", id: 1, result: {} })
+    assert.deepEqual(await (await post(`${url}/mcp`, padded(ping, limit - 1024))).json(), {
+      jsonrpc: "2.0",
+      id: 1,
+      result: {}
+    })
     assert.deepEqual(signedIn, ["alice"])
 
     // The same messages padded past the limit: well-formed, so only their size can refuse them.

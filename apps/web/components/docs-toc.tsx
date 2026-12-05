@@ -12,7 +12,8 @@ export function OnThisPage() {
     const headings = [...document.querySelectorAll<HTMLHeadingElement>(".doc-sheet h2[id]")]
     setItems(headings.map((h) => ({ id: h.id, text: h.textContent ?? "" })))
     // The last section whose heading has reached the top, under the header.
-    const onScroll = () => setActive(headings.filter((h) => h.getBoundingClientRect().top < 160).at(-1)?.id ?? headings[0]?.id)
+    const onScroll = () =>
+      setActive(headings.filter((h) => h.getBoundingClientRect().top < 160).at(-1)?.id ?? headings[0]?.id)
     onScroll()
     window.addEventListener("scroll", onScroll, { passive: true })
     return () => window.removeEventListener("scroll", onScroll)

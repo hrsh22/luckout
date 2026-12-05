@@ -46,18 +46,19 @@ agent_instructions: "... Each entry is a separate sub-account and a purchase deb
 
 How each surface behaves:
 
-| Surface | Sees USD sub-account? | Evidence |
-|---|---|---|
-| REST `GET /v2/accounts/balance` | **No**, primary only | `{"balance":0,"currency":"BTC"}`. Same result with `?currency=USD` and `?balance_currency=USD`. No `/accounts`, `/accounts/balances`, `/account`, `/user` routes (all 404). |
-| REST `POST /v2/invoices` `payment_method:"balance"` | **No**, always debits primary | Bodies with `"balance_currency":"USD"`, `"currency":"USD"`, `"payment_currency":"USD"`, `"balance":"USD"` or `"wallet":"USD"` (test product, `auto_pay:false`) all came back as `"payment":{"method":"balance","currency":"BTC","price":13833,...}`. |
-| MCP `get-balances` | **Yes**, per sub-account | above |
-| MCP `buy-products` | **Yes** | Schema: `balance_currency`: *"Which currency sub-account to debit when payment_method is "balance". One of: EUR, USD, BTC. If omitted, uses the user's primary currency. ... multi-balance payments (combining multiple sub-accounts) are not supported yet."* |
+| Surface                                             | Sees USD sub-account?         | Evidence                                                                                                                                                                                                                                                       |
+| --------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| REST `GET /v2/accounts/balance`                     | **No**, primary only          | `{"balance":0,"currency":"BTC"}`. Same result with `?currency=USD` and `?balance_currency=USD`. No `/accounts`, `/accounts/balances`, `/account`, `/user` routes (all 404).                                                                                    |
+| REST `POST /v2/invoices` `payment_method:"balance"` | **No**, always debits primary | Bodies with `"balance_currency":"USD"`, `"currency":"USD"`, `"payment_currency":"USD"`, `"balance":"USD"` or `"wallet":"USD"` (test product, `auto_pay:false`) all came back as `"payment":{"method":"balance","currency":"BTC","price":13833,...}`.           |
+| MCP `get-balances`                                  | **Yes**, per sub-account      | above                                                                                                                                                                                                                                                          |
+| MCP `buy-products`                                  | **Yes**                       | Schema: `balance_currency`: _"Which currency sub-account to debit when payment_method is "balance". One of: EUR, USD, BTC. If omitted, uses the user's primary currency. ... multi-balance payments (combining multiple sub-accounts) are not supported yet."_ |
 
-**Switching the primary sub-account to USD.** The OpenAPI spec implies prices follow the primary currency: package `price` is *"Price of the package in the user's currency"*, `range.price_rate` is the *"Price rate between the product currency and the user's currency"*, and the `/accounts/balance` example is `{"balance":10,"currency":"EUR"}` ([get_products-id](https://docs.bitrefill.com/reference/get_products-id.md), [get_accounts-balance](https://docs.bitrefill.com/reference/get_accounts-balance.md)). So if the primary were USD, REST would likely return USD prices and debit USD with no other change. **I found no API, MCP tool or help article that changes the primary currency.** It may be a website account setting; I couldn't check, because the website needs a logged-in session, not the API key. Worth a 2-minute look at bitrefill.com account settings. If such a setting exists, note it may not be reversible.
+**Switching the primary sub-account to USD.** The OpenAPI spec implies prices follow the primary currency: package `price` is _"Price of the package in the user's currency"_, `range.price_rate` is the _"Price rate between the product currency and the user's currency"_, and the `/accounts/balance` example is `{"balance":10,"currency":"EUR"}` ([get_products-id](https://docs.bitrefill.com/reference/get_products-id.md), [get_accounts-balance](https://docs.bitrefill.com/reference/get_accounts-balance.md)). So if the primary were USD, REST would likely return USD prices and debit USD with no other change. **I found no API, MCP tool or help article that changes the primary currency.** It may be a website account setting; I couldn't check, because the website needs a logged-in session, not the API key. Worth a 2-minute look at bitrefill.com account settings. If such a setting exists, note it may not be reversible.
 
 Caveats from the help center:
-- *"Unfortunately, it is not possible to convert or exchange USD or EUR store credit to Bitcoin."* ([6262200463890](https://help.bitrefill.com/hc/en-us/articles/6262200463890-Can-I-convert-or-exchange-my-USD-or-EUR-store-credit-to-Bitcoin))
-- *"Unfortunately, we are unable to offer refunds purchased store credit in USD or EUR."* ([6262162349202](https://help.bitrefill.com/hc/en-us/articles/6262162349202-Is-it-possible-to-get-a-reimbursement-for-my-prepaid-store-credit-in-USD-and-EUR)). USD credit is a one-way door, so keep the float small.
+
+- _"Unfortunately, it is not possible to convert or exchange USD or EUR store credit to Bitcoin."_ ([6262200463890](https://help.bitrefill.com/hc/en-us/articles/6262200463890-Can-I-convert-or-exchange-my-USD-or-EUR-store-credit-to-Bitcoin))
+- _"Unfortunately, we are unable to offer refunds purchased store credit in USD or EUR."_ ([6262162349202](https://help.bitrefill.com/hc/en-us/articles/6262162349202-Is-it-possible-to-get-a-reimbursement-for-my-prepaid-store-credit-in-USD-and-EUR)). USD credit is a one-way door, so keep the float small.
 - There is a $2,000 cap shared across all sub-accounts (from `get-balances`). Above it, credit is held for manual review.
 - There is no stablecoin-denominated balance (USDC/USDT). Deposit `currency` accepts only `EUR|USD|BTC`: `"currency":"USDC"` → `400 Invalid option: expected one of "EUR"|"USD"|"BTC"`.
 
@@ -77,7 +78,8 @@ packages[6]{package_value,package_currency,payment_price,payment_currency}:
   ...
 ```
 
-  `currency:"USDC"` gives the same numbers. Note that `payment_price` is the **crypto-checkout price**, not the balance price: with `currency:"BTC"`, 500 ZAR = 41,124 sats, which matches the REST `bitcoin` invoice (41,081), not the REST balance price (40,674). So it is about 1% above what the balance pays (see the price table below).
+`currency:"USDC"` gives the same numbers. Note that `payment_price` is the **crypto-checkout price**, not the balance price: with `currency:"BTC"`, 500 ZAR = 41,124 sats, which matches the REST `bitcoin` invoice (41,081), not the REST balance price (40,674). So it is about 1% above what the balance pays (see the price table below).
+
 - MCP does **not** expose test products: `get-product-details {"product_id":"test-gift-card-code"}` → `Product 'test-gift-card-code' was not found.`
 
 **Could not determine:** the exact amount the **USD sub-account** is charged for a product. It is probably the sats balance price converted at Bitrefill's rate (about $30.57 for 500 ZAR) or the checkout price ($30.88). Settling it needs a small USD deposit and one real purchase.
@@ -90,11 +92,11 @@ packages[6]{package_value,package_currency,payment_price,payment_currency}:
 
 Live checks (test product `test-gift-card-code<&>10`, left unpaid):
 
-| `payment_method` | Result |
-|---|---|
+| `payment_method`                                                        | Result                                                                              |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | `usdc_base`, `usdc_polygon`, `usdc_solana`, `usdc_arbitrum`, `usdt_ton` | 200, `"currency":"USDC"`/`"USDT"`, `"price":10500000` (10.50, 6-decimal base units) |
-| `usdc_bsc` | 400 `unsupported_payment_method` on REST (listed only by MCP) |
-| `usdc_near`, `usdt_near`, `near` | 400 `unsupported_payment_method` |
+| `usdc_bsc`                                                              | 400 `unsupported_payment_method` on REST (listed only by MCP)                       |
+| `usdc_near`, `usdt_near`, `near`                                        | 400 `unsupported_payment_method`                                                    |
 
 Request and trimmed response:
 
@@ -108,8 +110,8 @@ POST /v2/invoices
 ```
 
 - **Returned:** the payment `address`, `currency`, and `price` in base units. REST returns **no expiry field**. The MCP `buy-products` response for the same kind of invoice includes `"expiration_minutes": 60` and `payment_info` with `address`, `altcoinPrice: "0.64"`, `altBasePrice: 640000`, `contractAddress` (Base USDC `0x8335…2913`) and an EIP-681 `paymentUri`.
-- **`refund_address`:** the docs say it is *"Required for crypto payments"* ([integration-flow](https://docs.bitrefill.com/docs/integration-flow.md)), but our invoices were accepted without one. Send one anyway.
-- **Delivery speed after payment:** I couldn't measure it without sending funds. The docs only say: *"Lightning: Instant · Bitcoin: 10-60 minutes · Ethereum/L2: 1-5 minutes · Stablecoins: Varies by network"* ([crypto-payments](https://docs.bitrefill.com/docs/crypto-payments.md)). Completion arrives through `webhook_url` or by polling.
+- **`refund_address`:** the docs say it is _"Required for crypto payments"_ ([integration-flow](https://docs.bitrefill.com/docs/integration-flow.md)), but our invoices were accepted without one. Send one anyway.
+- **Delivery speed after payment:** I couldn't measure it without sending funds. The docs only say: _"Lightning: Instant · Bitcoin: 10-60 minutes · Ethereum/L2: 1-5 minutes · Stablecoins: Varies by network"_ ([crypto-payments](https://docs.bitrefill.com/docs/crypto-payments.md)). Completion arrives through `webhook_url` or by polling.
 - **Cost:** about 1% more than paying from balance (table below).
 - **NEAR:** not supported. It is not in the docs, not in the MCP enum, and the API rejects it. A NEAR-side flow would need to bridge USDC out first (e.g. via NEAR Intents to Base). I haven't verified that path here.
 - There is also an x402 checkout (`POST /x402/invoice/pay`, USDC on EVM/Solana) documented in [bitrefill/agents](https://github.com/bitrefill/agents/blob/main/skills/bitrefill/references/touchpoints/x402.md). I didn't test it; it doesn't help beyond the plain USDC invoice.
@@ -118,17 +120,18 @@ POST /v2/invoices
 
 USD equivalents use Bitrefill's own deposit rate: 13,306 sats per $10 (see Q5).
 
-| Item | Balance (sats) | ≈ USD | `bitcoin` invoice (sats) | `usdc_base` invoice | USDC vs balance |
-|---|---:|---:|---:|---:|---:|
-| test-gift-card-code $10 | 13,833 | $10.40 | — | 10.50 | +1.0% |
-| amazon-fresh-india 500 INR | 7,376 | $5.54 | 7,450 | 5.60 | +1.0% |
-| amazon-south-africa 500 ZAR | 40,674 | $30.57 | 41,081 | 30.87 | +1.0% |
+| Item                        | Balance (sats) |  ≈ USD | `bitcoin` invoice (sats) | `usdc_base` invoice | USDC vs balance |
+| --------------------------- | -------------: | -----: | -----------------------: | ------------------: | --------------: |
+| test-gift-card-code $10     |         13,833 | $10.40 |                        — |               10.50 |           +1.0% |
+| amazon-fresh-india 500 INR  |          7,376 |  $5.54 |                    7,450 |                5.60 |           +1.0% |
+| amazon-south-africa 500 ZAR |         40,674 | $30.57 |                   41,081 |               30.87 |           +1.0% |
 
 ## Q4. How is the balance topped up?
 
-**`POST /v2/accounts/deposit`. It works on our Personal Bearer key**, although the docs say *"Account deposits via API are only available to Business API accounts"* ([account-deposits](https://docs.bitrefill.com/docs/account-deposits.md)).
+**`POST /v2/accounts/deposit`. It works on our Personal Bearer key**, although the docs say _"Account deposits via API are only available to Business API accounts"_ ([account-deposits](https://docs.bitrefill.com/docs/account-deposits.md)).
 
 Spec ([post_accounts-deposit](https://docs.bitrefill.com/reference/post_accounts-deposit.md)): body `{currency: "EUR"|"USD"|"BTC", payment_method, amount?}`. If `amount` is omitted, the deposit is flexible-amount. Supported methods:
+
 > - BTC: bitcoin, lightning, ethereum, litecoin, dogecoin, dash, solana
 > - ETH: ethereum, eth_base, eth_arbitrum
 > - USDT: usdt_trc20, usdt_erc20, usdt_polygon, usdt_solana, usdt_bsc, usdt_arbitrum
@@ -152,6 +155,7 @@ POST … {"currency":"USD","payment_method":"usdc_near",…}            → 400 
 ```
 
 Findings:
+
 - A deposit is just a purchase of the product `bitrefill-deposit-usd` / `-eur` / `-btc`. Those products are not fetchable via REST `/products/{id}` (403 `not_available`) but are accepted by the deposit endpoint and by MCP `buy-products`.
 - **$10 USD of credit paid in USDC costs exactly 10.000000 USDC**: no spread, `commission: 0`.
 - The deposit's `payment.price` is in base units (USDC 6 decimals, BTC sats), though the docs example shows `0.00234567`.
@@ -164,6 +168,7 @@ Findings:
 **There is no rate endpoint.** `/rates`, `/exchange-rates` and `/currencies` all return 404, and the OpenAPI spec has none.
 
 USD prices we can get today:
+
 1. **MCP `get-product-details` with `currency:"USD"`.** Gives a USD `payment_price` per package. It is the checkout price (about 1% above balance), so it is a conservative Reference Price.
 2. **Use `range.price_rate`** (`test-gift-card-code`: `1383.26` sats per USD). It includes that product's markup, so it has the same flaw as today's method.
 3. **Bitrefill's clean BTC/USD rate:** `POST /accounts/deposit {"currency":"USD","payment_method":"bitcoin","amount":100}` → `payment.price` sats. It is accurate, but creates a junk unpaid invoice each time (rate limit: 60 per 10 min). Not recommended as a feed.
@@ -186,7 +191,7 @@ Concrete calls (same `Authorization: Bearer $BITREFILL_API_KEY` throughout):
 4. **Buy.** MCP `buy-products` `{"cart_items":[{"product_id":…, "package_value":…}], "payment_method":"balance", "balance_currency":"USD"}`, then poll MCP `get-invoice-by-id` (or REST `GET /v2/invoices/{id}`; I haven't verified that it returns MCP-created invoices).
 5. **Testnet demo.** MCP has no test products, so keep the current REST `POST /v2/invoices` path for `test-gift-card-*`.
 
-**Simpler variant, if available.** If the bitrefill.com account settings let us make USD the *primary* currency, REST v2 should price and debit in USD and `Bitrefill.ts` only needs a units change (sats → cents), with no MCP. I couldn't verify that such a setting exists. Check it by hand and confirm `/accounts/balance` then reports `"currency":"USD"`.
+**Simpler variant, if available.** If the bitrefill.com account settings let us make USD the _primary_ currency, REST v2 should price and debit in USD and `Bitrefill.ts` only needs a units change (sats → cents), with no MCP. I couldn't verify that such a setting exists. Check it by hand and confirm `/accounts/balance` then reports `"currency":"USD"`.
 
 **Zero-float alternative.** Pay each invoice in USDC: `POST /v2/invoices` `{"products":[…],"payment_method":"usdc_base","refund_address":"0x…","webhook_url":"…"}`, then send `payment.price` to `payment.address` within 60 minutes. It costs about 1% more per purchase, needs an EVM hot wallet plus a bridge from NEAR, and delivery is "1–5 minutes" for L2s per the docs instead of under a second. That breaks the plan's assumption that the draw follows quickly. Choose this only if holding any float is unacceptable.
 
@@ -205,15 +210,16 @@ All 23 were checked with `GET /v2/invoices?limit=50` and are `not_delivered` / `
 
 Sources: [bitrefill.com/assistant](https://www.bitrefill.com/assistant/?hl=en), [MCP partner integration guide](https://docs.bitrefill.com/docs/mcp-partner-integration-guide), [github.com/bitrefill/agents](https://github.com/bitrefill/agents) (an agent skill, `skills/bitrefill/`), [github.com/bitrefill/cli](https://github.com/bitrefill/cli).
 
-**USD instead of BTC.** No API or tool changes the primary sub-account. The MCP guide documents only the per-purchase `balance_currency` and the `currency` filter on `get-balances`. Bitrefill's own skill does what we do: *"Without `--balance_currency` the buy debits the primary sub-account, which can be BTC."* So `buy-products` with `balance_currency: "USD"` is the supported path. Changing a website setting won't change what the API uses (we checked after the switch: still BTC). Their top-up path for USD credit is a Bitrefill Gift Card (`bitrefill-giftcard-usd`) or `POST /accounts/deposit`.
+**USD instead of BTC.** No API or tool changes the primary sub-account. The MCP guide documents only the per-purchase `balance_currency` and the `currency` filter on `get-balances`. Bitrefill's own skill does what we do: _"Without `--balance_currency` the buy debits the primary sub-account, which can be BTC."_ So `buy-products` with `balance_currency: "USD"` is the supported path. Changing a website setting won't change what the API uses (we checked after the switch: still BTC). Their top-up path for USD credit is a Bitrefill Gift Card (`bitrefill-giftcard-usd`) or `POST /accounts/deposit`.
 
 **Rules from their guide and skill that we now follow:**
+
 - **Charge `payment_price` from `get-product-details` in the right currency, never the face value.** That is our Reference Price.
 - **Retry only `SERVICE_UNAVAILABLE`, and never retry `PAYMENT_UNCERTAIN`.** The server retries reads only. A tool error with any other code means nothing was created, so the purchase can be failed and refunded. `PAYMENT_UNCERTAIN`, network errors and a stuck invoice are left to the reconciler, never treated as failed.
 - **MCP allows 30 requests a minute per key.** Prices are cached for a minute per product.
 - **Balance payments debit at once.** A balance purchase is final as soon as `buy-products` returns, so the server must record the invoice id before doing anything else.
 - **Their test products differ from ours.** MCP test products (`*-syldavia`) must be enabled by Bitrefill, and on MCP a balance payment debits the real balance even for a test product. Our REST `test-gift-card-*` products are free, so the testnet demo stays on REST.
 
-**References for the Agent (Day 4).** Bitrefill runs a Telegram assistant, [@BitrefillAssistantBot](https://t.me/BitrefillAssistantBot), with the same search → quote → confirm → deliver-in-chat loop we're building. Their skill's confirm line is a good template: *"[Product] — [amount]: [total] USDC. Confirm?"* Their `references/safeguards.md` covers spending caps and logging for agents. Luckout's differences are the Lucky modes and the Spending Limits enforced onchain, which their assistant doesn't have; worth saying in the pitch.
+**References for the Agent (Day 4).** Bitrefill runs a Telegram assistant, [@BitrefillAssistantBot](https://t.me/BitrefillAssistantBot), with the same search → quote → confirm → deliver-in-chat loop we're building. Their skill's confirm line is a good template: _"[Product] — [amount]: [total] USDC. Confirm?"_ Their `references/safeguards.md` covers spending caps and logging for agents. Luckout's differences are the Lucky modes and the Spending Limits enforced onchain, which their assistant doesn't have; worth saying in the pitch.
 
 **Not useful for us:** x402 (USDC on EVM/Solana per request, no NEAR), OAuth or guest checkout (we buy from our own account with an API key), and their CLI (the server calls MCP directly in a few lines).

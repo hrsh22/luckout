@@ -14,12 +14,18 @@ export function BrowserCheck({ draw, programId }: { draw: CardDrawProof; program
   }, [draw, programId])
 
   if (error) return <p role="alert" className="font-medium text-bad">Couldn't recompute this Draw: {error}</p>
-  if (!checks) return <p className="skeleton rounded-2xl p-4 text-ink-soft" aria-live="polite">Recomputing it in your browser…</p>
+  if (!checks) {
+    return <p className="skeleton rounded-2xl p-4 text-ink-soft" aria-live="polite">Recomputing it in your browser…</p>
+  }
 
   const ok = checks.every((c) => c.ok)
   return (
     <div className="flex flex-col gap-3" aria-live="polite">
-      <p className={`flex items-center gap-2 rounded-2xl p-4 text-lg font-semibold ${ok ? "bg-good-soft text-good" : "bg-bad-soft text-bad"}`}>
+      <p
+        className={`flex items-center gap-2 rounded-2xl p-4 text-lg font-semibold ${
+          ok ? "bg-good-soft text-good" : "bg-bad-soft text-bad"
+        }`}
+      >
         {ok ? "✓ Recomputed in your browser: everything matches." : "✗ Mismatch: this Draw does not recompute."}
       </p>
       {/* Fixed columns that fit a 390px phone: long values (seeds, addresses, randomness) shorten in place, with the
@@ -31,7 +37,9 @@ export function BrowserCheck({ draw, programId }: { draw: CardDrawProof; program
               <th scope="col" className="w-[28%] p-3 font-medium sm:p-4">Step</th>
               <th scope="col" className="p-3 font-medium sm:p-4">The program recorded</th>
               <th scope="col" className="p-3 font-medium sm:p-4">Your browser got</th>
-              <th scope="col" className="w-10 p-3 sm:w-14 sm:p-4"><span className="sr-only">Match</span></th>
+              <th scope="col" className="w-10 p-3 sm:w-14 sm:p-4">
+                <span className="sr-only">Match</span>
+              </th>
             </tr>
           </thead>
           <tbody>

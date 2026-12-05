@@ -23,7 +23,8 @@ export interface CartLine extends CartCard {
   readonly keys: ReadonlyArray<string>
 }
 
-const sameCard = (a: CartCard, b: CartCard) => a.voucherId === b.voucherId && a.value === b.value && JSON.stringify(a.mode) === JSON.stringify(b.mode)
+const sameCard = (a: CartCard, b: CartCard) =>
+  a.voucherId === b.voucherId && a.value === b.value && JSON.stringify(a.mode) === JSON.stringify(b.mode)
 const fresh = (n: number) => Array.from({ length: n }, () => crypto.randomUUID())
 
 /** Cards in the Cart, every copy counted. */
@@ -32,11 +33,15 @@ export const cartCount = (lines: ReadonlyArray<CartLine>) => lines.reduce((n, l)
 export const cartRoom = (lines: ReadonlyArray<CartLine>) => Math.max(0, MAX_CART - cartCount(lines))
 
 /** `quantity` more of this card: onto its line if it has one, else a new line at the end. Unchanged if they don't fit. */
-export const withAdded = (lines: ReadonlyArray<CartLine>, card: CartCard, quantity: number): ReadonlyArray<CartLine> => {
+export const withAdded = (
+  lines: ReadonlyArray<CartLine>,
+  card: CartCard,
+  quantity: number
+): ReadonlyArray<CartLine> => {
   if (quantity < 1 || quantity > cartRoom(lines)) return lines
   const at = lines.findIndex((l) => sameCard(l, card))
   if (at < 0) return [...lines, { ...card, id: crypto.randomUUID(), keys: fresh(quantity) }]
-  return lines.map((l, i) => (i === at ? { ...l, keys: [...l.keys, ...fresh(quantity)] } : l))
+  return lines.map((l, i) => i === at ? { ...l, keys: [...l.keys, ...fresh(quantity)] } : l)
 }
 
 /** The line at `quantity` (0 removes it). New copies get new keys; fewer drops the last ones. Capped by the Cart's room. */
@@ -46,7 +51,7 @@ export const withQuantity = (lines: ReadonlyArray<CartLine>, id: string, quantit
   if (quantity < 1) return lines.filter((l) => l.id !== id)
   const n = Math.min(quantity, line.keys.length + cartRoom(lines))
   const keys = n <= line.keys.length ? line.keys.slice(0, n) : [...line.keys, ...fresh(n - line.keys.length)]
-  return lines.map((l) => (l.id === id ? { ...l, keys } : l))
+  return lines.map((l) => l.id === id ? { ...l, keys } : l)
 }
 
 /** The line in another mode: new keys (it's another purchase now), joined to that mode's line if there is one. */
@@ -55,19 +60,22 @@ export const withMode = (lines: ReadonlyArray<CartLine>, id: string, mode: Mode)
   if (!line || JSON.stringify(line.mode) === JSON.stringify(mode)) return lines
   const moved = { ...line, mode, keys: fresh(line.keys.length) }
   const other = lines.find((l) => l.id !== id && sameCard(l, moved))
-  if (!other) return lines.map((l) => (l.id === id ? moved : l))
-  return lines.filter((l) => l.id !== id).map((l) => (l.id === other.id ? { ...l, keys: [...l.keys, ...moved.keys] } : l))
+  if (!other) return lines.map((l) => l.id === id ? moved : l)
+  return lines.filter((l) => l.id !== id).map((l) => l.id === other.id ? { ...l, keys: [...l.keys, ...moved.keys] } : l)
 }
 
 /** Every copy in Cart order, one per purchase: what a checkout buys and a cart quote prices. */
-export const cartUnits = (lines: ReadonlyArray<CartLine>) => lines.flatMap((line) => line.keys.map((key) => ({ line, key })))
+export const cartUnits = (lines: ReadonlyArray<CartLine>) =>
+  lines.flatMap((line) => line.keys.map((key) => ({ line, key })))
 
 /** A Cart saved before quantities (one line per copy) read as lines with quantities. */
 const upgrade = (saved: ReadonlyArray<CartLine & { key?: string }>): ReadonlyArray<CartLine> =>
   saved.reduce<ReadonlyArray<CartLine>>((lines, l) => {
     if (l.keys) return [...lines, l]
     const at = lines.findIndex((x) => sameCard(x, l))
-    return at < 0 ? [...lines, { ...l, id: l.key!, keys: [l.key!] }] : lines.map((x, i) => (i === at ? { ...x, keys: [...x.keys, l.key!] } : x))
+    return at < 0
+      ? [...lines, { ...l, id: l.key!, keys: [l.key!] }]
+      : lines.map((x, i) => i === at ? { ...x, keys: [...x.keys, l.key!] } : x)
   }, [])
 
 const KEY = "luckout.cart"
@@ -157,6 +165,10 @@ const setDrawer = (open: boolean) => {
 export const openCart = () => setDrawer(true)
 export const closeCart = () => setDrawer(false)
 export const useCartDrawer = () => ({
-  open: useSyncExternalStore((l) => (drawerListeners.add(l), () => void drawerListeners.delete(l)), () => drawer, () => false),
+  open: useSyncExternalStore(
+    (l) => (drawerListeners.add(l), () => void drawerListeners.delete(l)),
+    () => drawer,
+    () => false
+  ),
   justAdded
 })

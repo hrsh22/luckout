@@ -2,13 +2,18 @@
   "name": "luckout",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@11.22.0",
-  "engines": { "node": ">=24" },
   "scripts": {
     "dev": "pnpm --parallel -r dev",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
+    "fmt": "dprint fmt && cd programs && cargo fmt",
+    "fmt:check": "dprint check && cd programs && cargo fmt --check",
     "deploy:mainnet": "ssh luckout-milesvm 'bash ~/htdocs/luckout-api.gamified.trade/deploy/remote-deploy.sh main'",
     "deploy:staging": "ssh luckout-staging-api-milesvm 'bash ~/htdocs/staging-api.luckout.wtf/deploy/remote-deploy.sh staging'"
-  }
+  },
+  "devDependencies": {
+    "dprint": "0.65.0"
+  },
+  "packageManager": "pnpm@11.22.0",
+  "engines": { "node": ">=24" }
 }

@@ -2,7 +2,11 @@
 // Not sendAndConfirmTransaction: it waits over a websocket, and some RPCs (Alchemy's) don't offer signatureSubscribe.
 import { type Connection, type Keypair, Transaction, type TransactionInstruction } from "@solana/web3.js"
 
-export async function sendAndWait(conn: Connection, ixs: ReadonlyArray<TransactionInstruction>, signers: readonly [Keypair, ...Array<Keypair>]) {
+export async function sendAndWait(
+  conn: Connection,
+  ixs: ReadonlyArray<TransactionInstruction>,
+  signers: readonly [Keypair, ...Array<Keypair>]
+) {
   const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed")
   const tx = new Transaction({ feePayer: signers[0].publicKey, blockhash, lastValidBlockHeight }).add(...ixs)
   tx.sign(...signers)

@@ -11,7 +11,9 @@ export const readSetting = <A, I>(key: string, schema: Schema.Codec<A, I>, fallb
     const [row] = yield* sql<{ value: unknown }>`SELECT value FROM settings WHERE key = ${key}`
     if (!row) return fallback
     return yield* Schema.decodeUnknownEffect(schema)(row.value).pipe(
-      Effect.catchCause((cause) => Effect.as(Effect.logError(`setting ${key} is unreadable; using the default`, cause), fallback))
+      Effect.catchCause((cause) =>
+        Effect.as(Effect.logError(`setting ${key} is unreadable; using the default`, cause), fallback)
+      )
     )
   }).pipe(Effect.orDie)
 

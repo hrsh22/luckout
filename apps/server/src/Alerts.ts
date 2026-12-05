@@ -74,12 +74,13 @@ export class Alerts extends Context.Service<Alerts, {
 
       const customer = (accountId: string, text: string) =>
         // As text: Postgres hands a BIGINT back as a BigInt, which JSON (and so the Telegram call) can't carry.
-        sql<{ chat_id: string }>`SELECT chat_id::text AS chat_id FROM telegram_links WHERE account_id = ${accountId}`.pipe(
-          Effect.flatMap((rows) => (rows[0] ? telegram(rows[0].chat_id, text) : Effect.succeed("refused" as const))),
-          Effect.map((d) => d !== "retry"),
-          // Our own database failing isn't Telegram's: no retry loop over it.
-          Effect.orElseSucceed(() => true)
-        )
+        sql<{ chat_id: string }>`SELECT chat_id::text AS chat_id FROM telegram_links WHERE account_id = ${accountId}`
+          .pipe(
+            Effect.flatMap((rows) => rows[0] ? telegram(rows[0].chat_id, text) : Effect.succeed("refused" as const)),
+            Effect.map((d) => d !== "retry"),
+            // Our own database failing isn't Telegram's: no retry loop over it.
+            Effect.orElseSucceed(() => true)
+          )
 
       return Alerts.of({ admin, customer })
     })

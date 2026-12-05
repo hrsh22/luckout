@@ -2,7 +2,7 @@
 //! the Cashback Reserve, Checkouts of up to 15 cards, Draws from MagicBlock's VRF that can't be re-rolled (ADR-0017), and
 //! advances of a Checkout's own money to the Pay Wallet when its float is short (ADR-0016), co-signed by a verifier off
 //! our VM once the owner names one (ADR-0018).
-//! See CONTEXT.md for the domain language. All amounts are USDC base units; all rates are basis points.
+//! All amounts are USDC base units; all rates are basis points.
 
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::invoke_signed;
@@ -39,11 +39,13 @@ pub const MAINNET_USDC: Pubkey = pubkey!("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZw
 pub const VRF_PROGRAM: Pubkey = Pubkey::new_from_array(vrf::VRF_PROGRAM_ID.to_bytes());
 pub const VRF_QUEUE: Pubkey = Pubkey::new_from_array(vrf::DEFAULT_QUEUE.to_bytes());
 /// Our program's identity PDA, which signs our requests so that only we can ask for a callback into this program.
-const IDENTITY: ([u8; 32], u8) = vrf::program_identity_pda(&ephemeral_vrf_sdk::Pubkey::new_from_array(crate::ID.to_bytes()));
+const IDENTITY: ([u8; 32], u8) =
+    vrf::program_identity_pda(&ephemeral_vrf_sdk::Pubkey::new_from_array(crate::ID.to_bytes()));
 /// The VRF program's identity for callbacks into this program only: it signs `store_randomness`, and only after
 /// MagicBlock's program has checked the proof. Callbacks into other programs get other identities.
-pub const VRF_IDENTITY: Pubkey =
-    Pubkey::new_from_array(vrf::scoped_vrf_identity_const(&ephemeral_vrf_sdk::Pubkey::new_from_array(crate::ID.to_bytes())).0);
+pub const VRF_IDENTITY: Pubkey = Pubkey::new_from_array(
+    vrf::scoped_vrf_identity_const(&ephemeral_vrf_sdk::Pubkey::new_from_array(crate::ID.to_bytes())).0,
+);
 
 const SLOT_HASHES: Pubkey = pubkey!("SysvarS1otHashes111111111111111111111111111");
 
@@ -454,14 +456,18 @@ pub mod luckout {
         let (mut admitted, mut lucky_total, mut any_lucky) = (vec![], 0u64, false);
         for o in cards {
             let mode = o.mode.unwrap_or(customer.default_mode);
-            let q = quote_at(&config.cashback_cap, &config.versions, config.free_reserve, o.reference_price, mode, o.lucky_amount)?;
+            let q = quote_at(
+                &config.cashback_cap,
+                &config.versions,
+                config.free_reserve,
+                o.reference_price,
+                mode,
+                o.lucky_amount,
+            )?;
             let debit = q.max_price;
             require!(debit <= o.max_debit, LuckoutError::PriceChanged);
             require!(debit <= customer.per_purchase_limit, LuckoutError::OverPerPurchaseLimit);
-            require!(
-                customer.spent_today.saturating_add(debit) <= customer.daily_limit,
-                LuckoutError::OverDailyLimit
-            );
+            require!(customer.spent_today.saturating_add(debit) <= customer.daily_limit, LuckoutError::OverDailyLimit);
             require!(customer.balance >= debit, LuckoutError::InsufficientBalance);
             customer.balance -= debit;
             customer.spent_today += debit;
@@ -579,7 +585,16 @@ pub mod luckout {
         match (lucky, accounts) {
             (true, (Some(_), Some(identity), Some(queue), Some(hashes), Some(randomness))) => {
                 let bump = ctx.bumps.randomness.ok_or(LuckoutError::MissingRandomnessAccounts)?;
-                request_randomness(&a.payer, identity, queue, hashes, &a.system_program, randomness, bump, &mut a.checkout)?
+                request_randomness(
+                    &a.payer,
+                    identity,
+                    queue,
+                    hashes,
+                    &a.system_program,
+                    randomness,
+                    bump,
+                    &mut a.checkout,
+                )?
             }
             (false, (None, None, None, None, None)) => {}
             _ => return err!(LuckoutError::MissingRandomnessAccounts),
@@ -596,7 +611,13 @@ pub mod luckout {
         fresh(a.config.layout)?;
         fresh(a.checkout.layout)?;
         require!(!a.config.paused, LuckoutError::Paused);
-        verified(&a.config, &a.verifier, &a.verifier_signer, &a.verifier_binding, advance_binding(a.config.verified_advances))?;
+        verified(
+            &a.config,
+            &a.verifier,
+            &a.verifier_signer,
+            &a.verifier_binding,
+            advance_binding(a.config.verified_advances),
+        )?;
         if a.config.verifier_set {
             a.config.verified_advances += 1;
         }
@@ -666,7 +687,11 @@ pub mod luckout {
         let c = &mut ctx.accounts.config;
         if let Some(v) = verifier {
             require!(
-                v != c.owner && Some(v) != c.pending_owner && v != c.operator && v != crate::ID && v != Pubkey::default(),
+                v != c.owner
+                    && Some(v) != c.pending_owner
+                    && v != c.operator
+                    && v != crate::ID
+                    && v != Pubkey::default(),
                 LuckoutError::BadRole
             );
         }
@@ -762,10 +787,7 @@ pub mod luckout {
         let a = ctx.accounts;
         require!(amount > 0, LuckoutError::NothingToWithdraw);
         require!(a.config.proceeds >= amount, LuckoutError::ExceedsProceeds);
-        require!(
-            a.to.owner == a.config.owner || a.to.key() == a.config.pay_wallet,
-            LuckoutError::WrongTokenAccount
-        );
+        require!(a.to.owner == a.config.owner || a.to.key() == a.config.pay_wallet, LuckoutError::WrongTokenAccount);
         a.config.proceeds -= amount;
         pay_out(&a.config, &a.vault, &a.vault_authority, a.to.to_account_info(), amount)?;
         emit!(OwnerMoved { what: "proceeds_withdrawn".into(), amount, to: a.to.key() });
@@ -987,14 +1009,7 @@ fn request_randomness<'info>(
         &[&[vrf::IDENTITY, &[IDENTITY.1]]],
     )?;
     let input = queued(queue, &randomness.key()).ok_or(LuckoutError::NotQueued)?;
-    randomness.set_inner(Randomness {
-        layout: LAYOUT,
-        bump,
-        payer: payer.key(),
-        input,
-        value: [0; 32],
-        filled: false,
-    });
+    randomness.set_inner(Randomness { layout: LAYOUT, bump, payer: payer.key(), input, value: [0; 32], filled: false });
     checkout.rounds += 1;
     checkout.requested_at = Clock::get()?.unix_timestamp;
     emit!(DrawRequested { checkout: checkout_key, round, seed, randomness: randomness.key(), input });

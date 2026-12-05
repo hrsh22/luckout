@@ -5,7 +5,15 @@ import { errorMessage, failure } from "@/lib/api"
 import { COUNTRIES, countryName, flag } from "@/lib/countries"
 import { faceValueRange } from "@/lib/format"
 import { testnet } from "@/lib/site"
-import { dataOf, type ShopFilters, useBrowse, usePopular, useRememberSummary, useWarmVoucher, viewedCards } from "@/lib/queries"
+import {
+  dataOf,
+  type ShopFilters,
+  useBrowse,
+  usePopular,
+  useRememberSummary,
+  useWarmVoucher,
+  viewedCards
+} from "@/lib/queries"
 import { CATEGORIES, type Category, type VoucherSummary } from "@luckout/api"
 import { AsyncResult } from "effect/reactivity"
 import { Search, X } from "lucide-react"
@@ -107,7 +115,8 @@ export function Catalog() {
   const near = dataOf(popular.result)?.country
   // The visitor's own country, once known, unless they chose one (or every country) themselves.
   const seen = results.pages[0]?.country ?? near
-  const settled = !AsyncResult.isInitial(results.result) && !results.placeholder && !AsyncResult.isInitial(popular.result) && !popular.placeholder
+  const settled = !AsyncResult.isInitial(results.result) && !results.placeholder &&
+    !AsyncResult.isInitial(popular.result) && !popular.placeholder
   useEffect(() => {
     if (!guessing || !seen || !settled) return
     picked.current = true
@@ -127,14 +136,24 @@ export function Catalog() {
     // Tighter on phones, so the first cards show higher.
     <section className="flex flex-col gap-6 sm:gap-8">
       <div className="flex flex-col gap-1.5 sm:gap-3">
-        <h1 className="font-display text-4xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">Find a card</h1>
+        <h1 className="font-display text-4xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">
+          Find a card
+        </h1>
         <p className="max-w-[56ch] text-ink-soft sm:text-lg">Each card works in one country.</p>
       </div>
 
       <div className="flex flex-col gap-3">
         <div className="flex max-w-3xl flex-col gap-3 sm:flex-row">
-          <form role="search" onSubmit={(e) => (e.preventDefault(), update({ q: text.trim() }))} className="relative flex-1">
-            <Search size={22} className="pointer-events-none absolute top-1/2 left-5 -translate-y-1/2 text-muted" aria-hidden="true" />
+          <form
+            role="search"
+            onSubmit={(e) => (e.preventDefault(), update({ q: text.trim() }))}
+            className="relative flex-1"
+          >
+            <Search
+              size={22}
+              className="pointer-events-none absolute top-1/2 left-5 -translate-y-1/2 text-muted"
+              aria-hidden="true"
+            />
             <input
               className="field !h-12 !rounded-full !pr-14 !pl-14 shadow-card sm:!h-16 sm:!text-lg"
               value={text}
@@ -163,12 +182,23 @@ export function Catalog() {
             >
               <option value="">🌐 All countries</option>
               {/* Node and browsers name a few places differently ("Falkland Islands (Islas Malvinas)"); either is fine. */}
-              {COUNTRIES.map((c) => <option key={c.code} value={c.code} suppressHydrationWarning>{flag(c.code)} {c.name}</option>)}
+              {COUNTRIES.map((c) => (
+                <option key={c.code} value={c.code} suppressHydrationWarning>{flag(c.code)} {c.name}</option>
+              ))}
             </select>
-            <span className="pointer-events-none absolute top-1/2 right-5 -translate-y-1/2 text-muted" aria-hidden="true">▾</span>
+            <span
+              className="pointer-events-none absolute top-1/2 right-5 -translate-y-1/2 text-muted"
+              aria-hidden="true"
+            >
+              ▾
+            </span>
           </label>
         </div>
-        <div className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0" role="group" aria-label="Category">
+        <div
+          className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
+          role="group"
+          aria-label="Category"
+        >
           {(["", ...CATEGORIES] as const).map((c) => (
             <button
               key={c || "all"}
@@ -214,15 +244,23 @@ export function Catalog() {
         </>
       )}
 
-      {results.result._tag === "Failure" && <p role="alert" className="font-medium text-bad">{errorMessage(failure(results.result))}</p>}
+      {results.result._tag === "Failure" && (
+        <p role="alert" className="font-medium text-bad">{errorMessage(failure(results.result))}</p>
+      )}
 
-      <ul className={`grid grid-cols-2 gap-4 transition-opacity sm:grid-cols-3 lg:grid-cols-6 ${results.placeholder ? "opacity-60" : ""}`} aria-busy={results.result.waiting}>
-        {AsyncResult.isInitial(results.result) && Array.from({ length: 8 }, (_, i) => (
-          <li key={i} className="flex flex-col gap-3">
-            <span className="skeleton aspect-[1.6] rounded-[1.25rem]" />
-            <span className="skeleton h-4 w-2/3 rounded-full" />
-          </li>
-        ))}
+      <ul
+        className={`grid grid-cols-2 gap-4 transition-opacity sm:grid-cols-3 lg:grid-cols-6 ${
+          results.placeholder ? "opacity-60" : ""
+        }`}
+        aria-busy={results.result.waiting}
+      >
+        {AsyncResult.isInitial(results.result) &&
+          Array.from({ length: 8 }, (_, i) => (
+            <li key={i} className="flex flex-col gap-3">
+              <span className="skeleton aspect-[1.6] rounded-[1.25rem]" />
+              <span className="skeleton h-4 w-2/3 rounded-full" />
+            </li>
+          ))}
         {items.map((v, i) => <Tile key={v.id} v={v} index={i} />)}
       </ul>
 
@@ -231,7 +269,11 @@ export function Catalog() {
           <p className="font-display text-2xl font-extrabold">No cards match</p>
           <p className="text-ink-soft">Try another search, country or category.</p>
           {filtered && (
-            <button type="button" onClick={() => (setText(""), (picked.current = true), update({ q: "", country: "", category: "" }))} className="font-semibold underline underline-offset-4">
+            <button
+              type="button"
+              onClick={() => (setText(""), (picked.current = true), update({ q: "", country: "", category: "" }))}
+              className="font-semibold underline underline-offset-4"
+            >
               Show every card
             </button>
           )}
@@ -257,7 +299,14 @@ export function Catalog() {
 const SHELF_ITEM = "w-40 shrink-0 snap-start sm:w-48 lg:w-auto"
 
 /** A row of cards: it scrolls sideways on small screens and wraps into rows of six on wide ones. Without items, a placeholder. */
-function Shelf({ title, action, items, dim = false }: { title: string; action?: ReactNode; items?: ReadonlyArray<VoucherSummary>; dim?: boolean }) {
+function Shelf(
+  { title, action, items, dim = false }: {
+    title: string
+    action?: ReactNode
+    items?: ReadonlyArray<VoucherSummary>
+    dim?: boolean
+  }
+) {
   return (
     <section className="flex flex-col gap-3" aria-label={title}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -265,7 +314,9 @@ function Shelf({ title, action, items, dim = false }: { title: string; action?: 
         {action}
       </div>
       <ul
-        className={`-mx-4 -my-2 flex snap-x scroll-px-4 gap-4 overflow-x-auto px-4 py-2 transition-opacity sm:-mx-10 sm:scroll-px-10 sm:px-10 lg:mx-0 lg:grid lg:grid-cols-6 lg:overflow-visible lg:px-0 ${dim ? "opacity-60" : ""}`}
+        className={`-mx-4 -my-2 flex snap-x scroll-px-4 gap-4 overflow-x-auto px-4 py-2 transition-opacity sm:-mx-10 sm:scroll-px-10 sm:px-10 lg:mx-0 lg:grid lg:grid-cols-6 lg:overflow-visible lg:px-0 ${
+          dim ? "opacity-60" : ""
+        }`}
         aria-busy={!items}
       >
         {items
@@ -299,12 +350,20 @@ function Tile({ v, index, className }: { v: VoucherSummary; index: number; class
         onFocus={warm}
         className="group flex flex-col gap-3 rounded-[1.25rem] outline-none"
       >
-        <GiftCard v={v} className="shadow-card transition-transform duration-200 group-hover:-translate-y-1 group-hover:rotate-[-1.5deg] group-focus-visible:ring-4 group-focus-visible:ring-lilac/50" />
+        <GiftCard
+          v={v}
+          className="shadow-card transition-transform duration-200 group-hover:-translate-y-1 group-hover:rotate-[-1.5deg] group-focus-visible:ring-4 group-focus-visible:ring-lilac/50"
+        />
         <span className="px-1">
           <span className="block leading-snug font-semibold">{v.name}</span>
-          {v.faceValues && <span className="block text-sm font-semibold text-ink-soft">{faceValueRange(v.currency, v.faceValues)}</span>}
+          {v.faceValues && (
+            <span className="block text-sm font-semibold text-ink-soft">
+              {faceValueRange(v.currency, v.faceValues)}
+            </span>
+          )}
           <span className="text-sm text-ink-soft">
-            {flag(v.countryCode)} {countryName(v.countryCode, v.countryName)}{v.faceValues ? "" : ` · ${v.currency}`}
+            {flag(v.countryCode)} {countryName(v.countryCode, v.countryName)}
+            {v.faceValues ? "" : ` · ${v.currency}`}
           </span>
         </span>
       </Link>

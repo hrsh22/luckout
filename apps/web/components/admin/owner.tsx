@@ -34,7 +34,11 @@ export function useOwner(o: AdminOverview) {
   const proposed = wallets.find((w) => w.address === o.program.pendingOwner)
   // Owner transactions go to the program this site was built for, never to one the server reports.
   const elsewhere = o.program.id !== PROGRAM_ID
-  const connect = () => connectWallet({ walletChainType: "solana-only", description: `Connect the owner's wallet, ${shortAccount(o.program.owner)}.` })
+  const connect = () =>
+    connectWallet({
+      walletChainType: "solana-only",
+      description: `Connect the owner's wallet, ${shortAccount(o.program.owner)}.`
+    })
 
   /** Has `signer` (the owner by default) sign `action`, says how it went with an explorer link, and refreshes. True if it landed. */
   const sign = (action: OwnerAction, pending: string, done: string, signer = o.program.owner) =>
@@ -54,8 +58,16 @@ export function useOwner(o: AdminOverview) {
           wallet: w,
           ...(cluster === "localnet" ? {} : { chain: `solana:${cluster}` as const })
         })
-        const { signature } = await api((c) => c.admin.ownerSend({ payload: { transaction: toBase64(signedTransaction) } }), token, "90 seconds")
-        toast.success(done, { id, description: undefined, action: { label: "View", onClick: () => window.open(explorer(signature), "_blank", "noopener") } })
+        const { signature } = await api(
+          (c) => c.admin.ownerSend({ payload: { transaction: toBase64(signedTransaction) } }),
+          token,
+          "90 seconds"
+        )
+        toast.success(done, {
+          id,
+          description: undefined,
+          action: { label: "View", onClick: () => window.open(explorer(signature), "_blank", "noopener") }
+        })
         return true
       } catch (e) {
         if (cancelled(e)) toast("Cancelled in your wallet. Nothing was sent.", { id, description: undefined })
@@ -69,10 +81,15 @@ export function useOwner(o: AdminOverview) {
   /** Runs `f` (which opens what the action will do) once the owner's wallet is here; otherwise says why not. */
   const asOwner = (f: () => void) => () =>
     elsewhere
-      ? toast.error("Owner actions are off", { description: `The server reports program ${o.program.id}; this site is built for ${PROGRAM_ID}.` })
+      ? toast.error("Owner actions are off", {
+        description: `The server reports program ${o.program.id}; this site is built for ${PROGRAM_ID}.`
+      })
       : wallet
       ? f()
-      : toast("That needs the owner's wallet", { description: o.program.owner, action: { label: "Connect", onClick: connect } })
+      : toast("That needs the owner's wallet", {
+        description: o.program.owner,
+        action: { label: "Connect", onClick: connect }
+      })
 
   return { wallet, proposed, elsewhere, connect, sign, asOwner, wallets }
 }
@@ -82,11 +99,15 @@ export function OwnerBanner({ o, owner }: { o: AdminOverview; owner: Owner }) {
   const pending = o.program.pendingOwner
   if (owner.elsewhere) {
     return (
-      <p role="alert" className="flex items-start gap-3 rounded-[1.5rem] bg-bad-soft p-5 text-[15px] font-medium text-bad">
+      <p
+        role="alert"
+        className="flex items-start gap-3 rounded-[1.5rem] bg-bad-soft p-5 text-[15px] font-medium text-bad"
+      >
         <CircleAlert size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
         <span>
-          The server reports program {o.program.id}, but this site is built for {PROGRAM_ID}. Owner actions are off until they match: check the server's
-          SOLANA_PROGRAM_ID and the site's NEXT_PUBLIC_SOLANA_PROGRAM_ID.
+          The server reports program {o.program.id}, but this site is built for{" "}
+          {PROGRAM_ID}. Owner actions are off until they match: check the server's SOLANA_PROGRAM_ID and the site's
+          NEXT_PUBLIC_SOLANA_PROGRAM_ID.
         </span>
       </p>
     )
@@ -100,7 +121,12 @@ export function OwnerBanner({ o, owner }: { o: AdminOverview; owner: Owner }) {
             <b>{shortAccount(pending)}</b> ({owner.proposed.standardWallet.name}) is proposed as the new owner.
           </span>
         </p>
-        <Button onClick={() => void owner.sign({ _tag: "accept_owner" }, "Accepting ownership", "You own the program now", pending)}>Accept ownership</Button>
+        <Button
+          onClick={() =>
+            void owner.sign({ _tag: "accept_owner" }, "Accepting ownership", "You own the program now", pending)}
+        >
+          Accept ownership
+        </Button>
       </div>
     )
   }
@@ -111,11 +137,25 @@ export function OwnerBanner({ o, owner }: { o: AdminOverview; owner: Owner }) {
           <ShieldCheck size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span>
             Signing as owner in {owner.wallet.standardWallet.name} ({shortAccount(owner.wallet.address)}).
-            {pending && <> Proposed owner: <b>{shortAccount(pending)}</b>, waiting for it to accept.</>}
+            {pending && (
+              <>
+                {" "}
+                Proposed owner: <b>{shortAccount(pending)}</b>, waiting for it to accept.
+              </>
+            )}
           </span>
         </p>
         {pending && (
-          <Button variant="light" size="sm" onClick={() => void owner.sign({ _tag: "propose_owner", newOwner: null }, "Withdrawing the proposal", "Proposal withdrawn")}>
+          <Button
+            variant="light"
+            size="sm"
+            onClick={() =>
+              void owner.sign(
+                { _tag: "propose_owner", newOwner: null },
+                "Withdrawing the proposal",
+                "Proposal withdrawn"
+              )}
+          >
             Withdraw the proposal
           </Button>
         )}
@@ -128,12 +168,20 @@ export function OwnerBanner({ o, owner }: { o: AdminOverview; owner: Owner }) {
       <p className="flex flex-1 items-start gap-3 text-[15px]">
         <CircleAlert size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
         <span>
-          Money moves and settings need the owner's wallet, <AddressLink address={o.program.owner} /> (keep a little SOL in it).
+          Money moves and settings need the owner's wallet, <AddressLink address={o.program.owner} />{" "}
+          (keep a little SOL in it).
           {here ? ` Connected: ${here}.` : ""}
-          {pending && <> Proposed owner <b>{shortAccount(pending)}</b>: connect it to accept.</>}
+          {pending && (
+            <>
+              {" "}
+              Proposed owner <b>{shortAccount(pending)}</b>: connect it to accept.
+            </>
+          )}
         </span>
       </p>
-      <Button onClick={owner.connect}><Wallet />Connect the owner's wallet</Button>
+      <Button onClick={owner.connect}>
+        <Wallet />Connect the owner's wallet
+      </Button>
     </div>
   )
 }

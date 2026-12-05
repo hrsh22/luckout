@@ -71,9 +71,7 @@ pub fn validate_game_version(v: &GameVersion) -> Result<()> {
         weighted += o.chance_bps as u128 * o.final_bps as u128;
     }
     require!(
-        chance == BPS as u128
-            && weighted == TARGET_FINAL_BPS as u128 * BPS as u128
-            && (v.min_final_bps() as u64) < BPS,
+        chance == BPS as u128 && weighted == TARGET_FINAL_BPS as u128 * BPS as u128 && (v.min_final_bps() as u64) < BPS,
         LuckoutError::BadGameVersion
     );
     Ok(())
@@ -208,10 +206,8 @@ mod tests {
         let vs = default_game_versions();
         let classic: Vec<(u32, u32)> = vs[1].outcomes.iter().map(|o| (o.final_bps, o.chance_bps)).collect();
         assert_eq!(classic, [(0, 200), (6_000, 300), (7_200, 400), (8_400, 700), (9_600, 2_400), (12_000, 6_000)]);
-        let cashback: Vec<u32> = vs
-            .iter()
-            .map(|v| v.outcomes.iter().filter(|o| o.final_bps < 10_000).map(|o| o.chance_bps).sum())
-            .collect();
+        let cashback: Vec<u32> =
+            vs.iter().map(|v| v.outcomes.iter().filter(|o| o.final_bps < 10_000).map(|o| o.chance_bps).sum()).collect();
         assert_eq!(cashback, [2_300, 4_000, 5_600]);
     }
 

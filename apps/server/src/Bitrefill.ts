@@ -27,7 +27,9 @@ const Product = Schema.Struct({
   in_stock: Schema.optional(Schema.Boolean),
   image: Schema.optional(Schema.String),
   logo_background: Schema.optional(Schema.String),
-  packages: Schema.optional(Schema.Array(Schema.Struct({ value: Schema.String, amount: Schema.optional(Schema.Number) })))
+  packages: Schema.optional(
+    Schema.Array(Schema.Struct({ value: Schema.String, amount: Schema.optional(Schema.Number) }))
+  )
 })
 
 /** A card as our catalog copy keeps it: what browsing, search and the popular cards show. */
@@ -63,7 +65,8 @@ const listedOf = (p: typeof Product.Type): Listed => ({
   ...faceValues(p)
 })
 /** Lowercase letters and digits, words split by single spaces: "Amazon.de" and "amazon de" read alike. */
-const searchable = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+const searchable = (s: string) =>
+  s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
 
 const McpProduct = Schema.Struct({
   id: Schema.String,
@@ -83,12 +86,35 @@ const McpProduct = Schema.Struct({
 })
 
 const ENTITIES: Record<string, string> = {
-  nbsp: " ", lt: "<", gt: ">", quot: "\"", apos: "'", amp: "&", ldquo: "“", rdquo: "”", lsquo: "‘", rsquo: "’",
-  ndash: "–", mdash: "—", hellip: "…", bull: "•", middot: "·", trade: "™", reg: "®", copy: "©", euro: "€", pound: "£", times: "×"
+  nbsp: " ",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  amp: "&",
+  ldquo: "“",
+  rdquo: "”",
+  lsquo: "‘",
+  rsquo: "’",
+  ndash: "–",
+  mdash: "—",
+  hellip: "…",
+  bull: "•",
+  middot: "·",
+  trade: "™",
+  reg: "®",
+  copy: "©",
+  euro: "€",
+  pound: "£",
+  times: "×"
 }
 const entity = (m: string, e: string) =>
   e.startsWith("#")
-    ? String.fromCodePoint(...[Number(e[1] === "x" || e[1] === "X" ? `0x${e.slice(2)}` : e.slice(1))].filter((n) => Number.isInteger(n) && n > 0 && n <= 0x10ffff)) || m
+    ? String.fromCodePoint(
+      ...[Number(e[1] === "x" || e[1] === "X" ? `0x${e.slice(2)}` : e.slice(1))].filter((n) =>
+        Number.isInteger(n) && n > 0 && n <= 0x10ffff
+      )
+    ) || m
     : ENTITIES[e.toLowerCase()] ?? m
 const host = (url: string) => URL.parse(url)?.hostname.replace(/^www\./, "")
 
@@ -138,8 +164,9 @@ export const readableText = (html: string) => {
       const words = text.slice(link.at).trim()
       const site = host(link.href)
       // "flipkart.com" or a bare address reads as the site; "here" keeps its word and says where.
-      if (site && (!words || /^(https?:\/\/|www\.)|^[\w-]+(\.[\w-]+)+\/?$/i.test(words))) text = text.slice(0, link.at) + site
-      else if (site && !words.toLowerCase().includes(site)) text += ` (${site})`
+      if (site && (!words || /^(https?:\/\/|www\.)|^[\w-]+(\.[\w-]+)+\/?$/i.test(words))) {
+        text = text.slice(0, link.at) + site
+      } else if (site && !words.toLowerCase().includes(site)) text += ` (${site})`
       link = undefined
     }
   }
@@ -155,7 +182,9 @@ const about = (p: typeof McpProduct.Type) => {
     subtitle: text(p.subtitles),
     howToRedeem: text(p.instructions),
     terms: text(p.termsConditions),
-    ...(p.ratings && p.ratings.rating_count > 0 ? { rating: { value: p.ratings.rating_value, count: Math.round(p.ratings.rating_count) } } : {})
+    ...(p.ratings && p.ratings.rating_count > 0
+      ? { rating: { value: p.ratings.rating_value, count: Math.round(p.ratings.rating_count) } }
+      : {})
   }
 }
 const McpPurchase = Schema.Struct({ response: Schema.Struct({ invoice_id: Schema.String }) })
@@ -196,7 +225,9 @@ const GuestInvoice = Schema.Struct({
     delivered_time: Time,
     /** `false` on every order so far; what a refunded one says is unknown, so it's read by `flag`. */
     refunded: Schema.optional(Schema.Unknown),
-    gift_info: Schema.optional(Schema.NullOr(Schema.Struct({ recipient_email: Schema.optional(Schema.NullOr(Schema.String)) })))
+    gift_info: Schema.optional(
+      Schema.NullOr(Schema.Struct({ recipient_email: Schema.optional(Schema.NullOr(Schema.String)) }))
+    )
   }))
 })
 
@@ -215,7 +246,9 @@ export interface InvoiceFacts {
     readonly txIds: ReadonlyArray<string>
     readonly partial: boolean
   } | undefined
-  readonly orders: ReadonlyArray<{ readonly status: string; readonly delivered?: string | undefined; readonly refunded?: boolean | undefined }>
+  readonly orders: ReadonlyArray<
+    { readonly status: string; readonly delivered?: string | undefined; readonly refunded?: boolean | undefined }
+  >
   /** Each order's gift recipient (a guest's Checkout Email): to compare, never to keep. */
   readonly recipients: ReadonlyArray<string>
 }
@@ -227,10 +260,14 @@ export const flag = (v: unknown): boolean | undefined =>
     : typeof v === "number"
     ? v !== 0
     : typeof v === "string"
-    ? /^(true|yes|1|refunded|full|partial)$/i.test(v.trim()) ? true : /^(false|no|0|none|)$/i.test(v.trim()) ? false : undefined
+    ? /^(true|yes|1|refunded|full|partial)$/i.test(v.trim())
+      ? true
+      : /^(false|no|0|none|)$/i.test(v.trim())
+      ? false
+      : undefined
     : undefined
 
-const when = (t: string | null | undefined) => (t && !Number.isNaN(Date.parse(t)) ? new Date(t).toISOString() : undefined)
+const when = (t: string | null | undefined) => t && !Number.isNaN(Date.parse(t)) ? new Date(t).toISOString() : undefined
 
 export const factsOf = (i: typeof GuestInvoice.Type): InvoiceFacts => {
   const p = i.detected_payment_info
@@ -250,21 +287,30 @@ export const factsOf = (i: typeof GuestInvoice.Type): InvoiceFacts => {
       }
       : undefined,
     orders: i.orders.map((o) => ({ status: o.status, delivered: when(o.delivered_time), refunded: flag(o.refunded) })),
-    recipients: i.orders.flatMap((o) => (o.gift_info?.recipient_email ? [o.gift_info.recipient_email] : []))
+    recipients: i.orders.flatMap((o) => o.gift_info?.recipient_email ? [o.gift_info.recipient_email] : [])
   }
 }
 
 /** Bitrefill counted our payment, `signature`, on the invoice. */
-export const paymentSeen = (f: Pick<InvoiceFacts, "payment">, signature: string) => f.payment?.txIds.includes(signature) ?? false
+export const paymentSeen = (f: Pick<InvoiceFacts, "payment">, signature: string) =>
+  f.payment?.txIds.includes(signature) ?? false
 
 /**
  * Bitrefill's word on refunding an invoice's failed orders (all its undelivered ones when the invoice itself failed):
  * "yes" when it says each is refunded, "no" when it says one isn't, else "unknown".
  */
 export const refundWord = (f: Pick<InvoiceFacts, "status" | "orders">): "yes" | "no" | "unknown" => {
-  const failed = f.orders.filter((o) => (GUEST_FAILED.test(f.status) ? o.status !== "delivered" : GUEST_FAILED.test(o.status)))
-  const said = failed.map((o) => (/^refunded$/i.test(o.status) ? true : o.refunded))
-  return failed.length === 0 ? "unknown" : said.every((r) => r === true) ? "yes" : said.some((r) => r === false) ? "no" : "unknown"
+  const failed = f.orders.filter((o) =>
+    GUEST_FAILED.test(f.status) ? o.status !== "delivered" : GUEST_FAILED.test(o.status)
+  )
+  const said = failed.map((o) => /^refunded$/i.test(o.status) ? true : o.refunded)
+  return failed.length === 0
+    ? "unknown"
+    : said.every((r) => r === true)
+    ? "yes"
+    : said.some((r) => r === false)
+    ? "no"
+    : "unknown"
 }
 /** USDC on Solana: the only coin a guest invoice is paid in (ADR-0015), from the Pay Wallet. */
 const SOLANA_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
@@ -312,7 +358,11 @@ export type CardDelivery =
  * the order Bitrefill keeps.
  */
 export const matchOrders = <
-  O extends { readonly product?: { readonly id: string; readonly value?: unknown } | undefined; readonly order_id?: string; readonly id?: string }
+  O extends {
+    readonly product?: { readonly id: string; readonly value?: unknown } | undefined
+    readonly order_id?: string
+    readonly id?: string
+  }
 >(
   cards: ReadonlyArray<Card & { readonly orderId?: string | undefined }>,
   orders: ReadonlyArray<O>
@@ -325,7 +375,10 @@ export const matchOrders = <
   })
   return cards.map((card, i) => {
     if (card.orderId !== undefined) return held[i]! >= 0 ? orders[held[i]!] : undefined
-    let k = orders.findIndex((o, j) => !taken.has(j) && o.product?.id === card.id && (o.product.value === undefined || String(o.product.value) === card.value))
+    let k = orders.findIndex((o, j) =>
+      !taken.has(j) && o.product?.id === card.id &&
+      (o.product.value === undefined || String(o.product.value) === card.value)
+    )
     if (k < 0 && !taken.has(i) && orders[i] && !orders[i].product) k = i
     if (k < 0) return undefined
     taken.add(k)
@@ -336,7 +389,13 @@ export const matchOrders = <
 export type Order =
   | { readonly _tag: "Ordered"; readonly invoiceId: string }
   /** A guest invoice, unpaid: pay exactly `amount` (USDC base units) to `payTo` on Solana; read it back with `accessToken`. */
-  | { readonly _tag: "Invoiced"; readonly invoiceId: string; readonly accessToken: string; readonly payTo: string; readonly amount: number }
+  | {
+    readonly _tag: "Invoiced"
+    readonly invoiceId: string
+    readonly accessToken: string
+    readonly payTo: string
+    readonly amount: number
+  }
   /** Our USD credit can't cover it; nothing was created or paid, so it can be ordered again later. */
   | { readonly _tag: "NoCredit"; readonly reason: string }
   /** Bitrefill refused before creating or paying anything. */
@@ -372,12 +431,14 @@ class Rejected extends Data.TaggedError("Rejected")<{ readonly reason: string }>
 const REFUSED_BEFORE_PAYMENT = new Set(["INVALID_INPUT", "PRODUCT_NOT_FOUND", "NOT_FOUND", "OUT_OF_STOCK"])
 // HTTP statuses that mean the MCP endpoint turned the request away without running the tool.
 const REFUSED_STATUS = new Set([400, 401, 403, 404, 429])
-const httpStatus = (e: unknown) => (HttpClientError.isHttpClientError(e) ? e.response?.status ?? 0 : 0)
+const httpStatus = (e: unknown) => HttpClientError.isHttpClientError(e) ? e.response?.status ?? 0 : 0
 /** A refusal with its status and the start of Bitrefill's reply, which says why (e.g. purchase_limit_reached). */
 const refusal = (e: unknown) =>
   (HttpClientError.isHttpClientError(e) && e.response ? e.response.text : Effect.succeed("")).pipe(
     Effect.orElseSucceed(() => ""),
-    Effect.flatMap((body) => Effect.fail(new Rejected({ reason: `HTTP ${httpStatus(e)} ${body.slice(0, 300)}`.trim() })))
+    Effect.flatMap((body) =>
+      Effect.fail(new Rejected({ reason: `HTTP ${httpStatus(e)} ${body.slice(0, 300)}`.trim() }))
+    )
   )
 
 // MCP allows 30 calls a minute per key. A mainnet server needs a guest client to start (main.ts), so there the key
@@ -413,7 +474,8 @@ export const NO_SUCH_VOUCHER = "No such voucher"
 /** What `voucher` fails with when no lookup can be sent this minute; Purchases doesn't count it as a missing card. */
 const PRICES_BUSY = "Prices are busy right now; try again in a minute"
 /** The same, for a card no listing knows: it may be a mistyped link, which we can't tell until the minute is over. */
-const UNKNOWN_BUSY = "Prices are busy right now, so we couldn't check this card. If you typed its link, check it; otherwise try again in a minute."
+const UNKNOWN_BUSY =
+  "Prices are busy right now, so we couldn't check this card. If you typed its link, check it; otherwise try again in a minute."
 /** Bitrefill's answer for a card it doesn't have: "Product 'x' was not found.", or a tool error coded so. */
 const NO_SUCH_PRODUCT = /was not found|NOT_FOUND/
 /** The least time between two delivery polls on the guest login, across all purchases: 20 a minute. */
@@ -433,14 +495,29 @@ export interface BrowseOptions {
  * doesn't know (music, pizza, voucher and other aren't), so only names checked against its API go here.
  */
 const CATEGORY_MAP: Record<Category, ReadonlyArray<string>> = {
-  shopping: ["online-marketplaces", "department-stores", "ecommerce", "retail", "apparel", "electronics", "home", "health-beauty", "cosmetics", "sports-n-outdoors", "gifts", "multi-brand"],
+  shopping: [
+    "online-marketplaces",
+    "department-stores",
+    "ecommerce",
+    "retail",
+    "apparel",
+    "electronics",
+    "home",
+    "health-beauty",
+    "cosmetics",
+    "sports-n-outdoors",
+    "gifts",
+    "multi-brand"
+  ],
   food: ["food", "restaurants", "groceries", "food-delivery"],
   games: ["games", "game-stores"],
   entertainment: ["entertainment", "streaming", "experiences"],
   travel: ["travel", "accommodation", "flights", "online-travel-agencies", "cruises", "transportation"]
 }
 /** EU members: Bitrefill's Europe-wide cards ("EU") work in each of them too. */
-const EU_MEMBERS = new Set("AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE".split(" "))
+const EU_MEMBERS = new Set(
+  "AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE".split(" ")
+)
 /** Whose cards work in a country: its own, Europe-wide ones in an EU member, and worldwide ones ("XI"). */
 export const regionsFor = (country: string) => [country, ...(EU_MEMBERS.has(country) ? ["EU"] : []), "XI"]
 
@@ -475,14 +552,38 @@ const POPULAR_BRANDS: ReadonlyArray<RegExp> = [
   /^uber( eats| money [a-z]{3})?$/i,
   /^airbnb\b/i,
   // Each country's own favourites (India's lead its row: LOCAL_FIRST).
-  /^tesco\b/i, /^argos\b/i, /^deliveroo\b/i, /^just eat\b/i,
-  /^zalando\b/i, /^media ?markt\b/i, /^lieferando\b/i,
-  /^target\b/i, /^best buy\b/i, /^tim hortons\b/i, /^woolworths\b/i, /^coles\b/i,
-  /^shopee\b/i, /^grab/i, /^carrefour\b/i, /^ikea\b/i,
+  /^tesco\b/i,
+  /^argos\b/i,
+  /^deliveroo\b/i,
+  /^just eat\b/i,
+  /^zalando\b/i,
+  /^media ?markt\b/i,
+  /^lieferando\b/i,
+  /^target\b/i,
+  /^best buy\b/i,
+  /^tim hortons\b/i,
+  /^woolworths\b/i,
+  /^coles\b/i,
+  /^shopee\b/i,
+  /^grab/i,
+  /^carrefour\b/i,
+  /^ikea\b/i,
   // Then games and other brands people know.
-  /^nintendo eshop\b/i, /^roblox\b/i, /^valorant\b(?!.*latam)/i, /^league of legends\b(?!.*latam)/i, /^fortnite\b/i,
-  /^minecraft\b/i, /^pubg\b/i, /^razer gold\b/i,
-  /^starbucks\b/i, /^hotels\.com\b/i, /^nike\b/i, /^adidas\b/i, /^sephora\b/i, /^decathlon\b/i, /^disney\b/i
+  /^nintendo eshop\b/i,
+  /^roblox\b/i,
+  /^valorant\b(?!.*latam)/i,
+  /^league of legends\b(?!.*latam)/i,
+  /^fortnite\b/i,
+  /^minecraft\b/i,
+  /^pubg\b/i,
+  /^razer gold\b/i,
+  /^starbucks\b/i,
+  /^hotels\.com\b/i,
+  /^nike\b/i,
+  /^adidas\b/i,
+  /^sephora\b/i,
+  /^decathlon\b/i,
+  /^disney\b/i
 ]
 const POPULAR_LIMIT = 12
 /**
@@ -490,7 +591,16 @@ const POPULAR_LIMIT = 12
  * POPULAR_BRANDS. India has no Amazon gift card on Bitrefill (only Prime and Fresh), so none is listed.
  */
 const LOCAL_FIRST: Readonly<Record<string, ReadonlyArray<RegExp>>> = {
-  IN: [/^swiggy\b/i, /^zomato\b/i, /^flipkart\b/i, /^myntra\b/i, /^blinkit\b/i, /^bookmyshow\b/i, /^makemytrip\b/i, /^bigbasket\b/i]
+  IN: [
+    /^swiggy\b/i,
+    /^zomato\b/i,
+    /^flipkart\b/i,
+    /^myntra\b/i,
+    /^blinkit\b/i,
+    /^bookmyshow\b/i,
+    /^makemytrip\b/i,
+    /^bigbasket\b/i
+  ]
 }
 
 interface Branded {
@@ -511,7 +621,11 @@ export const popularBrands = <P extends Branded>(cards: ReadonlyArray<P>) => ({
  * Up to 12 popular cards, one per brand: the country's own card, else a Europe-wide one in an EU member,
  * else a worldwide one (as regionsFor). With no country, worldwide cards only.
  */
-export const pickPopular = <P extends Branded>(brands: ReturnType<typeof popularBrands<P>>, country?: string, category?: Category) => {
+export const pickPopular = <P extends Branded>(
+  brands: ReturnType<typeof popularBrands<P>>,
+  country?: string,
+  category?: Category
+) => {
   const regions = country ? regionsFor(country) : ["XI"]
   const cats = category ? CATEGORY_MAP[category] : undefined
   const picks: Array<P> = []
@@ -533,8 +647,15 @@ export const isTestMerchant = (p: { readonly id: string; readonly name: string; 
   p.id.endsWith("-syldavia") || (p.country_code === "KN" && /test/i.test(`${p.id} ${p.name}`))
 
 /** Only cards delivered as a code can be bought here: top-ups need a phone number or account we can't send. */
-const sellable = (p: { id: string; name: string; country_code: string; recipient_type?: string | undefined; in_stock?: boolean | undefined }) =>
-  (p.recipient_type ?? "none") === "none" && p.in_stock !== false && !isTestMerchant(p)
+const sellable = (
+  p: {
+    id: string
+    name: string
+    country_code: string
+    recipient_type?: string | undefined
+    in_stock?: boolean | undefined
+  }
+) => (p.recipient_type ?? "none") === "none" && p.in_stock !== false && !isTestMerchant(p)
 
 /**
  * What a Bitrefill product id looks like; anything else is refused before spending a lookup. Some carry an underscore
@@ -557,9 +678,11 @@ export const usdToMicro = (usd: string): number => {
 
 /** The contract refuses purchases under 0.5 USDC (MIN_REFERENCE_PRICE), so smaller amounts are never offered. */
 export const MIN_PRICE = 500_000
-export const forSale = <P extends { priceMicroUsdc: number }>(packages: ReadonlyArray<P>) => packages.filter((p) => p.priceMicroUsdc >= MIN_PRICE)
+export const forSale = <P extends { priceMicroUsdc: number }>(packages: ReadonlyArray<P>) =>
+  packages.filter((p) => p.priceMicroUsdc >= MIN_PRICE)
 /** Amounts Bitrefill sells that Luckout can't, because they're under the minimum. */
-export const tooSmall = <P extends { priceMicroUsdc: number }>(packages: ReadonlyArray<P>) => packages.filter((p) => p.priceMicroUsdc < MIN_PRICE)
+export const tooSmall = <P extends { priceMicroUsdc: number }>(packages: ReadonlyArray<P>) =>
+  packages.filter((p) => p.priceMicroUsdc < MIN_PRICE)
 
 export class Bitrefill extends Context.Service<Bitrefill, {
   /** Orders are guest invoices paid from the Pay Wallet (ADR-0015), not store credit. */
@@ -576,7 +699,10 @@ export class Bitrefill extends Context.Service<Bitrefill, {
    * customer is buying, so the lookup may use the whole budget, not just browsing's share. `page`: only to show on the
    * card's page, so a price up to 10 minutes old will do.
    */
-  voucher(id: string, options?: { readonly purchase?: boolean; readonly page?: boolean }): Effect.Effect<Voucher, BitrefillUnavailable>
+  voucher(
+    id: string,
+    options?: { readonly purchase?: boolean; readonly page?: boolean }
+  ): Effect.Effect<Voucher, BitrefillUnavailable>
   /**
    * Orders a card. With guest checkout it's an unpaid invoice to pay from the Pay Wallet, placed as a guest
    * with the customer's Checkout Email or on their own Bitrefill account; otherwise it's paid at once from the
@@ -592,7 +718,10 @@ export class Bitrefill extends Context.Service<Bitrefill, {
     invoiceId: string,
     accessToken: string | undefined,
     cards: ReadonlyArray<Card>
-  ): Effect.Effect<{ readonly cards: ReadonlyArray<CardDelivery>; readonly invoice?: InvoiceFacts | undefined }, BitrefillUnavailable>
+  ): Effect.Effect<
+    { readonly cards: ReadonlyArray<CardDelivery>; readonly invoice?: InvoiceFacts | undefined },
+    BitrefillUnavailable
+  >
   /** Reads a guest invoice once: what Bitrefill says about it besides its codes. */
   invoice(invoiceId: string, accessToken: string): Effect.Effect<InvoiceFacts, BitrefillUnavailable>
   /** Bitrefill's order limit with `inFlight` orders about to be placed (see orderRoom); undefined if its invoices can't be read. */
@@ -611,7 +740,9 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       const guest = !testnet && guestLogin.newest() !== undefined
 
       const http = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk)
-      const base = http.pipe(HttpClient.mapRequest(Option.isSome(apiKey) ? HttpClientRequest.bearerToken(apiKey.value) : (r) => r))
+      const base = http.pipe(
+        HttpClient.mapRequest(Option.isSome(apiKey) ? HttpClientRequest.bearerToken(apiKey.value) : (r) => r)
+      )
       const rest = base.pipe(
         HttpClient.mapRequest(flow(HttpClientRequest.prependUrl(restUrl), HttpClientRequest.acceptJson)),
         HttpClient.timeout("15 seconds")
@@ -622,7 +753,8 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       const guestClient = http.pipe(HttpClient.timeout("45 seconds"))
       const mcpUrl = new URL("/mcp", restUrl).href
       // Only reads are retried: retrying a purchase could buy twice.
-      const retry = <A, E>(self: Effect.Effect<A, E>) => Effect.retry(self, { schedule: Schedule.exponential(200), times: 3 })
+      const retry = <A, E>(self: Effect.Effect<A, E>) =>
+        Effect.retry(self, { schedule: Schedule.exponential(200), times: 3 })
 
       const unavailable = (cause: unknown) =>
         new BitrefillUnavailable({
@@ -642,27 +774,42 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       const mcp = <A, I>(name: string, args: object, schema: Schema.Codec<A, I>, token?: string) =>
         HttpClientRequest.post(mcpUrl).pipe(
           HttpClientRequest.setHeader("Accept", "application/json, text/event-stream"),
-          HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+          HttpClientRequest.bodyJsonUnsafe({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name, arguments: args }
+          }),
           token === undefined ? mcpClient.execute : (r) => guestClient.execute(HttpClientRequest.bearerToken(r, token)),
           Effect.flatMap((r) => r.text),
-          Effect.catch((e): Effect.Effect<never, Rejected | BitrefillUnavailable> => (REFUSED_STATUS.has(httpStatus(e)) ? refusal(e) : Effect.fail(unavailable(e)))),
+          Effect.catch((e): Effect.Effect<never, Rejected | BitrefillUnavailable> =>
+            REFUSED_STATUS.has(httpStatus(e)) ? refusal(e) : Effect.fail(unavailable(e))
+          ),
           Effect.flatMap((body) =>
             Effect.try({
               try: () => {
                 const line = body.split("\n").find((l) => l.startsWith("data: ")) ?? body
                 const { result, error } = JSON.parse(line.replace(/^data: /, ""))
                 const text: string = result?.content?.[0]?.text ?? ""
-                const parse = () => (text.trimStart().startsWith("{") ? JSON.parse(text) : decodeToon(text))
+                const parse = () => text.trimStart().startsWith("{") ? JSON.parse(text) : decodeToon(text)
                 if (error) throw new Error(`${name}: ${error.message}`)
                 if (result?.isError) {
                   // Tool errors read like `error: Balance too low / code: INVALID_INPUT`.
-                  const e = (() => { try { return parse() } catch { return {} } })() as { error?: string; code?: string }
-                  if ((e.code && REFUSED_BEFORE_PAYMENT.has(e.code)) || ORDER_LIMIT.test(text)) throw new Rejected({ reason: `${e.error ?? text} (${e.code})` })
+                  const e = (() => {
+                    try {
+                      return parse()
+                    } catch {
+                      return {}
+                    }
+                  })() as { error?: string; code?: string }
+                  if ((e.code && REFUSED_BEFORE_PAYMENT.has(e.code)) || ORDER_LIMIT.test(text)) {
+                    throw new Rejected({ reason: `${e.error ?? text} (${e.code})` })
+                  }
                   throw new Error(`${name}: ${text}`)
                 }
                 return parse()
               },
-              catch: (e) => (e instanceof Rejected ? e : unavailable(e))
+              catch: (e) => e instanceof Rejected ? e : unavailable(e)
             })
           ),
           Effect.flatMap((u) => Schema.decodeUnknownEffect(schema)(u).pipe(Effect.mapError(unavailable)))
@@ -671,8 +818,11 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       // The guest login is renewed at once when Bitrefill stops taking it (a 401 means the tool didn't run, so the call
       // is safe to make again).
       const asGuest = <A, I>(name: string, args: object, schema: Schema.Codec<A, I>) => {
-        const once = (renew: boolean) => Effect.flatMap(guestLogin.token(renew), (token) => mcp(name, args, schema, token))
-        return once(false).pipe(Effect.catchTag("Rejected", (e) => (e.reason.startsWith("HTTP 401") ? once(true) : Effect.fail(e))))
+        const once = (renew: boolean) =>
+          Effect.flatMap(guestLogin.token(renew), (token) => mcp(name, args, schema, token))
+        return once(false).pipe(
+          Effect.catchTag("Rejected", (e) => e.reason.startsWith("HTTP 401") ? once(true) : Effect.fail(e))
+        )
       }
 
       const images = (p: { image?: string | undefined; logo_background?: string | undefined }) => ({
@@ -720,7 +870,11 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         const cards: Array<Listed> = []
         for (let start = 0;; start += PAGE) {
           if (start > 0) yield* Effect.sleep(COPY_PAGE_GAP)
-          const page = yield* get("/products", Schema.Array(Product), { start: String(start), limit: String(PAGE), category: ALL_GIFT_CARDS.join(",") })
+          const page = yield* get("/products", Schema.Array(Product), {
+            start: String(start),
+            limit: String(PAGE),
+            category: ALL_GIFT_CARDS.join(",")
+          })
           cards.push(...page.filter(sellable).map(listedOf))
           if (page.length < PAGE) break
         }
@@ -744,7 +898,9 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         Effect.suspend(() => {
           if (catalog.length === 0) {
             return Effect.fail(new BitrefillUnavailable({
-              message: Option.isNone(apiKey) ? "BITREFILL_API_KEY is not set" : "The shop is still loading its cards. Try again in a minute."
+              message: Option.isNone(apiKey)
+                ? "BITREFILL_API_KEY is not set"
+                : "The shop is still loading its cards. Try again in a minute."
             }))
           }
           const typed = searchable(q ?? "")
@@ -773,13 +929,22 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         // A country shows the cards that work there (regionsFor); nothing else is assumed.
         const regions = opts.country ? regionsFor(opts.country) : undefined
         const cats = opts.category ? CATEGORY_MAP[opts.category] : undefined
-        const cards = yield* fromCopy(q, (c) => (!regions || regions.includes(c.country_code)) && (!cats || (c.categories ?? []).some((x) => cats.includes(x))))
+        const cards = yield* fromCopy(
+          q,
+          (c) =>
+            (!regions || regions.includes(c.country_code)) &&
+            (!cats || (c.categories ?? []).some((x) => cats.includes(x)))
+        )
         const start = Math.max(0, Math.floor(opts.start ?? 0)) || 0
         const next = start + BROWSE_PAGE
-        return new CatalogPage({ items: cards.slice(start, next).map(summary), ...(next < cards.length ? { next } : {}) })
+        return new CatalogPage({
+          items: cards.slice(start, next).map(summary),
+          ...(next < cards.length ? { next } : {})
+        })
       })
 
-      const popular = (country?: string, category?: Category) => Effect.sync(() => pickPopular(brands, country, category).map(summary))
+      const popular = (country?: string, category?: Category) =>
+        Effect.sync(() => pickPopular(brands, country, category).map(summary))
 
       // The last 60 seconds' lookups, oldest first: at most 27, so no 60 seconds ever hold more.
       // ponytail: in memory, one process (ADR-0006); a shared limiter if the server ever scales out.
@@ -811,10 +976,16 @@ export class Bitrefill extends Context.Service<Bitrefill, {
             // Bitrefill's own limit is a busy minute like ours: it says nothing about the card.
             if (why.startsWith("HTTP 429")) return new BitrefillUnavailable({ message: PRICES_BUSY })
             // A refusal of the whole request (an HTTP status) says nothing about the card.
-            if (NO_SUCH_PRODUCT.test(why) && !why.startsWith("HTTP ")) return new BitrefillUnavailable({ message: NO_SUCH_VOUCHER })
+            if (NO_SUCH_PRODUCT.test(why) && !why.startsWith("HTTP ")) {
+              return new BitrefillUnavailable({ message: NO_SUCH_VOUCHER })
+            }
             return e._tag === "Rejected" ? unavailable(e.reason) : e
           }),
-          Effect.tapError((e) => (e.message === NO_SUCH_VOUCHER ? Effect.map(Clock.currentTimeMillis, (at) => remember(missing, id, at)) : Effect.void)),
+          Effect.tapError((e) =>
+            e.message === NO_SUCH_VOUCHER
+              ? Effect.map(Clock.currentTimeMillis, (at) => remember(missing, id, at))
+              : Effect.void
+          ),
           Effect.tap((product) =>
             Effect.map(Clock.currentTimeMillis, (at) => {
               listed.add(id)
@@ -844,10 +1015,16 @@ export class Bitrefill extends Context.Service<Bitrefill, {
           Effect.flatMap(Clock.currentTimeMillis, (now) => {
             const unlisted = !isListed(id)
             const gone = missing.get(id)
-            if (unlisted && gone !== undefined && now - gone < NOT_FOUND_MS) return Effect.fail(new BitrefillUnavailable({ message: NO_SUCH_VOUCHER }))
-            return lookup(id, recent(id, now) ? BROWSE_LOOKUPS_PER_MINUTE - FIRST_VIEW_LOOKUPS : BROWSE_LOOKUPS_PER_MINUTE, unlisted)
+            if (unlisted && gone !== undefined && now - gone < NOT_FOUND_MS) {
+              return Effect.fail(new BitrefillUnavailable({ message: NO_SUCH_VOUCHER }))
+            }
+            return lookup(
+              id,
+              recent(id, now) ? BROWSE_LOOKUPS_PER_MINUTE - FIRST_VIEW_LOOKUPS : BROWSE_LOOKUPS_PER_MINUTE,
+              unlisted
+            )
           }),
-        { capacity: 1_000, timeToLive: (exit) => (Exit.isSuccess(exit) ? "1 minute" : "5 seconds") }
+        { capacity: 1_000, timeToLive: (exit) => Exit.isSuccess(exit) ? "1 minute" : "5 seconds" }
       )
       // A page or quote takes a price at most `maxAge` old; past that, a new one if a lookup is free, else (or when
       // Bitrefill doesn't answer) the last one we had while it's under an hour old.
@@ -859,7 +1036,7 @@ export class Bitrefill extends Context.Service<Bitrefill, {
           const last = recent(id, now)
           if (last && now - last.at < maxAge) return Effect.succeed(last.product)
           return Cache.get(browseLookups, id).pipe(
-            Effect.catch((e) => (last && e.message !== NO_SUCH_VOUCHER ? Effect.succeed(last.product) : Effect.fail(e)))
+            Effect.catch((e) => last && e.message !== NO_SUCH_VOUCHER ? Effect.succeed(last.product) : Effect.fail(e))
           )
         })
       // A purchase takes a price at most a minute old, and otherwise looks it up on the whole budget: a browsing
@@ -870,41 +1047,54 @@ export class Bitrefill extends Context.Service<Bitrefill, {
           return last && now - last.at < FRESH_PRICE_MS ? Effect.succeed(last.product) : lookup(id, LOOKUPS_PER_MINUTE)
         })
 
-      const voucher = Effect.fn("Bitrefill.voucher")(function*(id: string, options?: { readonly purchase?: boolean; readonly page?: boolean }) {
-        // Refused before anything is spent, so junk ids can't use up the lookups.
-        if (!PRODUCT_ID.test(id)) return yield* new BitrefillUnavailable({ message: NO_SUCH_VOUCHER })
-        if (testnet && !isTest(id)) {
-          return yield* new BitrefillUnavailable({ message: "This is the testnet demo: only Bitrefill's test cards can be bought here." })
-        }
-        if (isTest(id)) {
-          const p = yield* get(`/products/${encodeURIComponent(id)}`, Product)
+      const voucher = Effect.fn("Bitrefill.voucher")(
+        function*(id: string, options?: { readonly purchase?: boolean; readonly page?: boolean }) {
+          // Refused before anything is spent, so junk ids can't use up the lookups.
+          if (!PRODUCT_ID.test(id)) return yield* new BitrefillUnavailable({ message: NO_SUCH_VOUCHER })
+          if (testnet && !isTest(id)) {
+            return yield* new BitrefillUnavailable({
+              message: "This is the testnet demo: only Bitrefill's test cards can be bought here."
+            })
+          }
+          if (isTest(id)) {
+            const p = yield* get(`/products/${encodeURIComponent(id)}`, Product)
+            return new Voucher({
+              id: p.id,
+              name: p.name,
+              countryCode: p.country_code,
+              currency: p.currency,
+              ...images(p),
+              // Test products are free on Bitrefill; price them at their USD face value.
+              packages: forSale((p.packages ?? []).flatMap((pkg) =>
+                pkg.amount === undefined
+                  ? []
+                  : [{ value: pkg.value, priceMicroUsdc: Math.round(pkg.amount * 1_000_000) }]
+              ))
+            })
+          }
+          const p = yield* (options?.purchase
+            ? purchasePrice(id)
+            : shownPrice(id, options?.page ? PAGE_PRICE_MS : FRESH_PRICE_MS))
+          if (isTestMerchant(p)) {
+            return yield* new BitrefillUnavailable({ message: NO_SUCH_VOUCHER })
+          }
+          // Smallest first: Bitrefill lists most cards largest first.
+          const all = p.packages.map((pkg) => ({
+            value: pkg.package_value,
+            priceMicroUsdc: usdToMicro(pkg.payment_price)
+          })).sort((a, b) => a.priceMicroUsdc - b.priceMicroUsdc)
           return new Voucher({
             id: p.id,
             name: p.name,
             countryCode: p.country_code,
             currency: p.currency,
-            ...images(p),
-            // Test products are free on Bitrefill; price them at their USD face value.
-            packages: forSale((p.packages ?? []).flatMap((pkg) =>
-              pkg.amount === undefined ? [] : [{ value: pkg.value, priceMicroUsdc: Math.round(pkg.amount * 1_000_000) }]
-            ))
+            ...logos.get(p.id),
+            packages: forSale(all),
+            tooSmall: tooSmall(all),
+            ...about(p)
           })
         }
-        const p = yield* (options?.purchase ? purchasePrice(id) : shownPrice(id, options?.page ? PAGE_PRICE_MS : FRESH_PRICE_MS))
-        if (isTestMerchant(p)) return yield* new BitrefillUnavailable({ message: NO_SUCH_VOUCHER })
-        // Smallest first: Bitrefill lists most cards largest first.
-        const all = p.packages.map((pkg) => ({ value: pkg.package_value, priceMicroUsdc: usdToMicro(pkg.payment_price) })).sort((a, b) => a.priceMicroUsdc - b.priceMicroUsdc)
-        return new Voucher({
-          id: p.id,
-          name: p.name,
-          countryCode: p.country_code,
-          currency: p.currency,
-          ...logos.get(p.id),
-          packages: forSale(all),
-          tooSmall: tooSmall(all),
-          ...about(p)
-        })
-      })
+      )
 
       const createInvoice = (cards: ReadonlyArray<Card>) =>
         cards.every((c) => isTest(c.id))
@@ -918,7 +1108,9 @@ export class Bitrefill extends Context.Service<Bitrefill, {
             Effect.flatMap(HttpClientResponse.schemaBodyJson(data(Invoice))),
             Effect.map((r) => r.data.id),
             // A 4xx (e.g. 403 not_available, 400 purchase_limit_reached) means no invoice was created.
-            Effect.catch((e): Effect.Effect<never, Rejected | BitrefillUnavailable> => (httpStatus(e) >= 400 && httpStatus(e) < 500 ? refusal(e) : Effect.fail(unavailable(e))))
+            Effect.catch((e): Effect.Effect<never, Rejected | BitrefillUnavailable> =>
+              httpStatus(e) >= 400 && httpStatus(e) < 500 ? refusal(e) : Effect.fail(unavailable(e))
+            )
           )
           : mcp("buy-products", {
             cart_items: cards.map((c) => ({ product_id: c.id, package_value: c.value })),
@@ -930,8 +1122,11 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       // 5 minutes, and again after each invoice we create; the 24-hour window is applied when it's used.
       const InvoiceTime = Schema.Struct({ created_time: Schema.String })
       const invoiceTimes = yield* Cache.makeWith(
-        (_: "recent") => get("/invoices", Schema.Array(InvoiceTime), { limit: "50" }).pipe(Effect.map((l) => l.map((i) => Date.parse(i.created_time)))),
-        { capacity: 1, timeToLive: (exit) => (Exit.isSuccess(exit) ? "5 minutes" : "30 seconds") }
+        (_: "recent") =>
+          get("/invoices", Schema.Array(InvoiceTime), { limit: "50" }).pipe(
+            Effect.map((l) => l.map((i) => Date.parse(i.created_time)))
+          ),
+        { capacity: 1, timeToLive: (exit) => Exit.isSuccess(exit) ? "5 minutes" : "30 seconds" }
       )
       const invoiced = Cache.invalidate(invoiceTimes, "recent")
       // ponytail: in memory, one process. If Bitrefill refuses for its limit while our count says there's
@@ -942,9 +1137,13 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         guest ? Effect.succeed(undefined) : Cache.get(invoiceTimes, "recent").pipe(
           Effect.map((times): OrderRoom => {
             const room = orderRoom(times, inFlight, Date.now())
-            return room.reopensAt === undefined && refusedUntil > Date.now() ? { ...room, reopensAt: refusedUntil } : room
+            return room.reopensAt === undefined && refusedUntil > Date.now()
+              ? { ...room, reopensAt: refusedUntil }
+              : room
           }),
-          Effect.tapError((e) => Effect.logWarning(`couldn't read Bitrefill's invoices for its order limit: ${e.message}`)),
+          Effect.tapError((e) =>
+            Effect.logWarning(`couldn't read Bitrefill's invoices for its order limit: ${e.message}`)
+          ),
           Effect.orElseSucceed(() => undefined)
         )
 
@@ -958,18 +1157,39 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         return ("email" in buyer
           ? asGuest("buy-products", {
             ...args,
-            cart_items: items.map((item) => ({ ...item, gift: { recipient_email: buyer.email, recipient_name: buyer.email.split("@")[0]!.slice(0, 100), sender_name: "Luckout" } })),
+            cart_items: items.map((item) => ({
+              ...item,
+              gift: {
+                recipient_email: buyer.email,
+                recipient_name: buyer.email.split("@")[0]!.slice(0, 100),
+                sender_name: "Luckout"
+              }
+            })),
             email: buyer.email
           }, GuestPurchase)
           : mcp("buy-products", { ...args, cart_items: items }, GuestPurchase, buyer.token)).pipe(
-          Effect.flatMap(({ response: r }): Effect.Effect<Order, Rejected> => {
-            const pay = r.payment_info
-            if (pay.contractAddress !== SOLANA_USDC_MINT) return Effect.fail(new Rejected({ reason: `invoice ${r.invoice_id} wants ${pay.contractAddress}, not USDC on Solana` }))
-            if (!solanaAddress(pay.address)) return Effect.fail(new Rejected({ reason: `invoice ${r.invoice_id} has a malformed address` }))
-            if (!Number.isSafeInteger(pay.altBasePrice) || pay.altBasePrice <= 0) return Effect.fail(new Rejected({ reason: `invoice ${r.invoice_id} has no usable amount` }))
-            return Effect.succeed({ _tag: "Invoiced", invoiceId: r.invoice_id, accessToken: r.invoice_access_token, payTo: pay.address, amount: pay.altBasePrice })
-          })
-        )
+            Effect.flatMap(({ response: r }): Effect.Effect<Order, Rejected> => {
+              const pay = r.payment_info
+              if (pay.contractAddress !== SOLANA_USDC_MINT) {
+                return Effect.fail(
+                  new Rejected({ reason: `invoice ${r.invoice_id} wants ${pay.contractAddress}, not USDC on Solana` })
+                )
+              }
+              if (!solanaAddress(pay.address)) {
+                return Effect.fail(new Rejected({ reason: `invoice ${r.invoice_id} has a malformed address` }))
+              }
+              if (!Number.isSafeInteger(pay.altBasePrice) || pay.altBasePrice <= 0) {
+                return Effect.fail(new Rejected({ reason: `invoice ${r.invoice_id} has no usable amount` }))
+              }
+              return Effect.succeed({
+                _tag: "Invoiced",
+                invoiceId: r.invoice_id,
+                accessToken: r.invoice_access_token,
+                payTo: pay.address,
+                amount: pay.altBasePrice
+              })
+            })
+          )
       }
 
       const order = Effect.fn("Bitrefill.order")(function*(cards: ReadonlyArray<Card>, buyer?: Buyer) {
@@ -978,10 +1198,17 @@ export class Bitrefill extends Context.Service<Bitrefill, {
           return yield* invoiceOrder(cards, buyer).pipe(
             // A 429 is Bitrefill's rate limit, not a verdict on the order: the tool never ran and no invoice exists,
             // so it's an unknown to try again (the reconciler does), never a refusal that refunds the customer.
-            Effect.catchTag("Rejected", (e): Effect.Effect<Order, BitrefillUnavailable> =>
-              e.reason.startsWith("HTTP 429")
-                ? Effect.fail(new BitrefillUnavailable({ message: `Bitrefill is rate limiting us; the order is tried again: ${e.reason}` }))
-                : Effect.succeed({ _tag: "Refused", reason: e.reason }))
+            Effect.catchTag(
+              "Rejected",
+              (e): Effect.Effect<Order, BitrefillUnavailable> =>
+                e.reason.startsWith("HTTP 429")
+                  ? Effect.fail(
+                    new BitrefillUnavailable({
+                      message: `Bitrefill is rate limiting us; the order is tried again: ${e.reason}`
+                    })
+                  )
+                  : Effect.succeed({ _tag: "Refused", reason: e.reason })
+            )
           )
         }
         return yield* createInvoice(cards).pipe(
@@ -989,7 +1216,11 @@ export class Bitrefill extends Context.Service<Bitrefill, {
           Effect.catchTag("Rejected", (e) => {
             const limit = ORDER_LIMIT.test(e.reason)
             if (limit) refusedUntil = Date.now() + 60 * 60 * 1000
-            return Effect.succeed<Order>(!limit && NO_CREDIT.test(e.reason) ? { _tag: "NoCredit", reason: e.reason } : { _tag: "Refused", reason: e.reason })
+            return Effect.succeed<Order>(
+              !limit && NO_CREDIT.test(e.reason)
+                ? { _tag: "NoCredit", reason: e.reason }
+                : { _tag: "Refused", reason: e.reason }
+            )
           }),
           Effect.ensuring(invoiced)
         )
@@ -1009,7 +1240,12 @@ export class Bitrefill extends Context.Service<Bitrefill, {
        * Where each card is, from the invoice's orders: delivered with its code, failed (the order or the whole invoice
        * ended without one), or still pending. Nothing settled at all is an unknown, tried again later.
        */
-      const cardsIn = <O extends { readonly product?: { readonly id: string; readonly value?: unknown } | undefined; readonly redemption_info?: Redemption | null | undefined }>(
+      const cardsIn = <
+        O extends {
+          readonly product?: { readonly id: string; readonly value?: unknown } | undefined
+          readonly redemption_info?: Redemption | null | undefined
+        }
+      >(
         cards: ReadonlyArray<Card>,
         orders: ReadonlyArray<O>,
         failed: (o: O | undefined) => string | undefined,
@@ -1020,20 +1256,38 @@ export class Bitrefill extends Context.Service<Bitrefill, {
           const why = failed(o)
           return why ? { _tag: "Failed", reason: why } : { _tag: "Pending" }
         })
-      const settled = (cards: ReadonlyArray<Card>, orders: ReadonlyArray<{ readonly product?: { readonly id: string; readonly value?: unknown } | undefined; readonly redemption_info?: Redemption | null | undefined; readonly status?: string }>, invoiceFailed: boolean) =>
-        invoiceFailed || matchOrders(cards, orders).every((o) => !!o && (!!o.redemption_info || GUEST_FAILED.test(o.status ?? "")))
+      const settled = (
+        cards: ReadonlyArray<Card>,
+        orders: ReadonlyArray<
+          {
+            readonly product?: { readonly id: string; readonly value?: unknown } | undefined
+            readonly redemption_info?: Redemption | null | undefined
+            readonly status?: string
+          }
+        >,
+        invoiceFailed: boolean
+      ) =>
+        invoiceFailed ||
+        matchOrders(cards, orders).every((o) => !!o && (!!o.redemption_info || GUEST_FAILED.test(o.status ?? "")))
 
       // What an order's `refunded` says when it isn't false: never seen yet, so the first one is logged (not sensitive).
       let refundedShown = false
       const readGuest = (invoiceId: string, accessToken: string) =>
-        Effect.andThen(pollSlot, asGuest("get-invoice-by-id", { invoice_id: invoiceId, invoice_access_token: accessToken }, GuestInvoice)).pipe(
-          Effect.mapError((e) => (e instanceof BitrefillUnavailable ? e : unavailable(e.reason))),
+        Effect.andThen(
+          pollSlot,
+          asGuest("get-invoice-by-id", { invoice_id: invoiceId, invoice_access_token: accessToken }, GuestInvoice)
+        ).pipe(
+          Effect.mapError((e) => e instanceof BitrefillUnavailable ? e : unavailable(e.reason)),
           retry,
           Effect.tap((i) => {
             const o = i.orders.find((o) => o.refunded !== undefined && o.refunded !== false)
             if (!o || refundedShown) return Effect.void
             refundedShown = true
-            return Effect.logWarning(`Bitrefill's order "refunded" reads ${typeof o.refunded} ${JSON.stringify(o.refunded)} (order ${o.status}, invoice ${invoiceId})`)
+            return Effect.logWarning(
+              `Bitrefill's order "refunded" reads ${typeof o.refunded} ${
+                JSON.stringify(o.refunded)
+              } (order ${o.status}, invoice ${invoiceId})`
+            )
           })
         )
 
@@ -1059,25 +1313,27 @@ export class Bitrefill extends Context.Service<Bitrefill, {
           }))
         )
 
-      const delivery = Effect.fn("Bitrefill.delivery")(function*(invoiceId: string, accessToken: string | undefined, cards: ReadonlyArray<Card>) {
-        if (accessToken !== undefined) return yield* guestDelivery(invoiceId, accessToken, cards)
-        // Delivery normally takes well under a second; poll for up to ~1 minute.
-        const invoice = yield* get(`/invoices/${invoiceId}`, Invoice).pipe(
-          Effect.repeat({
-            schedule: Schedule.spaced("1 second"),
-            until: (i) => i.status !== "not_delivered",
-            times: 60
-          })
-        )
-        return {
-          cards: cardsIn(
-            cards,
-            invoice.orders,
-            () => (invoice.status === "all_error" ? `invoice ${invoiceId} is all_error` : undefined),
-            (o) => o.id
+      const delivery = Effect.fn("Bitrefill.delivery")(
+        function*(invoiceId: string, accessToken: string | undefined, cards: ReadonlyArray<Card>) {
+          if (accessToken !== undefined) return yield* guestDelivery(invoiceId, accessToken, cards)
+          // Delivery normally takes well under a second; poll for up to ~1 minute.
+          const invoice = yield* get(`/invoices/${invoiceId}`, Invoice).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("1 second"),
+              until: (i) => i.status !== "not_delivered",
+              times: 60
+            })
           )
+          return {
+            cards: cardsIn(
+              cards,
+              invoice.orders,
+              () => invoice.status === "all_error" ? `invoice ${invoiceId} is all_error` : undefined,
+              (o) => o.id
+            )
+          }
         }
-      })
+      )
       const invoice = (invoiceId: string, accessToken: string) => Effect.map(readGuest(invoiceId, accessToken), factsOf)
 
       const logo = (id: string) => logos.get(id) ?? {}

@@ -19,7 +19,7 @@ export const usdDown = (micro: number | string) => fmt.format(Math.floor(Number(
  * A Draw's Cashback (above zero) as its label: whole cents rounded down, so never more than was credited, and one
  * under a cent said as such rather than a gold "$0.00 back".
  */
-export const backText = (micro: number) => (micro < 10_000 ? "Under $0.01 back" : `${usdDown(micro)} back`)
+export const backText = (micro: number) => micro < 10_000 ? "Under $0.01 back" : `${usdDown(micro)} back`
 
 /** micro-USDC (never negative) → whole cents, rounded down, in integers only. */
 const centsDown = (micro: number) => (micro - (micro % 10_000)) / 10_000
@@ -44,7 +44,10 @@ export interface ShownOutcome {
  * a Cashback under a cent joins "No cashback". 100% off keeps its own row. Input is ordered most expensive first, as
  * pricedOutcomes gives it; so is the result. Shown wherever outcomes are: the list, the bar and a tile's chance.
  */
-export const shownOutcomes = (maxPrice: number, outcomes: ReadonlyArray<{ price: number; pct: number; chanceBps: number }>) => {
+export const shownOutcomes = (
+  maxPrice: number,
+  outcomes: ReadonlyArray<{ price: number; pct: number; chanceBps: number }>
+) => {
   const now = centsUp(maxPrice)
   const rows: Array<ShownOutcome> = []
   for (const o of outcomes) {
@@ -61,7 +64,8 @@ export const shownOutcomes = (maxPrice: number, outcomes: ReadonlyArray<{ price:
 }
 
 /** The chance, in basis points, of a Cashback as the outcome list shows it: one under a cent isn't one. */
-export const shownCashbackBps = (rows: ReadonlyArray<ShownOutcome>) => rows.reduce((s, r) => s + (r.cashback > 0 ? r.chanceBps : 0), 0)
+export const shownCashbackBps = (rows: ReadonlyArray<ShownOutcome>) =>
+  rows.reduce((s, r) => s + (r.cashback > 0 ? r.chanceBps : 0), 0)
 
 /**
  * Cart lines in whole cents that add up to the cart's total shown (rounded up): each line is its exact amount rounded
@@ -71,7 +75,9 @@ export const shownCashbackBps = (rows: ReadonlyArray<ShownOutcome>) => rows.redu
 export const cartCents = (lines: ReadonlyArray<{ total: number; count: number; each?: number | undefined }>) => {
   const cents = lines.map((l) => centsUp(l.total))
   let over = cents.reduce((s, c) => s + c, 0) - centsUp(lines.reduce((s, l) => s + l.total, 0))
-  const byRemainder = lines.map((_, i) => i).filter((i) => lines[i]!.total % 10_000 > 0).sort((a, b) => (lines[a]!.total % 10_000) - (lines[b]!.total % 10_000))
+  const byRemainder = lines.map((_, i) => i).filter((i) => lines[i]!.total % 10_000 > 0).sort((a, b) =>
+    (lines[a]!.total % 10_000) - (lines[b]!.total % 10_000)
+  )
   for (const i of byRemainder) {
     if (over <= 0) break
     cents[i]!--
@@ -79,7 +85,10 @@ export const cartCents = (lines: ReadonlyArray<{ total: number; count: number; e
   }
   return lines.map((l, i) => {
     const each = l.each === undefined ? undefined : centsUp(l.each)
-    return { cents: cents[i]!, each: each !== undefined && l.count > 1 && each * l.count === cents[i] ? each : undefined }
+    return {
+      cents: cents[i]!,
+      each: each !== undefined && l.count > 1 && each * l.count === cents[i] ? each : undefined
+    }
   })
 }
 
@@ -93,7 +102,9 @@ export const receivedAmount = (formatted: string, symbol: string) => {
 export const limitsText = (per: number | string, daily: number | string) =>
   noLimit(per) && noLimit(daily)
     ? "No limits"
-    : `${noLimit(per) ? "No per-purchase limit" : `${usd(per)} a purchase`}, ${noLimit(daily) ? "no daily limit" : `${usd(daily)} a day`}`
+    : `${noLimit(per) ? "No per-purchase limit" : `${usd(per)} a purchase`}, ${
+      noLimit(daily) ? "no daily limit" : `${usd(daily)} a day`
+    }`
 /** "12.5" USDC → micro-USDC, without floating point. NaN if it isn't an amount or is too big to be exact. */
 export const toMicro = (usdc: string) => {
   const m = /^(\d+)(?:\.(\d{0,6}))?$/.exec(usdc.trim())
@@ -123,7 +134,12 @@ export const faceValueRange = (currency: string, { min, max }: { min: number; ma
   const one = (n: number) => {
     const digits = Number.isInteger(n) ? 0 : 2
     try {
-      return new Intl.NumberFormat("en-US", { style: "currency", currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(n)
+      return new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency,
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits
+      }).format(n)
     } catch {
       // Not a currency code Intl takes.
       return `${n} ${currency}`
@@ -134,7 +150,9 @@ export const faceValueRange = (currency: string, { min, max }: { min: number; ma
 
 /** Bitrefill's product logo on its brand colour, from their image CDN. */
 export const productImage = (image: string, background: string | undefined, size = 160) =>
-  `https://www.bitrefill.com/content/cn/b_rgb%3A${(background ?? "#FFFFFF").replace("#", "")}%2Cc_pad%2Ch_${size}%2Cw_${size}/v1/${image}.webp`
+  `https://www.bitrefill.com/content/cn/b_rgb%3A${
+    (background ?? "#FFFFFF").replace("#", "")
+  }%2Cc_pad%2Ch_${size}%2Cw_${size}/v1/${image}.webp`
 
 /** Only plain https links from Redemption Data become clickable. */
 export const safeLink = (link: string | undefined) => {

@@ -51,14 +51,21 @@ export const respond = async (message: unknown, tools: ReadonlyArray<Tool>) => {
       return reply(m.id, {})
     case "tools/list":
       return reply(m.id, {
-        tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema, annotations: { readOnlyHint: true, openWorldHint: true } }))
+        tools: tools.map(({ name, description, inputSchema }) => ({
+          name,
+          description,
+          inputSchema,
+          annotations: { readOnlyHint: true, openWorldHint: true }
+        }))
       })
     case "tools/call": {
       const tool = tools.find((t) => t.name === m.params?.name)
       if (!tool) return failure(m.id, -32602, `Unknown tool: ${String(m.params?.name)}`)
       const args = m.params?.arguments
       try {
-        const result = await tool.run(args && typeof args === "object" && !Array.isArray(args) ? args as Record<string, unknown> : {})
+        const result = await tool.run(
+          args && typeof args === "object" && !Array.isArray(args) ? args as Record<string, unknown> : {}
+        )
         return reply(m.id, { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], isError: false })
       } catch (e) {
         if (!(e instanceof ToolError)) console.error(`mcp ${tool.name} failed:`, e)
@@ -75,7 +82,9 @@ const hex = (b: Uint8Array) => Buffer.from(b).toString("hex")
 
 const text = (args: Record<string, unknown>, key: string, max = 100) => {
   const v = args[key]
-  if (typeof v !== "string" || v.trim() === "" || v.length > max) throw new ToolError(`${key} must be a non-empty string of at most ${max} characters`)
+  if (typeof v !== "string" || v.trim() === "" || v.length > max) {
+    throw new ToolError(`${key} must be a non-empty string of at most ${max} characters`)
+  }
   return v.trim()
 }
 
@@ -91,11 +100,17 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
   // Same wording as the public catalog endpoints: upstream details (an RPC URL holds its key) stay in our logs.
   const run = async <A>(e: Effect.Effect<A, { message: string }>) => {
     const r = await runtime(Effect.match(e, {
-      onFailure: (err) => ({ failed: "_tag" in err && err._tag === "SolanaUnavailable" ? "Solana isn't answering right now. Try again in a moment." : err.message }),
+      onFailure: (err) => ({
+        failed: "_tag" in err && err._tag === "SolanaUnavailable"
+          ? "Solana isn't answering right now. Try again in a moment."
+          : err.message
+      }),
       onSuccess: (ok) => ({ ok })
     }))
     if (!("failed" in r)) return r.ok
-    if (r.failed.startsWith("Bitrefill request failed")) throw new ToolError("Bitrefill isn't answering right now. Try again in a moment.")
+    if (r.failed.startsWith("Bitrefill request failed")) {
+      throw new ToolError("Bitrefill isn't answering right now. Try again in a moment.")
+    }
     throw new ToolError(r.failed)
   }
   const buyUrl = (id: string) => `${web}/shop/${encodeURIComponent(id)}`
@@ -103,17 +118,32 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
   const tools: Array<Tool> = [
     {
       name: "search_gift_cards",
-      description: "Search Luckout's gift cards (sourced from Bitrefill's catalog: Amazon, Steam, Swiggy and thousands more) by brand or keyword.",
-      inputSchema: { type: "object", properties: { query: { type: "string", description: "Brand or keyword, e.g. 'amazon india'" } }, required: ["query"] },
+      description:
+        "Search Luckout's gift cards (sourced from Bitrefill's catalog: Amazon, Steam, Swiggy and thousands more) by brand or keyword.",
+      inputSchema: {
+        type: "object",
+        properties: { query: { type: "string", description: "Brand or keyword, e.g. 'amazon india'" } },
+        required: ["query"]
+      },
       run: async (args) => {
         const found = await run(bitrefill.search(text(args, "query")))
-        return found.slice(0, 10).map((v) => ({ id: v.id, name: v.name, works_in: worksIn(v.countryCode, v.countryName), currency: v.currency }))
+        return found.slice(0, 10).map((v) => ({
+          id: v.id,
+          name: v.name,
+          works_in: worksIn(v.countryCode, v.countryName),
+          currency: v.currency
+        }))
       }
     },
     {
       name: "get_gift_card",
-      description: "One gift card's amounts and their USD prices (paid in USDC), plus the page where a human can buy it.",
-      inputSchema: { type: "object", properties: { id: { type: "string", description: "Card id from search_gift_cards" } }, required: ["id"] },
+      description:
+        "One gift card's amounts and their USD prices (paid in USDC), plus the page where a human can buy it.",
+      inputSchema: {
+        type: "object",
+        properties: { id: { type: "string", description: "Card id from search_gift_cards" } },
+        required: ["id"]
+      },
       run: async (args) => {
         const v = await run(bitrefill.voucher(text(args, "id")))
         return {
@@ -152,7 +182,9 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
           const version = q.mode === "normal" ? undefined : versions[q.mode.lucky]
           const outcomes = version
             ? version.outcomes.map((o) => {
-              const price = Number(finalPrice(BigInt(q.referencePrice), BigInt(q.luckyAmount), BigInt(q.maxPrice), o.final_bps))
+              const price = Number(
+                finalPrice(BigInt(q.referencePrice), BigInt(q.luckyAmount), BigInt(q.maxPrice), o.final_bps)
+              )
               return { chance: `${o.chance_bps / 100}%`, final_price: usd(price), cashback: usd(q.maxPrice - price) }
             })
             : [{ chance: "100%", final_price: usd(q.referencePrice), cashback: usd(0) }]
@@ -161,7 +193,13 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
             mode: modeName(m),
             pay_up_front: usdUp(q.maxPrice),
             outcomes,
-            ...(q.belowMin ? { note: `Lucky cards play together from ${usd(Number(min_lucky_checkout))} a checkout, so this one alone is bought at the normal price.` } : {})
+            ...(q.belowMin
+              ? {
+                note: `Lucky cards play together from ${
+                  usd(Number(min_lucky_checkout))
+                } a checkout, so this one alone is bought at the normal price.`
+              }
+              : {})
           }
         }))
         return { card_price: quotes[0]?.price, quotes: quotes.map(({ price: _, ...q }) => q), buy_url: buyUrl(id) }
@@ -180,7 +218,9 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
           contract: solana.program.id.toBase58(),
           network: solana.cluster,
           promised_average: "105.6% of the price, in every lucky mode",
-          live_average: total > 0 ? `${(Number(config.lucky_paid_total) / total * 100).toFixed(2)}% over ${config.lucky_settled} Draws` : "no Draws yet",
+          live_average: total > 0
+            ? `${(Number(config.lucky_paid_total) / total * 100).toFixed(2)}% over ${config.lucky_settled} Draws`
+            : "no Draws yet",
           cashback_reserve_free: usd(Number(config.free_reserve)),
           max_cashback_per_purchase: usd(Number(maxCashback(config))),
           agent_model_attestation: attested
@@ -203,8 +243,14 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
         type: "object",
         properties: {
           tx_hash: { type: "string", description: "The Solana transaction that finished the Draw" },
-          checkout: { type: "string", description: "Which Checkout, when the transaction drew several Checkouts' cards (its link's ?checkout=)" },
-          card: { type: "integer", description: "Which card, when the transaction drew several of a Checkout's cards (its link's ?card=)" }
+          checkout: {
+            type: "string",
+            description: "Which Checkout, when the transaction drew several Checkouts' cards (its link's ?checkout=)"
+          },
+          card: {
+            type: "integer",
+            description: "Which card, when the transaction drew several of a Checkout's cards (its link's ?card=)"
+          }
         },
         required: ["tx_hash"]
       },
@@ -218,7 +264,9 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
         const card = Number.isSafeInteger(args.card) ? Number(args.card) : undefined
         const checkout = typeof args.checkout === "string" ? args.checkout : undefined
         const draw = out.events.filter((e) => e.name === "Drawn").map((e) => e.data as unknown as DrawEvent)
-          .find((d) => (checkout === undefined || d.checkout.toBase58() === checkout) && (card === undefined || d.card === card))
+          .find((d) =>
+            (checkout === undefined || d.checkout.toBase58() === checkout) && (card === undefined || d.card === card)
+          )
         if (!draw) throw new ToolError("That transaction has no Luckout Draw.")
         const version = (await run(solana.config)).versions[draw.game_version]
         if (!version) throw new ToolError(`Unknown Game Version ${draw.game_version}`)
@@ -256,6 +304,10 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
         return out ? HttpServerResponse.jsonUnsafe(out) : HttpServerResponse.empty({ status: 202 })
       })),
     // No server-sent events: every reply comes back on its POST.
-    HttpRouter.add("GET", "/mcp", HttpServerResponse.text("Luckout's MCP server: POST JSON-RPC messages here.", { status: 405 }))
+    HttpRouter.add(
+      "GET",
+      "/mcp",
+      HttpServerResponse.text("Luckout's MCP server: POST JSON-RPC messages here.", { status: 405 })
+    )
   )
 }))

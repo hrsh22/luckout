@@ -8,7 +8,11 @@ export function Mark({ className = "size-7" }: { className?: string }) {
 
 export function Wordmark({ href = "/", className }: { href?: string; className?: string }) {
   return (
-    <Link href={href} className={cn("flex shrink-0 items-center gap-2 rounded-full", className)} aria-label="Luckout home">
+    <Link
+      href={href}
+      className={cn("flex shrink-0 items-center gap-2 rounded-full", className)}
+      aria-label="Luckout home"
+    >
       <Mark />
       <span className="font-display text-[22px] font-extrabold tracking-tight">luckout</span>
     </Link>

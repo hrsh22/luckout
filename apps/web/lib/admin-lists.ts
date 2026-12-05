@@ -27,10 +27,23 @@ export const heldByAll = (users: ReadonlyArray<{ readonly balance?: number | und
 export const timeline = (p: {
   readonly createdAt: string
   readonly paidAt?: string | undefined
-  readonly bitrefillTimes?: { readonly created?: string | undefined; readonly detected?: string | undefined; readonly confirmed?: string | undefined; readonly delivered?: string | undefined } | undefined
+  readonly bitrefillTimes?: {
+    readonly created?: string | undefined
+    readonly detected?: string | undefined
+    readonly confirmed?: string | undefined
+    readonly delivered?: string | undefined
+  } | undefined
 }) => {
   const t = p.bitrefillTimes ?? {}
   const from = Date.parse(p.createdAt)
-  const steps: Array<[string, string | undefined]> = [["Bitrefill invoice", t.created], ["we paid", p.paidAt], ["Bitrefill saw it", t.detected], ["confirmed", t.confirmed], ["delivered", t.delivered]]
-  return steps.flatMap(([label, at]) => (at ? [`${label} ${((Date.parse(at) - from) / 1000).toFixed(1)} s`] : [])).join(" · ")
+  const steps: Array<[string, string | undefined]> = [
+    ["Bitrefill invoice", t.created],
+    ["we paid", p.paidAt],
+    ["Bitrefill saw it", t.detected],
+    ["confirmed", t.confirmed],
+    ["delivered", t.delivered]
+  ]
+  return steps.flatMap(([label, at]) => at ? [`${label} ${((Date.parse(at) - from) / 1000).toFixed(1)} s`] : []).join(
+    " · "
+  )
 }

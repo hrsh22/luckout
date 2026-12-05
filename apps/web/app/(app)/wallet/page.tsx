@@ -26,7 +26,9 @@ export default function WalletPage() {
   if (ready && !accountId) {
     return (
       <div className="flex flex-col gap-8">
-        <h1 className="font-display text-5xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">Wallet</h1>
+        <h1 className="font-display text-5xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]">
+          Wallet
+        </h1>
         <SignInCard title="Sign in to see your balance" />
       </div>
     )
@@ -38,7 +40,9 @@ export default function WalletPage() {
   const daily = account?.daily_limit ?? String(DEFAULT_LIMITS.daily)
   // Still loading: no figure is shown until the program has answered.
   const loading = account === undefined
-  const figure = <span className="inline-block h-8 w-24 animate-pulse rounded-full bg-soft align-middle sm:h-10 sm:w-32" />
+  const figure = (
+    <span className="inline-block h-8 w-24 animate-pulse rounded-full bg-soft align-middle sm:h-10 sm:w-32" />
+  )
   const stat = "font-display mt-1 text-3xl font-extrabold tracking-[-0.03em] sm:text-5xl"
 
   return (
@@ -52,10 +56,14 @@ export default function WalletPage() {
           <div className="relative flex h-full flex-col">
             <p className="text-white/70">Balance in Luckout</p>
             <p className="font-display mt-1 text-6xl leading-none font-extrabold tracking-[-0.03em] sm:text-7xl">
-              {loading ? <span className="skeleton inline-block h-14 w-48 rounded-full opacity-30" /> : <Money micro={balance} down />}
+              {loading
+                ? <span className="skeleton inline-block h-14 w-48 rounded-full opacity-30" />
+                : <Money micro={balance} down />}
             </p>
             <div className="mt-8 flex flex-wrap gap-2">
-              <Button variant="gold" onClick={() => setAdding(true)}><Plus />Add funds</Button>
+              <Button variant="gold" onClick={() => setAdding(true)}>
+                <Plus />Add funds
+              </Button>
               <Button variant="light" disabled={!balance} onClick={() => setWithdrawing(true)}>Withdraw</Button>
             </div>
           </div>
@@ -63,10 +71,23 @@ export default function WalletPage() {
 
         {/* Side by side even on a phone, so Activity starts higher. */}
         <div className="grid grid-cols-2 gap-3 sm:gap-4">
-          <div className={`flex flex-col rounded-[1.75rem] p-5 sm:rounded-[2.25rem] sm:p-7 ${running > 0 ? "bg-gold-soft text-gold-ink" : "card"}`}>
+          <div
+            className={`flex flex-col rounded-[1.75rem] p-5 sm:rounded-[2.25rem] sm:p-7 ${
+              running > 0 ? "bg-gold-soft text-gold-ink" : "card"
+            }`}
+          >
             <p className={`text-sm sm:text-base ${running > 0 ? "opacity-80" : "text-ink-soft"}`}>Running total</p>
-            <p className={stat}>{loading ? figure : <>{running >= 0 ? "+" : "−"}<Money micro={Math.abs(running)} /></>}</p>
-            <p className={`mt-auto pt-4 text-xs sm:pt-6 sm:text-sm ${running > 0 ? "opacity-80" : "text-muted"}`}>Cashback minus lucky extras</p>
+            <p className={stat}>
+              {loading ? figure : (
+                <>
+                  {running >= 0 ? "+" : "−"}
+                  <Money micro={Math.abs(running)} />
+                </>
+              )}
+            </p>
+            <p className={`mt-auto pt-4 text-xs sm:pt-6 sm:text-sm ${running > 0 ? "opacity-80" : "text-muted"}`}>
+              Cashback minus lucky extras
+            </p>
           </div>
 
           <div className="card flex flex-col rounded-[1.75rem] p-5 sm:rounded-[2.25rem] sm:p-7">
@@ -74,9 +95,18 @@ export default function WalletPage() {
             <p className={stat}>{loading ? figure : <Money micro={today} />}</p>
             <div className="mt-auto pt-4 sm:pt-6">
               <div className="h-2 overflow-hidden rounded-full bg-soft">
-                <div className="h-full rounded-full bg-ink transition-[width] duration-500" style={{ width: `${Math.min(100, (today / Number(daily)) * 100)}%` }} />
+                <div
+                  className="h-full rounded-full bg-ink transition-[width] duration-500"
+                  style={{ width: `${Math.min(100, (today / Number(daily)) * 100)}%` }}
+                />
               </div>
-              <p className="mt-2 text-xs text-muted sm:text-sm">{noLimit(daily) ? "No daily limit" : <>of {usd(daily)} · resets <DailyReset /></>}</p>
+              <p className="mt-2 text-xs text-muted sm:text-sm">
+                {noLimit(daily) ? "No daily limit" : (
+                  <>
+                    of {usd(daily)} · resets <DailyReset />
+                  </>
+                )}
+              </p>
             </div>
           </div>
         </div>
@@ -86,7 +116,9 @@ export default function WalletPage() {
       <InTransit />
       <DepositNotices />
       {/* A readable width on wide screens, rather than rows a whole screen wide. */}
-      <div className="max-w-[860px]"><ActivityList /></div>
+      <div className="max-w-[860px]">
+        <ActivityList />
+      </div>
 
       <AddFundsSheet open={adding} onOpenChange={setAdding} />
       <WithdrawSheet open={withdrawing} onOpenChange={setWithdrawing} />

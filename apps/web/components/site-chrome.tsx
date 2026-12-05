@@ -23,11 +23,16 @@ export function SiteHeader() {
 export function SiteFooter({ compact = false }: { compact?: boolean }) {
   const link = "font-medium hover:text-ink"
   return (
-    <footer className={`relative mx-auto flex w-full max-w-[1240px] flex-wrap items-center gap-x-6 gap-y-2 px-6 pb-10 text-sm text-muted sm:px-10 ${compact ? "mt-6" : "mt-24"}`}>
+    <footer
+      className={`relative mx-auto flex w-full max-w-[1240px] flex-wrap items-center gap-x-6 gap-y-2 px-6 pb-10 text-sm text-muted sm:px-10 ${
+        compact ? "mt-6" : "mt-24"
+      }`}
+    >
       <Wordmark className="text-ink" />
       <span className="flex items-center gap-2">
         <span className={`size-2 rounded-full ${cluster === "mainnet" ? "bg-good" : "bg-warn"}`} aria-hidden="true" />
-        Solana {cluster}{cluster === "mainnet" ? "" : ", test cards only"}
+        Solana {cluster}
+        {cluster === "mainnet" ? "" : ", test cards only"}
       </span>
       <Link className={link} href="/fair">Fairness</Link>
       <Link className={link} href="/docs">Docs</Link>
@@ -44,7 +49,11 @@ export function SiteFooter({ compact = false }: { compact?: boolean }) {
 async function ProgramLink({ className }: { className: string }) {
   const program = await programInfo("10 seconds").catch(() => undefined)
   return program
-    ? <a className={className} href={explorerAccount(program.programId)} target="_blank" rel="noreferrer">The program</a>
+    ? (
+      <a className={className} href={explorerAccount(program.programId)} target="_blank" rel="noreferrer">
+        The program
+      </a>
+    )
     : null
 }
 

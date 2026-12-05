@@ -58,9 +58,19 @@ test("SOLANA_CLUSTER=mainnet needs the bot for alerts, a 32-byte REDEMPTION_KEY 
     refusal({ SESSION_SECRET: "short", REDEMPTION_KEY: "ab".repeat(31) }),
     "TELEGRAM_BOT_TOKEN, REDEMPTION_KEY as 64 hex characters, SESSION_SECRET of at least 32 characters"
   )
-  assert.equal(refusal({ SESSION_SECRET: "x".repeat(32), REDEMPTION_KEY: "AB".repeat(32) }), "TELEGRAM_BOT_TOKEN", "strong keys pass")
   assert.equal(
-    refusal({ SESSION_SECRET: "x".repeat(32), REDEMPTION_KEY: "ab".repeat(32), TELEGRAM_BOT_TOKEN: "none", SOLANA_RPC_URL: "", SOLANA_PAY_WALLET_SECRET_KEY: "" }),
+    refusal({ SESSION_SECRET: "x".repeat(32), REDEMPTION_KEY: "AB".repeat(32) }),
+    "TELEGRAM_BOT_TOKEN",
+    "strong keys pass"
+  )
+  assert.equal(
+    refusal({
+      SESSION_SECRET: "x".repeat(32),
+      REDEMPTION_KEY: "ab".repeat(32),
+      TELEGRAM_BOT_TOKEN: "none",
+      SOLANA_RPC_URL: "",
+      SOLANA_PAY_WALLET_SECRET_KEY: ""
+    }),
     "SOLANA_RPC_URL, SOLANA_PAY_WALLET_SECRET_KEY",
     "a paid RPC and every key of ours"
   )
@@ -74,22 +84,38 @@ test("the keys are checked against the program before the database is touched", 
 
 test("checkKeys refuses an operator, or a Pay Wallet, that isn't the program's", async () => {
   const world = solanaWorld()
-  const check = (env: Record<string, string>) => Effect.runPromiseExit(checkKeys.pipe(Effect.provide(solanaLayer({ ...world, env: { ...world.env, ...env } }))))
+  const check = (env: Record<string, string>) =>
+    Effect.runPromiseExit(checkKeys.pipe(Effect.provide(solanaLayer({ ...world, env: { ...world.env, ...env } }))))
   assert.equal((await check({}))._tag, "Success", "the world's own keys")
   const operator = Keypair.generate()
   const wrong = await check({ SOLANA_OPERATOR_SECRET_KEY: base58.encode(operator.secretKey) })
   assert.ok(wrong._tag === "Failure")
-  assert.match(String(Cause.squash(wrong.cause)), new RegExp(`SOLANA_OPERATOR_SECRET_KEY is ${operator.publicKey.toBase58()}, but the program's operator is ${world.operator.publicKey.toBase58()}`))
+  assert.match(
+    String(Cause.squash(wrong.cause)),
+    new RegExp(
+      `SOLANA_OPERATOR_SECRET_KEY is ${operator.publicKey.toBase58()}, but the program's operator is ${world.operator.publicKey.toBase58()}`
+    )
+  )
   const payWallet = await check({ SOLANA_PAY_WALLET_SECRET_KEY: secret() })
   assert.ok(payWallet._tag === "Failure")
-  assert.match(String(Cause.squash(payWallet.cause)), /SOLANA_PAY_WALLET_SECRET_KEY doesn't own the program's Pay Wallet account/)
+  assert.match(
+    String(Cause.squash(payWallet.cause)),
+    /SOLANA_PAY_WALLET_SECRET_KEY doesn't own the program's Pay Wallet account/
+  )
   // The owner's key never goes on the server (ADR-0015), not even as the fee payer.
   const owner = await check({ SOLANA_FEE_PAYER_SECRET_KEY: base58.encode(world.owner.secretKey) })
   assert.ok(owner._tag === "Failure")
   assert.match(String(Cause.squash(owner.cause)), /SOLANA_FEE_PAYER_SECRET_KEY is the program's owner/)
   // Nor does the verifier's (ADR-0018).
   const p = world.program
-  world.send([p.instruction("set_verifier", { owner: world.owner.publicKey, config: p.config, verifier: p.verifier }, { verifier: world.feePayer.publicKey })], [world.owner])
+  world.send(
+    [p.instruction(
+      "set_verifier",
+      { owner: world.owner.publicKey, config: p.config, verifier: p.verifier },
+      { verifier: world.feePayer.publicKey }
+    )],
+    [world.owner]
+  )
   const verifier = await check({})
   assert.ok(verifier._tag === "Failure")
   assert.match(String(Cause.squash(verifier.cause)), /SOLANA_FEE_PAYER_SECRET_KEY is the program's verifier/)
@@ -102,12 +128,19 @@ test("a card's page answers 404 for a card Bitrefill doesn't sell, and 503 when 
     HttpApiBuilder.layer(HttpApi.make("luckout").add(CatalogApi)).pipe(
       Layer.provide(CatalogHandlers),
       Layer.provide([
-        Layer.succeed(Bitrefill, fakeBitrefill({
-          voucher: (id, options) => {
-            asked.push(options)
-            return Effect.fail(new BitrefillUnavailable({ message: id === "made-up" ? NO_SUCH_VOUCHER : "Prices are busy right now; try again in a minute" }))
-          }
-        })),
+        Layer.succeed(
+          Bitrefill,
+          fakeBitrefill({
+            voucher: (id, options) => {
+              asked.push(options)
+              return Effect.fail(
+                new BitrefillUnavailable({
+                  message: id === "made-up" ? NO_SUCH_VOUCHER : "Prices are busy right now; try again in a minute"
+                })
+              )
+            }
+          })
+        ),
         Layer.succeed(Purchases, { useBy: () => Effect.succeed(undefined) } as unknown as Purchases["Service"]),
         NodeHttpServer.layerHttpServices
       ])
@@ -134,7 +167,12 @@ test("the program's public state: its Game Versions are the web app's mode table
   assert.equal(p.usdcMint, world.mint.toBase58())
   // The shop prices each mode at once from lib/modes.ts; the program decides the real price. They must agree.
   assert.deepEqual(
-    p.versions.map((v, n) => ({ mode: { lucky: n }, name: v.name, premiumBps: v.premiumBps, outcomes: [...v.outcomes].sort((a, b) => a.finalBps - b.finalBps) })),
+    p.versions.map((v, n) => ({
+      mode: { lucky: n },
+      name: v.name,
+      premiumBps: v.premiumBps,
+      outcomes: [...v.outcomes].sort((a, b) => a.finalBps - b.finalBps)
+    })),
     MODES.slice(1).map((m) => ({ ...m, outcomes: [...m.outcomes].sort((a, b) => a.finalBps - b.finalBps) }))
   )
   assert.equal(p.reserve.free, 1_000_000_000, "the world's $1,000 reserve")
@@ -148,7 +186,10 @@ test("the program's public state: its Game Versions are the web app's mode table
 test("/program needs no sign-in, and every visitor shares the Config read in the background", async () => {
   const world = solanaWorld()
   let reads = 0
-  const chain = Chain.of({ ...world.chain, accounts: (keys) => Effect.suspend(() => (reads++, world.chain.accounts(keys))) })
+  const chain = Chain.of({
+    ...world.chain,
+    accounts: (keys) => Effect.suspend(() => (reads++, world.chain.accounts(keys)))
+  })
   const { handler, dispose } = HttpRouter.toWebHandler(
     HttpApiBuilder.layer(HttpApi.make("luckout").add(SystemApi)).pipe(
       Layer.provide(SystemHandlers),
@@ -186,41 +227,71 @@ const finishedDraw = () => {
   const alice = world.shopper(lucky(1))
   world.give(alice.usdc, 100n * USDC)
   const customer = p.customer(alice.wallet.publicKey)
-  world.send([p.instruction("deposit_for", { config: p.config, customer, source: alice.usdc, vault: p.vault, vault_authority: p.vaultAuthority })], [])
+  world.send(
+    [p.instruction("deposit_for", {
+      config: p.config,
+      customer,
+      source: alice.usdc,
+      vault: p.vault,
+      vault_authority: p.vaultAuthority
+    })],
+    []
+  )
   const checkout = p.checkout(alice.wallet.publicKey, 0n)
   const card = { reference_price: 10n * USDC, mode: lucky(1), max_debit: 12n * USDC, lucky_amount: null }
-  world.send([
-    p.instruction("admit", { operator: world.operator.publicKey, payer: world.feePayer.publicKey, config: p.config, customer, checkout }, { number: 0n, cards: [card, card] })
-  ], [world.operator])
+  world.send(
+    [
+      p.instruction(
+        "admit",
+        { operator: world.operator.publicKey, payer: world.feePayer.publicKey, config: p.config, customer, checkout },
+        { number: 0n, cards: [card, card] }
+      )
+    ],
+    [world.operator]
+  )
   const request = p.randomness(checkout, 0)
-  const settle = world.send([
-    p.instruction("settle", {
-      operator: world.operator.publicKey,
-      payer: world.feePayer.publicKey,
-      config: p.config,
-      customer,
-      checkout,
-      vault: p.vault,
-      vault_authority: p.vaultAuthority,
-      pay_wallet: world.payWalletUsdc,
-      checkout_payer: world.feePayer.publicKey,
-      ...p.vrfAccounts(checkout, 0)
-    }, { delivered: Buffer.from([0, 1]), failed: Buffer.alloc(0) })
-  ], [world.operator])
+  const settle = world.send(
+    [
+      p.instruction(
+        "settle",
+        {
+          operator: world.operator.publicKey,
+          payer: world.feePayer.publicKey,
+          config: p.config,
+          customer,
+          checkout,
+          vault: p.vault,
+          vault_authority: p.vaultAuthority,
+          pay_wallet: world.payWalletUsdc,
+          checkout_payer: world.feePayer.publicKey,
+          ...p.vrfAccounts(checkout, 0)
+        },
+        { delivered: Buffer.from([0, 1]), failed: Buffer.alloc(0) }
+      )
+    ],
+    [world.operator]
+  )
   const input = Buffer.from(Effect.runSync(world.chain.accounts([request]))[0]!.data.subarray(42, 74))
   const { signature: answer, value } = world.answer(checkout, 0, OUTPUT)
-  const finish = world.send([
-    p.instruction("finish_draw", {
-      config: p.config,
-      customer,
-      checkout,
-      randomness: request,
-      randomness_payer: world.feePayer.publicKey,
-      checkout_payer: world.feePayer.publicKey,
-      event_authority: p.eventAuthority,
-      program: p.id
-    }, { round: 0 })
-  ], [])
+  const finish = world.send(
+    [
+      p.instruction(
+        "finish_draw",
+        {
+          config: p.config,
+          customer,
+          checkout,
+          randomness: request,
+          randomness_payer: world.feePayer.publicKey,
+          checkout_payer: world.feePayer.publicKey,
+          event_authority: p.eventAuthority,
+          program: p.id
+        },
+        { round: 0 }
+      )
+    ],
+    []
+  )
   return { world, checkout, request, input, settle, answer, value, finish, customer: alice.wallet.publicKey }
 }
 
@@ -230,7 +301,8 @@ test("/draws/:signature gives a finished Draw's proof, with our request and Magi
   const sig = (n: number) => base58.encode(Buffer.alloc(64, n))
   const [failed, other] = [sig(2), sig(3)]
   const theirs = world.chain.landed(answer).pipe(Effect.runSync)!
-  const forInput = (i: Buffer) => theirs.outer!.map((ix) => ({ ...ix, data: Buffer.concat([ix.data.subarray(0, 8), i, ix.data.subarray(40)]) }))
+  const forInput = (i: Buffer) =>
+    theirs.outer!.map((ix) => ({ ...ix, data: Buffer.concat([ix.data.subarray(0, 8), i, ix.data.subarray(40)]) }))
   const fakes = new Map([
     [failed, { ...theirs, error: { text: "failed" } }],
     [other, { ...theirs, outer: forInput(Buffer.alloc(32, 7)) }]
@@ -242,11 +314,18 @@ test("/draws/:signature gives a finished Draw's proof, with our request and Magi
     landed: (s) =>
       Effect.suspend(() => {
         reads++
-        if (down) return Effect.fail(new SolanaUnavailable({ message: "transaction: https://rpc.example/?api-key=secret timed out" }))
+        if (down) {
+          return Effect.fail(
+            new SolanaUnavailable({ message: "transaction: https://rpc.example/?api-key=secret timed out" })
+          )
+        }
         return fakes.has(s) ? Effect.succeed(fakes.get(s)) : world.chain.landed(s)
       }),
     signatures: (key, limit) =>
-      Effect.map(world.chain.signatures(key, limit), (all) => (key.equals(request) ? [all[0]!, other, failed, ...all.slice(1)] : all))
+      Effect.map(
+        world.chain.signatures(key, limit),
+        (all) => key.equals(request) ? [all[0]!, other, failed, ...all.slice(1)] : all
+      )
   })
   const { handler, dispose } = HttpRouter.toWebHandler(
     HttpApiBuilder.layer(HttpApi.make("luckout").add(SystemApi)).pipe(
@@ -293,19 +372,26 @@ test("/draws/:signature gives a finished Draw's proof, with our request and Magi
       assert.equal(d.version.name, "Classic")
       assert.equal(d.maxPrice - d.cashback, d.finalPrice)
       // What the page recomputes in the browser, from exactly this answer.
-      const checks = await verifyCard({
-        card: d.card,
-        game_version: d.gameVersion,
-        reference_price: String(d.referencePrice),
-        lucky_amount: String(d.luckyAmount),
-        max_price: String(d.maxPrice),
-        randomness: d.randomness,
-        random: d.random,
-        roll: d.roll,
-        final_bps: d.finalBps,
-        final_price: String(d.finalPrice),
-        cashback: String(d.cashback)
-      }, { name: d.version.name, premium_bps: d.version.premiumBps, outcomes: d.version.outcomes.map((o) => ({ final_bps: o.finalBps, chance_bps: o.chanceBps })) })
+      const checks = await verifyCard(
+        {
+          card: d.card,
+          game_version: d.gameVersion,
+          reference_price: String(d.referencePrice),
+          lucky_amount: String(d.luckyAmount),
+          max_price: String(d.maxPrice),
+          randomness: d.randomness,
+          random: d.random,
+          roll: d.roll,
+          final_bps: d.finalBps,
+          final_price: String(d.finalPrice),
+          cashback: String(d.cashback)
+        },
+        {
+          name: d.version.name,
+          premium_bps: d.version.premiumBps,
+          outcomes: d.version.outcomes.map((o) => ({ final_bps: o.finalBps, chance_bps: o.chanceBps }))
+        }
+      )
       assert.ok(checks.every((c) => c.ok), JSON.stringify(checks))
     }
     assert.notEqual(proof.draws[0]!.random, proof.draws[1]!.random, "cards drawn together are independent")
@@ -317,7 +403,11 @@ test("/draws/:signature gives a finished Draw's proof, with our request and Magi
     assert.equal(reads, before, "a landed proof is read from Solana once")
 
     assert.equal((await get(`${finish}?card=7`)).status, 404, "no such card in it")
-    assert.equal((await get(`${finish}?checkout=${customer.toBase58()}&card=1`)).status, 404, "no Draw of that Checkout in it")
+    assert.equal(
+      (await get(`${finish}?checkout=${customer.toBase58()}&card=1`)).status,
+      404,
+      "no Draw of that Checkout in it"
+    )
     assert.equal((await get("not-a-signature")).status, 404)
     assert.equal((await get(settle)).status, 404, "a transaction with no Draw")
     assert.equal((await get(sig(9))).status, 404, "one Solana doesn't have")

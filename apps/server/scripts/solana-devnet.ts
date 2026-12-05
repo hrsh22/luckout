@@ -1,4 +1,4 @@
-// Phase 1's last check (docs/solana-migration.md): a 15-card Lucky Checkout on devnet, settled and drawn from
+// A 15-card Lucky Checkout on devnet, settled and drawn from
 // MagicBlock's VRF on devnet (ADR-0017). Uses the program deployed at the IDL's address and a test USDC mint of our own.
 // Keys and state live in ~/.luckout (solana-devnet-*.json), never in the repo. Run after `anchor build`:
 //   node apps/server/scripts/solana-devnet.ts
@@ -44,21 +44,37 @@ const pda = (...seeds: (Buffer | Uint8Array)[]) => PublicKey.findProgramAddressS
 
 // Borsh, enough for our instructions.
 const u8 = (n: number) => Buffer.from([n])
-const u32 = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b }
-const u64 = (n: bigint) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(n); return b }
+const u32 = (n: number) => {
+  const b = Buffer.alloc(4)
+  b.writeUInt32LE(n)
+  return b
+}
+const u64 = (n: bigint) => {
+  const b = Buffer.alloc(8)
+  b.writeBigUInt64LE(n)
+  return b
+}
 const vec = (items: Buffer[]) => Buffer.concat([u32(items.length), ...items])
-const option = (b?: Buffer) => (b ? Buffer.concat([u8(1), b]) : u8(0))
+const option = (b?: Buffer) => b ? Buffer.concat([u8(1), b]) : u8(0)
 type Mode = "normal" | { lucky: number }
-const mode = (m: Mode) => (m === "normal" ? u8(0) : Buffer.concat([u8(1), u32(m.lucky)]))
+const mode = (m: Mode) => m === "normal" ? u8(0) : Buffer.concat([u8(1), u32(m.lucky)])
 
 /** Builds an instruction from the IDL: accounts by name, a missing optional one as the program id. */
-function ix(name: string, accounts: Record<string, PublicKey | undefined>, args: Buffer = Buffer.alloc(0)): TransactionInstruction {
+function ix(
+  name: string,
+  accounts: Record<string, PublicKey | undefined>,
+  args: Buffer = Buffer.alloc(0)
+): TransactionInstruction {
   const def = idl.instructions.find((i: { name: string }) => i.name === name)
-  const keys = def.accounts.map((a: { name: string; writable?: boolean; signer?: boolean; optional?: boolean; address?: string }) => {
-    const pubkey = a.optional && !accounts[a.name] ? PROGRAM : accounts[a.name] ?? (a.address ? new PublicKey(a.address) : undefined)
-    if (!pubkey) throw new Error(`${name}: no ${a.name}`)
-    return { pubkey, isWritable: !!a.writable && !pubkey.equals(PROGRAM), isSigner: !!a.signer }
-  })
+  const keys = def.accounts.map(
+    (a: { name: string; writable?: boolean; signer?: boolean; optional?: boolean; address?: string }) => {
+      const pubkey = a.optional && !accounts[a.name]
+        ? PROGRAM
+        : accounts[a.name] ?? (a.address ? new PublicKey(a.address) : undefined)
+      if (!pubkey) throw new Error(`${name}: no ${a.name}`)
+      return { pubkey, isWritable: !!a.writable && !pubkey.equals(PROGRAM), isSigner: !!a.signer }
+    }
+  )
   return { programId: PROGRAM, keys, data: Buffer.concat([Buffer.from(def.discriminator), args]) }
 }
 
@@ -74,7 +90,11 @@ async function send(ixs: TransactionInstruction[], signers: Keypair[], label: st
 async function customerState(k: PublicKey) {
   const d = (await conn.getAccountInfo(k))!.data
   const after = 66 + (d[66] === 0 ? 1 : 5)
-  return { balance: d.readBigUInt64LE(42), cashback: d.readBigUInt64LE(after + 24), checkouts: d.readBigUInt64LE(after + 32) }
+  return {
+    balance: d.readBigUInt64LE(42),
+    cashback: d.readBigUInt64LE(after + 24),
+    checkouts: d.readBigUInt64LE(after + 32)
+  }
 }
 
 const owner = key("deployer") // owner, upgrade authority and fee payer
@@ -86,21 +106,44 @@ const vaultAuthority = pda(Buffer.from("vault"))
 const vault = pda(Buffer.from("vault-usdc"))
 const customer = pda(Buffer.from("customer"), shopper.publicKey.toBuffer())
 
-console.log(`program ${PROGRAM.toBase58()}, owner ${owner.publicKey.toBase58()} (${(await conn.getBalance(owner.publicKey)) / 1e9} SOL)`)
+console.log(
+  `program ${PROGRAM.toBase58()}, owner ${owner.publicKey.toBase58()} (${
+    (await conn.getBalance(owner.publicKey)) / 1e9
+  } SOL)`
+)
 if (!(await conn.getAccountInfo(PROGRAM))?.executable) throw new Error("Deploy the program first")
 
 if (!state.mint) state.mint = (await createMint(conn, owner, owner.publicKey, null, 6)).toBase58()
 const mint = new PublicKey(state.mint)
-if (!state.payWallet) state.payWallet = (await createAccount(conn, owner, mint, payWalletOwner.publicKey, Keypair.generate())).toBase58()
+if (!state.payWallet) {
+  state.payWallet = (await createAccount(conn, owner, mint, payWalletOwner.publicKey, Keypair.generate())).toBase58()
+}
 const payWallet = new PublicKey(state.payWallet)
 save()
 
 if (!(await conn.getAccountInfo(config))) {
   const programData = PublicKey.findProgramAddressSync([PROGRAM.toBuffer()], LOADER)[0]
-  await send([ix("initialize", { owner: owner.publicKey, config, vault_authority: vaultAuthority, vault, usdc_mint: mint, pay_wallet: payWallet, program: PROGRAM, program_data: programData }, operator.publicKey.toBuffer())], [owner], "initialize")
+  await send(
+    [ix("initialize", {
+      owner: owner.publicKey,
+      config,
+      vault_authority: vaultAuthority,
+      vault,
+      usdc_mint: mint,
+      pay_wallet: payWallet,
+      program: PROGRAM,
+      program_data: programData
+    }, operator.publicKey.toBuffer())],
+    [owner],
+    "initialize"
+  )
   const ownerUsdc = await getOrCreateAssociatedTokenAccount(conn, owner, mint, owner.publicKey)
   await mintTo(conn, owner, mint, ownerUsdc.address, owner, 1_000n * USDC)
-  await send([ix("fund_reserve", { owner: owner.publicKey, config, from: ownerUsdc.address, vault }, u64(1_000n * USDC))], [owner], "fund reserve")
+  await send(
+    [ix("fund_reserve", { owner: owner.publicKey, config, from: ownerUsdc.address, vault }, u64(1_000n * USDC))],
+    [owner],
+    "fund reserve"
+  )
 }
 
 // The customer's one-time approval and their account, then money arriving at the Deposit Address.
@@ -116,20 +159,47 @@ if (!(await conn.getAccountInfo(customer))) {
   )
 }
 await mintTo(conn, owner, mint, deposit.address, owner, 120n * USDC)
-await send([ix("deposit_for", { config, customer, source: deposit.address, vault, vault_authority: vaultAuthority })], [owner], "deposit_for")
+await send(
+  [ix("deposit_for", { config, customer, source: deposit.address, vault, vault_authority: vaultAuthority })],
+  [owner],
+  "deposit_for"
+)
 
 // 15 cards of 6 USDC on the Default Mode (Classic).
 const before = await customerState(customer)
 const number = before.checkouts
 const checkout = pda(Buffer.from("checkout"), shopper.publicKey.toBuffer(), u64(number))
 const cards = Array.from({ length: 15 }, () => Buffer.concat([u64(6n * USDC), option(), u64(2n ** 64n - 1n), option()]))
-await send([ix("admit", { operator: operator.publicKey, payer: owner.publicKey, config, customer, checkout }, Buffer.concat([u64(number), vec(cards)]))], [owner, operator], "admit 15 cards")
+await send(
+  [ix(
+    "admit",
+    { operator: operator.publicKey, payer: owner.publicKey, config, customer, checkout },
+    Buffer.concat([u64(number), vec(cards)])
+  )],
+  [owner, operator],
+  "admit 15 cards"
+)
 
 const randomness = pda(Buffer.from("randomness"), checkout.toBuffer(), u8(0))
 const all = Buffer.from([...Array(15).keys()])
 const settled = Date.now()
 await send(
-  [ix("settle", { operator: operator.publicKey, payer: owner.publicKey, config, customer, checkout, vault, vault_authority: vaultAuthority, pay_wallet: payWallet, checkout_payer: owner.publicKey, vrf: VRF, program_identity: pda(Buffer.from("identity")), oracle_queue: QUEUE, slot_hashes: SLOT_HASHES, randomness }, Buffer.concat([vec([...all].map(u8)), vec([])]))],
+  [ix("settle", {
+    operator: operator.publicKey,
+    payer: owner.publicKey,
+    config,
+    customer,
+    checkout,
+    vault,
+    vault_authority: vaultAuthority,
+    pay_wallet: payWallet,
+    checkout_payer: owner.publicKey,
+    vrf: VRF,
+    program_identity: pda(Buffer.from("identity")),
+    oracle_queue: QUEUE,
+    slot_hashes: SLOT_HASHES,
+    randomness
+  }, Buffer.concat([vec([...all].map(u8)), vec([])]))],
   [owner, operator],
   "settle (15 delivered, MagicBlock request)"
 )
@@ -144,9 +214,22 @@ for (;;) {
 }
 console.log(`MagicBlock answered in ${((Date.now() - settled) / 1000).toFixed(1)} s`)
 await send(
-  [ix("finish_draw", { config, customer, checkout, randomness, randomness_payer: owner.publicKey, checkout_payer: owner.publicKey, event_authority: pda(Buffer.from("__event_authority")), program: PROGRAM }, u8(0))],
+  [ix("finish_draw", {
+    config,
+    customer,
+    checkout,
+    randomness,
+    randomness_payer: owner.publicKey,
+    checkout_payer: owner.publicKey,
+    event_authority: pda(Buffer.from("__event_authority")),
+    program: PROGRAM
+  }, u8(0))],
   [owner],
   "finish 15 Draws"
 )
 const after = await customerState(customer)
-console.log(`cashback ${(after.cashback - before.cashback)} base units; Checkout closed: ${!(await conn.getAccountInfo(checkout))}`)
+console.log(
+  `cashback ${(after.cashback - before.cashback)} base units; Checkout closed: ${!(await conn.getAccountInfo(
+    checkout
+  ))}`
+)

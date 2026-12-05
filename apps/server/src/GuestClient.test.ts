@@ -30,7 +30,11 @@ const fakeBitrefill = (o: { valid?: Array<string>; register?: number } = {}) => 
   const logins: Array<string> = []
   const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input instanceof Request ? input.url : input)).pathname
-    const body = typeof init?.body === "string" ? init.body : init?.body instanceof URLSearchParams ? init.body.toString() : new TextDecoder().decode(init?.body as Uint8Array)
+    const body = typeof init?.body === "string"
+      ? init.body
+      : init?.body instanceof URLSearchParams
+      ? init.body.toString()
+      : new TextDecoder().decode(init?.body as Uint8Array)
     if (path === "/oauth/mcp/register") {
       // A slow registration, so two at once would overlap.
       await new Promise((r) => setTimeout(r, 20))
@@ -38,7 +42,15 @@ const fakeBitrefill = (o: { valid?: Array<string>; register?: number } = {}) => 
       registered.push(JSON.parse(body))
       const n = registered.length
       valid.add(`client-${n}`)
-      return Response.json({ client_id: `client-${n}`, client_secret: `secret-${n}`, client_secret_expires_at: days(90), token_endpoint_auth_method: "client_secret_post" }, { status: 201 })
+      return Response.json(
+        {
+          client_id: `client-${n}`,
+          client_secret: `secret-${n}`,
+          client_secret_expires_at: days(90),
+          token_endpoint_auth_method: "client_secret_post"
+        },
+        { status: 201 }
+      )
     }
     if (path === "/oauth/mcp/token") {
       const p = new URLSearchParams(body)
@@ -63,7 +75,10 @@ const start = (env: Record<string, string>, bitrefill: ReturnType<typeof fakeBit
 const run = <A, E>(e: Effect.Effect<A, E, SqlClient.SqlClient>) => Effect.runPromise(Effect.provide(e, DbMemory))
 /** Waits for the check the layer forks at start. */
 const settled = (done: () => boolean) =>
-  Effect.suspend(() => (done() ? Effect.void : Effect.fail("not yet"))).pipe(Effect.retry({ schedule: Schedule.spaced("10 millis"), times: 200 }), Effect.orDie)
+  Effect.suspend(() => done() ? Effect.void : Effect.fail("not yet")).pipe(
+    Effect.retry({ schedule: Schedule.spaced("10 millis"), times: 200 }),
+    Effect.orDie
+  )
 
 test("the .env seeds the client; with 60 days or less left it's renewed at start, saved sealed, and kept beside the new one; a restart reads them back", async () => {
   const b = fakeBitrefill({ valid: ["client-seed"] })
@@ -93,8 +108,14 @@ test("the .env seeds the client; with 60 days or less left it's renewed at start
   assert.deepEqual(b.logins, ["client-1"], "the new client's login is checked, then used: the seed isn't asked again")
   assert.deepEqual(r.first, { seedKept: "secret-seed", token: "login-client-1" })
   assert.equal(said.length, 1)
-  assert.match(said[0]!, /^Bitrefill login renewed \(the newest client ends in 59 day\(s\)\): the new client lasts until \d{4}-\d\d-\d\d$/)
-  assert.ok(!/secret-/.test(r.saved) && r.saved.includes("client-1") && r.saved.includes("client-seed"), "both kept, their secrets sealed")
+  assert.match(
+    said[0]!,
+    /^Bitrefill login renewed \(the newest client ends in 59 day\(s\)\): the new client lasts until \d{4}-\d\d-\d\d$/
+  )
+  assert.ok(
+    !/secret-/.test(r.saved) && r.saved.includes("client-1") && r.saved.includes("client-seed"),
+    "both kept, their secrets sealed"
+  )
   assert.deepEqual(r.again, { newest: "client-1", seed: "secret-seed", newSecret: "secret-1" })
 })
 
@@ -132,8 +153,14 @@ test("a failed renewal keeps the clients and tells the admins how long the newes
     return { newest: g.newest()?.id, refused: refused.message }
   })))
   assert.equal(r.newest, "client-seed")
-  assert.match(said[0]!, /^renewing the Bitrefill login failed \(Bitrefill's registration failed: HTTP 503\)\. The newest client lasts until \d{4}-\d\d-\d\d, in 30 day\(s\); tried again tomorrow/)
-  assert.match(r.refused, /renewing the Bitrefill login was tried within the hour \(Bitrefill refused the newest client\)/)
+  assert.match(
+    said[0]!,
+    /^renewing the Bitrefill login failed \(Bitrefill's registration failed: HTTP 503\)\. The newest client lasts until \d{4}-\d\d-\d\d, in 30 day\(s\); tried again tomorrow/
+  )
+  assert.match(
+    r.refused,
+    /renewing the Bitrefill login was tried within the hour \(Bitrefill refused the newest client\)/
+  )
   assert.equal(said.length, 1, "nothing more said")
   for (const a of said) assert.ok(!/secret-/.test(a), "no secret in an alert")
 })
@@ -160,13 +187,17 @@ test("a client whose secret has lapsed is gone, and isn't saved again by the nex
   }))
   const r = await run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
-    yield* sql`INSERT INTO settings (key, value, updated_by) VALUES ('bitrefill_clients', ${JSON.stringify(saved)}::jsonb, 'server')`
+    yield* sql`INSERT INTO settings (key, value, updated_by) VALUES ('bitrefill_clients', ${
+      JSON.stringify(saved)
+    }::jsonb, 'server')`
     const kept = yield* Effect.scoped(Effect.gen(function*() {
       const g = yield* start(seed(days(59)), b, said)
       yield* settled(() => g.newest()?.id === "client-1")
       return { old: g.byId("client-old"), mid: g.byId("client-mid")?.secret }
     }))
-    const [row] = yield* sql<{ value: Array<{ id: string }> }>`SELECT value FROM settings WHERE key = 'bitrefill_clients'`
+    const [row] = yield* sql<
+      { value: Array<{ id: string }> }
+    >`SELECT value FROM settings WHERE key = 'bitrefill_clients'`
     return { ...kept, ids: row!.value.map((c) => c.id) }
   }))
   assert.deepEqual(r, { old: undefined, mid: "secret-mid", ids: ["client-mid", "client-1"] })
@@ -188,6 +219,9 @@ test("what the admins hear when renewing fails names how long the newest lasts, 
 test("an expiry in milliseconds, or not a finite number, stops the server at start instead of never renewing", async () => {
   const b = fakeBitrefill()
   for (const [expiry, why] of [["1802528701000", /not milliseconds/], ["NaN", /finite number/]] as const) {
-    await assert.rejects(run(Effect.scoped(start({ ...seed(), BITREFILL_CLIENT_SECRET_EXPIRES_AT: expiry }, b, []))), why)
+    await assert.rejects(
+      run(Effect.scoped(start({ ...seed(), BITREFILL_CLIENT_SECRET_EXPIRES_AT: expiry }, b, []))),
+      why
+    )
   }
 })

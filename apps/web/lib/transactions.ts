@@ -32,7 +32,9 @@ export function useSubmitPrepared() {
   return useCallback(async (prepared: Pick<PreparedTransaction, "transaction" | "token">, expected: CustomerAction) => {
     const wallet = wallets.find((w) => w.address === accountId)
     if (!wallet) throw new Error("Your wallet is still loading. Try again.")
-    const problem = await customerTxProblem(prepared.transaction, expected, wallet.address, USDC_MINT).catch(() => "it can't be read")
+    const problem = await customerTxProblem(prepared.transaction, expected, wallet.address, USDC_MINT).catch(() =>
+      "it can't be read"
+    )
     if (problem) throw new Error(`Nothing was sent: ${problem}.`)
     const { signedTransaction } = await signTransaction({
       transaction: fromBase64(prepared.transaction),
@@ -45,7 +47,9 @@ export function useSubmitPrepared() {
     try {
       return (await api((c) => c.deposits.submit({ payload }), token, "90 seconds")).signature
     } catch (e) {
-      if (e instanceof TimedOut) throw new Error(`${e.message} It may still go through, so check your balance before trying again.`)
+      if (e instanceof TimedOut) {
+        throw new Error(`${e.message} It may still go through, so check your balance before trying again.`)
+      }
       throw e
     }
   }, [wallets, accountId, signTransaction, token])

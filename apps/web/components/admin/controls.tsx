@@ -29,20 +29,41 @@ export function ShopControls({ salesStopped, paused, onSales, onPause, onResume 
     <div className="flex flex-col items-start gap-2 sm:items-end">
       <div className={`flex items-center gap-3 rounded-full p-1.5 pl-5 ${state.box}`}>
         <span className="relative flex size-2.5" aria-hidden="true">
-          {!paused && !salesStopped && <span className="absolute inline-flex size-full animate-ping rounded-full bg-good opacity-50" />}
+          {!paused && !salesStopped && (
+            <span className="absolute inline-flex size-full animate-ping rounded-full bg-good opacity-50" />
+          )}
           <span className={`relative inline-flex size-2.5 rounded-full ${state.dot}`} />
         </span>
         <span className="font-semibold">{state.text}</span>
-        <Button size="sm" variant="light" loading={busy} onClick={async () => {
-          setBusy(true)
-          await onSales(salesStopped)
-          setBusy(false)
-        }}>
-          {salesStopped ? <><Play />Restart sales</> : <><Pause />Stop sales</>}
+        <Button
+          size="sm"
+          variant="light"
+          loading={busy}
+          onClick={async () => {
+            setBusy(true)
+            await onSales(salesStopped)
+            setBusy(false)
+          }}
+        >
+          {salesStopped
+            ? (
+              <>
+                <Play />Restart sales
+              </>
+            )
+            : (
+              <>
+                <Pause />Stop sales
+              </>
+            )}
         </Button>
       </div>
       {onPause && onResume && (
-        <button type="button" className="px-2 text-sm text-muted underline-offset-4 hover:text-ink hover:underline" onClick={paused ? onResume : onPause}>
+        <button
+          type="button"
+          className="px-2 text-sm text-muted underline-offset-4 hover:text-ink hover:underline"
+          onClick={paused ? onResume : onPause}
+        >
           {paused ? "Resume the program" : "Pause the program"} <span className="text-xs">(owner)</span>
         </button>
       )}
@@ -90,13 +111,30 @@ export function ValueSheet({ open, onClose, title, description, label, kind, ini
           {kind === "amount"
             ? (
               <span className="relative">
-                <span className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 font-semibold text-muted">$</span>
-                <input className="field pl-8!" inputMode="decimal" value={value} onChange={(e) => setValue(typedAmount(e.target.value))} />
+                <span className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 font-semibold text-muted">
+                  $
+                </span>
+                <input
+                  className="field pl-8!"
+                  inputMode="decimal"
+                  value={value}
+                  onChange={(e) => setValue(typedAmount(e.target.value))}
+                />
               </span>
             )
-            : <input className="field font-mono text-sm!" value={value} onChange={(e) => setValue(e.target.value)} autoCapitalize="none" spellCheck={false} />}
+            : (
+              <input
+                className="field font-mono text-sm!"
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+                autoCapitalize="none"
+                spellCheck={false}
+              />
+            )}
         </label>
-        <Button size="lg" disabled={!!wrong} onClick={async () => (await onSave(v)) && onClose()}>{wrong ?? save(v)}</Button>
+        <Button size="lg" disabled={!!wrong} onClick={async () => (await onSave(v)) && onClose()}>
+          {wrong ?? save(v)}
+        </Button>
       </div>
     </Sheet>
   )

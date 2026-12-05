@@ -19,14 +19,19 @@ type Props = { params: Promise<{ tx: string }>; searchParams: Promise<{ checkout
 
 const named = async (searchParams: Props["searchParams"]) => {
   const { checkout, card } = await searchParams
-  return [typeof checkout === "string" ? checkout : undefined, card && /^\d{1,2}$/.test(card) ? Number(card) : undefined] as const
+  return [
+    typeof checkout === "string" ? checkout : undefined,
+    card && /^\d{1,2}$/.test(card) ? Number(card) : undefined
+  ] as const
 }
 
 // Once per request: generateMetadata and the page share it.
 const load = cache(async (tx: string, checkout: string | undefined, card: number | undefined) => {
   if (!SIGNATURE.test(tx)) notFound()
   // No such transaction, Draw or card is a 404; Solana not answering keeps the page, with its words.
-  const proof = await loadProof(tx).catch((e: unknown) => (e instanceof NotOnChain ? notFound() : { error: errorMessage(e) }))
+  const proof = await loadProof(tx).catch((e: unknown) =>
+    e instanceof NotOnChain ? notFound() : { error: errorMessage(e) }
+  )
   if ("error" in proof) return proof
   const draw = pickDraw(proof, checkout, card)
   return draw ? { proof, draw } : notFound()
@@ -80,16 +85,28 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
           {paid === 0 ? "100% off" : `Paid ${usdUp(paid)} for`} a {usd(ref)} card
         </h1>
         <p className="text-lg text-ink-soft">
-          Card {draw.card + 1} of a Checkout by <span title={draw.customer}>{shortAccount(draw.customer)}</span>, on {version.name} (up to +
+          Card {draw.card + 1} of a Checkout by <span title={draw.customer}>{shortAccount(draw.customer)}</span>, on
+          {" "}
+          {version.name} (up to +
           {version.premiumBps / 100}%)
           {proof.time !== undefined && (
-            <>, <LocalTime iso={new Date(proof.time * 1000).toISOString()} options={{ dateStyle: "medium", timeStyle: "short" }} /></>
+            <>
+              ,{" "}
+              <LocalTime
+                iso={new Date(proof.time * 1000).toISOString()}
+                options={{ dateStyle: "medium", timeStyle: "short" }}
+              />
+            </>
           )}
           .{part && ` Only ${usd(draw.luckyAmount)} played; the rest was at the price.`}
         </p>
       </div>
 
-      <dl className={`relative grid grid-cols-2 gap-6 rounded-[2rem] p-7 sm:grid-cols-4 ${below ? "bg-gold text-gold-ink" : "card"}`}>
+      <dl
+        className={`relative grid grid-cols-2 gap-6 rounded-[2rem] p-7 sm:grid-cols-4 ${
+          below ? "bg-gold text-gold-ink" : "card"
+        }`}
+      >
         <Stat label="Price" value={usd(ref)} />
         <Stat label="Paid up front" value={usdUp(draw.maxPrice)} />
         <Stat label="Cashback" value={usdDown(draw.cashback)} />
@@ -112,17 +129,24 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
         <h2 className="font-display text-3xl font-extrabold">Check it yourself</h2>
         <ol className="list-decimal space-y-1.5 pl-5 text-ink-soft">
           <li>
-            Seed = sha256("luckout-draw", the Checkout <code className={code}>{draw.checkout}</code>, round {draw.round}).
+            Seed = sha256("luckout-draw", the Checkout <code className={code}>{draw.checkout}</code>, round{" "}
+            {draw.round}).
             {draw.round > 0 && ` Round ${draw.round}: the earlier request went unanswered.`}
           </li>
           <li>
-            VRF input <code className={code}>{request.input}</code>: the seed mixed with the slot, its hash, the time and the queue
-            position, so nobody knew it in advance.
+            VRF input{" "}
+            <code className={code}>{request.input}</code>: the seed mixed with the slot, its hash, the time and the
+            queue position, so nobody knew it in advance.
           </li>
           <li>
-            VRF output <code className={code}>{answer?.output ?? "(no answer found)"}</code>, proven on Solana under the oracle's key.
+            VRF output{" "}
+            <code className={code}>{answer?.output ?? "(no answer found)"}</code>, proven on Solana under the oracle's
+            key.
           </li>
-          <li>Value = sha256(output), stored in <code className={code}>{request.address}</code>, this Checkout and round's own account.</li>
+          <li>
+            Value = sha256(output), stored in{" "}
+            <code className={code}>{request.address}</code>, this Checkout and round's own account.
+          </li>
           <li>Random value = sha256(value, card index {draw.card}), so each card draws independently.</li>
           <li>Roll = the first 8 bytes of the random value, modulo 10,000.</li>
           <li>
@@ -135,7 +159,11 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
         <p className="text-sm text-ink-soft">
           Your browser checks all but the proof's curve maths, which MagicBlock's program did on Solana. Oracle{" "}
           <code className={code}>{answer?.oracle ?? "unknown"}</code>, proof{" "}
-          <code className={code}>{answer ? `${answer.proof.commitmentBase} ${answer.proof.commitmentHash} ${answer.proof.scalar}` : "unknown"}</code>{" "}
+          <code className={code}>
+            {answer
+              ? `${answer.proof.commitmentBase} ${answer.proof.commitmentHash} ${answer.proof.scalar}`
+              : "unknown"}
+          </code>{" "}
           (RFC 9381, Ristretto).{" "}
           <Link href="/docs/draw" className="font-semibold text-ink underline underline-offset-4">More</Link>
         </p>
@@ -146,19 +174,30 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
         <div className="card overflow-x-auto">
           <table className="w-full text-[15px]">
             <thead className="border-b border-line text-left text-muted">
-              <tr><th scope="col" className="p-4 font-medium">Rolls</th><th scope="col" className="p-4 font-medium">Chance</th><th scope="col" className="p-4 font-medium">Cashback</th></tr>
+              <tr>
+                <th scope="col" className="p-4 font-medium">Rolls</th>
+                <th scope="col" className="p-4 font-medium">Chance</th>
+                <th scope="col" className="p-4 font-medium">Cashback</th>
+              </tr>
             </thead>
             <tbody>
               {version.outcomes.map((o, i) => {
                 const from = version.outcomes.slice(0, i).reduce((s, x) => s + x.chanceBps, 0)
                 const hit = draw.roll >= from && draw.roll < from + o.chanceBps
                 return (
-                  <tr key={i} className={`border-b border-line last:border-0 ${hit ? "bg-gold-soft font-semibold" : ""}`}>
+                  <tr
+                    key={i}
+                    className={`border-b border-line last:border-0 ${hit ? "bg-gold-soft font-semibold" : ""}`}
+                  >
                     <td className="p-4 tabular-nums">{from}–{from + o.chanceBps - 1}</td>
                     <td className="p-4 tabular-nums">{o.chanceBps / 100}%</td>
                     <td className="p-4">
-                      {o.finalBps < 10_000 + version.premiumBps ? `${cashbackPct(version.premiumBps, o.finalBps)}% back` : "None"}
-                      <span className="text-muted">, pays {o.finalBps / 100}% of {part ? "the part that played" : "the price"}</span>
+                      {o.finalBps < 10_000 + version.premiumBps
+                        ? `${cashbackPct(version.premiumBps, o.finalBps)}% back`
+                        : "None"}
+                      <span className="text-muted">
+                        , pays {o.finalBps / 100}% of {part ? "the part that played" : "the price"}
+                      </span>
                       {hit ? `, roll ${draw.roll}` : ""}
                     </td>
                   </tr>
@@ -192,8 +231,8 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
       <section className="flex flex-col gap-3">
         <h2 className="font-display text-3xl font-extrabold">What it can't prove</h2>
         <p className="max-w-[64ch] text-ink-soft">
-          Delivery: Bitrefill isn't on Solana. An undelivered card gets no Draw and a full refund. MagicBlock can't choose a value, but
-          could withhold one to force a new request; the Cashback Cap bounds what that's worth.
+          Delivery: Bitrefill isn't on Solana. An undelivered card gets no Draw and a full refund. MagicBlock can't
+          choose a value, but could withhold one to force a new request; the Cashback Cap bounds what that's worth.
         </p>
       </section>
 
@@ -210,8 +249,12 @@ export default async function DrawProofPage({ params, searchParams }: Props) {
             MagicBlock's answer and proof check
           </a>
         )}
-        <a className={external} href={explorerAccount(proof.programId)} target="_blank" rel="noreferrer">Luckout program</a>
-        <a className={external} href={explorerAccount(VRF_PROGRAM)} target="_blank" rel="noreferrer">MagicBlock's VRF program</a>
+        <a className={external} href={explorerAccount(proof.programId)} target="_blank" rel="noreferrer">
+          Luckout program
+        </a>
+        <a className={external} href={explorerAccount(VRF_PROGRAM)} target="_blank" rel="noreferrer">
+          MagicBlock's VRF program
+        </a>
       </section>
     </main>
   )

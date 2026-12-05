@@ -12,9 +12,10 @@ Customer signatures, a per-customer allowance for the bot and a limit on bursts 
 - **A signature is good for one state only.** The verifier checks the chain as it stands, and remembers nothing. So each signed transaction also names, as one more account, a hash of what was checked, and the program lands it only if that still holds:
   - for a `settle`, the Checkout: how many of its cards are delivered, and what it has advanced and owes;
   - for an `advance`, the number of verified advances so far, which Config counts.
-  Without this, a server that was broken into could have several settles of one Checkout signed against the same state, each passing alone, and land them all. With it, only the first lands, and the rest fail and are built again. Advances share one count because two Checkouts could pay one invoice. The server makes one payment at a time anyway, so it never waits on that count.
+    Without this, a server that was broken into could have several settles of one Checkout signed against the same state, each passing alone, and land them all. With it, only the first lands, and the rest fail and are built again. Advances share one count because two Checkouts could pay one invoice. The server makes one payment at a time anyway, so it never waits on that count.
 
 **Where its key lives.** Config's spare bytes are 16, and a key is 32.
+
 - Growing Config was rejected. It ends with the Game Versions list. A field put before the list moves it, so Config would need a new layout, and a rolled-back build would refuse Config and stop everything. A field put after the list moves with it, and an older build adding a Game Version would write over it.
 - So 9 spare bytes of Config hold whether a verifier is named (`verifier_set`) and the verified advances so far (`verified_advances`). Its key sits in an account of its own, `Verifier` (seed `verifier`). The owner's wallet pays its rent, about 0.0014 SOL, the first time.
 - **The server running now keeps working.** `settle` and `advance` take three optional accounts at the end: the verifier's account, its signature and the state it checked. An older server may leave them out altogether (Anchor's `allow-missing-optionals`). They are needed only once a verifier is named, so the program can go first.

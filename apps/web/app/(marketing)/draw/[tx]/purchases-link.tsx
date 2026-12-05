@@ -18,7 +18,10 @@ export function PurchasesLink() {
   }, [])
   if (!signedIn) return null
   return (
-    <Link href="/purchases" className="relative -mb-6 inline-flex items-center gap-2 self-start font-semibold text-muted hover:text-ink">
+    <Link
+      href="/purchases"
+      className="relative -mb-6 inline-flex items-center gap-2 self-start font-semibold text-muted hover:text-ink"
+    >
       <ArrowLeft size={18} aria-hidden="true" />Your purchases
     </Link>
   )

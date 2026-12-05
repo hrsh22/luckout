@@ -37,7 +37,10 @@ export class Luckout extends AtomHttpApi.Service<Luckout>()("Luckout", {
 type Client = Luckout["Service"]
 
 const runtime = ManagedRuntime.make(
-  Layer.mergeAll(Layer.effect(Luckout, HttpApiClient.make(Api, { baseUrl: apiUrl })).pipe(Layer.provide(Http)), Reactivity.layer),
+  Layer.mergeAll(
+    Layer.effect(Luckout, HttpApiClient.make(Api, { baseUrl: apiUrl })).pipe(Layer.provide(Http)),
+    Reactivity.layer
+  ),
   { memoMap }
 )
 
@@ -54,18 +57,24 @@ export class TimedOut extends Data.TaggedError("TimedOut") {
  * session ends it here too (lib/session.tsx). It fails with the endpoint's own error (by `_tag`), TimedOut, or the
  * transport's.
  */
-export const request = <A, E>(f: (c: Client) => Effect.Effect<A, E>, o: { readonly timeout?: Duration.Input; readonly endSession?: boolean } = {}) =>
+export const request = <A, E>(
+  f: (c: Client) => Effect.Effect<A, E>,
+  o: { readonly timeout?: Duration.Input; readonly endSession?: boolean } = {}
+) =>
   Luckout.use(f).pipe(
     Effect.timeoutOrElse({ duration: o.timeout ?? "30 seconds", orElse: () => Effect.fail(new TimedOut()) }),
     Effect.tapError((e) =>
       Effect.sync(() => {
-        if (o.endSession && (e as { _tag?: string })._tag === "Unauthorized") window.dispatchEvent(new Event(UNAUTHORIZED))
+        if (o.endSession && (e as { _tag?: string })._tag === "Unauthorized") {
+          window.dispatchEvent(new Event(UNAUTHORIZED))
+        }
       })
     )
   )
 
 /** Runs an Effect on our API's runtime (what a tap starts): resolves its Exit, so the error stays typed. */
-export const run = <A, E>(effect: Effect.Effect<A, E, Luckout | Reactivity.Reactivity>) => runtime.runPromiseExit(effect)
+export const run = <A, E>(effect: Effect.Effect<A, E, Luckout | Reactivity.Reactivity>) =>
+  runtime.runPromiseExit(effect)
 
 /**
  * `request` as a promise, for server-rendered pages and simple taps. `token` is the session's name (useSession), given
@@ -82,17 +91,26 @@ export const settled = (keys: Reactivity.KeysInput) => <A, E, R>(effect: Effect.
  * `api` for a call that changes something: once it's done, whether it worked or not, every atom that declared one of
  * `keys` (lib/queries.ts) is read again. `{ purchases: [] }` re-reads everything under "purchases".
  */
-export const mutate = <A, E>(keys: Reactivity.KeysInput, f: (c: Client) => Effect.Effect<A, E>, token?: string, timeout?: Duration.Input) =>
-  runtime.runPromise(request(f, { endSession: !!token, ...(timeout === undefined ? {} : { timeout }) }).pipe(settled(keys)))
+export const mutate = <A, E>(
+  keys: Reactivity.KeysInput,
+  f: (c: Client) => Effect.Effect<A, E>,
+  token?: string,
+  timeout?: Duration.Input
+) =>
+  runtime.runPromise(
+    request(f, { endSession: !!token, ...(timeout === undefined ? {} : { timeout }) }).pipe(settled(keys))
+  )
 
 /** Reads again every atom that declared one of `keys`, as after a change made elsewhere (a signed transaction). */
 export const invalidate = (keys: Reactivity.KeysInput) => runtime.runPromise(Reactivity.invalidate(keys))
 
 /** What failed in an atom's result, its endpoint's error or a defect, for `errorMessage`; undefined unless it failed. */
-export const failure = <A, E>(r: AsyncResult.AsyncResult<A, E>): unknown => (r._tag === "Failure" ? Cause.squash(r.cause) : undefined)
+export const failure = <A, E>(r: AsyncResult.AsyncResult<A, E>): unknown =>
+  r._tag === "Failure" ? Cause.squash(r.cause) : undefined
 
 // Wallets say "User closed the window…", "User rejected…" and so on when the customer backs out.
-const BACKED_OUT = /user (closed|rejected|denied|cancel)|rejected by (the )?user|cancell?ed by (the )?user|closed the window/i
+const BACKED_OUT =
+  /user (closed|rejected|denied|cancel)|rejected by (the )?user|cancell?ed by (the )?user|closed the window/i
 
 /** The customer closed or declined the wallet prompt: nothing was signed, and it isn't an error. */
 export const cancelled = (e: unknown) => BACKED_OUT.test(String((e as { message?: string })?.message ?? e))

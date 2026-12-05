@@ -12,7 +12,9 @@ const SingleInstance = Layer.effectDiscard(
   Effect.gen(function*() {
     const conn = yield* (yield* SqlClient.SqlClient).reserve
     const rows = yield* conn.execute("SELECT pg_try_advisory_lock(735001) AS ok", [], undefined)
-    if (rows[0]?.ok !== true) return yield* Effect.die("Another Luckout server is already running against this database")
+    if (rows[0]?.ok !== true) {
+      return yield* Effect.die("Another Luckout server is already running against this database")
+    }
   }).pipe(Effect.orDie)
 )
 
@@ -275,20 +277,34 @@ export const DeploymentLock = Layer.effectDiscard(
     // and its database ends at migration 0029: 0041 would drop its tables.
     const [table] = yield* sql<{ t: string | null }>`SELECT to_regclass('settings')::text AS t`
     const recorded = table?.t
-      ? new Map((yield* sql<{ key: string; value: unknown }>`SELECT key, value FROM settings WHERE key IN ('network', 'contract', 'cluster', 'program')`)
-        .map((r) => [r.key, r.value]))
+      ? new Map(
+        (yield* sql<
+          { key: string; value: unknown }
+        >`SELECT key, value FROM settings WHERE key IN ('network', 'contract', 'cluster', 'program')`)
+          .map((r) => [r.key, r.value])
+      )
       : new Map<string, unknown>()
     const near = recorded.get("contract") ?? recorded.get("network")
-    if (near !== undefined) return yield* Effect.die(`This database belongs to the NEAR deployment (${String(near)}). The Solana deployment needs a fresh database.`)
+    if (near !== undefined) {
+      return yield* Effect.die(
+        `This database belongs to the NEAR deployment (${String(near)}). The Solana deployment needs a fresh database.`
+      )
+    }
     for (const key of ["cluster", "program"] as const) {
       const value = recorded.get(key)
       if (value !== undefined && value !== ours[key]) {
-        return yield* Effect.die(`This database belongs to ${String(value)}, but ${setting[key]} is ${ours[key]}. Point DATABASE_URL at that deployment's own database.`)
+        return yield* Effect.die(
+          `This database belongs to ${String(value)}, but ${setting[key]} is ${
+            ours[key]
+          }. Point DATABASE_URL at that deployment's own database.`
+        )
       }
     }
     yield* Migrator.make({})({ loader: migrations })
     for (const key of ["cluster", "program"] as const) {
-      yield* sql`INSERT INTO settings (key, value, updated_by) VALUES (${key}, ${JSON.stringify(ours[key])}::jsonb, 'server') ON CONFLICT (key) DO NOTHING`
+      yield* sql`INSERT INTO settings (key, value, updated_by) VALUES (${key}, ${
+        JSON.stringify(ours[key])
+      }::jsonb, 'server') ON CONFLICT (key) DO NOTHING`
     }
   }).pipe(Effect.orDie)
 )
@@ -300,7 +316,9 @@ export const DbLive = DeploymentLock.pipe(Layer.provideMerge(Client))
 let migrated: Promise<File | Blob> | undefined
 const migratedDump = () =>
   migrated ??= PGlite.create().then(async (pg) => {
-    await Effect.runPromise(Effect.provide(Migrator.make({})({ loader: migrations }), PgliteClient.layer({ liveClient: pg })))
+    await Effect.runPromise(
+      Effect.provide(Migrator.make({})({ loader: migrations }), PgliteClient.layer({ liveClient: pg }))
+    )
     const dump = await pg.dumpDataDir("none")
     await pg.close()
     return dump

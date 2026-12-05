@@ -8,7 +8,14 @@
 
 import type { OwnerAction } from "@luckout/api"
 import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS, findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token"
-import { address, getAddressEncoder, getBase64Encoder, getCompiledTransactionMessageDecoder, getProgramDerivedAddress, getTransactionDecoder } from "@solana/kit"
+import {
+  address,
+  getAddressEncoder,
+  getBase64Encoder,
+  getCompiledTransactionMessageDecoder,
+  getProgramDerivedAddress,
+  getTransactionDecoder
+} from "@solana/kit"
 
 /** The program this site was built for: NEXT_PUBLIC_SOLANA_PROGRAM_ID, or the devnet program the IDL names. */
 export const PROGRAM_ID = process.env.NEXT_PUBLIC_SOLANA_PROGRAM_ID || "4Tziwbh1vEDremxPViXgEa91FP3Nv4hUyNmLXMzRK2Z3"
@@ -23,7 +30,7 @@ export const u64 = (n: number | bigint | string) => {
 }
 export const u32 = (n: number) => [n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >>> 24) & 0xff]
 const key = (a: string) => [...getAddressEncoder().encode(address(a))]
-const option = (bytes: Array<number> | undefined) => (bytes ? [1, ...bytes] : [0])
+const option = (bytes: Array<number> | undefined) => bytes ? [1, ...bytes] : [0]
 
 /** An instruction's data, as Anchor codes it: sha256("global:<name>")'s first 8 bytes, then `args` in Borsh. */
 export async function anchorData(name: string, args: ReadonlyArray<number>): Promise<Uint8Array> {
@@ -39,7 +46,8 @@ export async function instructionData(action: OwnerAction): Promise<Uint8Array> 
     ? [...option(action.fixed === null ? undefined : u64(action.fixed)), ...u32(action.reserveBps)]
     : action._tag === "set_repay_cap"
     ? u64(action.daily)
-    : action._tag === "set_min_lucky_checkout" || action._tag === "fund_reserve" || action._tag === "withdraw_reserve" || action._tag === "withdraw_proceeds"
+    : action._tag === "set_min_lucky_checkout" || action._tag === "fund_reserve" ||
+        action._tag === "withdraw_reserve" || action._tag === "withdraw_proceeds"
     ? u64(action.amount)
     : action._tag === "set_operator"
     ? key(action.operator)
@@ -55,15 +63,23 @@ export async function instructionData(action: OwnerAction): Promise<Uint8Array> 
 
 /** A prepared transaction's message (base64, as the server sends it). */
 export const decodeMessage = (transaction: string) =>
-  getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(getBase64Encoder().encode(transaction)).messageBytes)
+  getCompiledTransactionMessageDecoder().decode(
+    getTransactionDecoder().decode(getBase64Encoder().encode(transaction)).messageBytes
+  )
 
-export const same = (a: ArrayLike<number> | undefined, b: ArrayLike<number>) => !!a && a.length === b.length && Array.from(b).every((x, i) => a[i] === x)
+export const same = (a: ArrayLike<number> | undefined, b: ArrayLike<number>) =>
+  !!a && a.length === b.length && Array.from(b).every((x, i) => a[i] === x)
 
 /**
  * Why `transaction` (base64, as the server prepared it) isn't safe for `signer` to sign for `action`, or undefined if it
  * is. `mint` is the program's USDC, for the Pay Wallet's USDC account.
  */
-export async function ownerTxProblem(transaction: string, action: OwnerAction, signer: string, mint: string): Promise<string | undefined> {
+export async function ownerTxProblem(
+  transaction: string,
+  action: OwnerAction,
+  signer: string,
+  mint: string
+): Promise<string | undefined> {
   const message = decodeMessage(transaction)
   // Ours are legacy: every account in plain sight, none from a lookup table.
   if (message.version !== "legacy") return "it isn't a plain transaction"
@@ -74,10 +90,15 @@ export async function ownerTxProblem(transaction: string, action: OwnerAction, s
   if (action._tag === "upgrade") {
     const ixs = message.instructions.filter((ix) => keys[ix.programAddressIndex] !== COMPUTE_BUDGET)
     const ix = ixs[0]
-    if (ixs.length !== 1 || !ix || keys[ix.programAddressIndex] !== LOADER || !same(ix.data, [3, 0, 0, 0])) return "it isn't one upgrade"
+    if (ixs.length !== 1 || !ix || keys[ix.programAddressIndex] !== LOADER || !same(ix.data, [3, 0, 0, 0])) {
+      return "it isn't one upgrade"
+    }
     // Program data, program, buffer, where the buffer's rent goes, the rent and clock sysvars, the upgrade authority.
     const a = (ix.accountIndices ?? []).map((i) => keys[i])
-    const [programData] = await getProgramDerivedAddress({ programAddress: address(LOADER), seeds: [getAddressEncoder().encode(address(PROGRAM_ID))] })
+    const [programData] = await getProgramDerivedAddress({
+      programAddress: address(LOADER),
+      seeds: [getAddressEncoder().encode(address(PROGRAM_ID))]
+    })
     if (a[0] !== programData || a[1] !== PROGRAM_ID) return "it upgrades another program"
     if (a[2] !== action.buffer) return "it takes another buffer"
     if (a[6] !== signer) return "it's for another signer"
@@ -89,7 +110,10 @@ export async function ownerTxProblem(transaction: string, action: OwnerAction, s
     const program = keys[ix.programAddressIndex]
     if (program === PROGRAM_ID || program === COMPUTE_BUDGET) continue
     // Opening a USDC account (CreateIdempotent), funded by the owner.
-    if (program === ASSOCIATED_TOKEN_PROGRAM_ADDRESS && same(ix.data, [1]) && keys[ix.accountIndices?.[0] ?? -1] === keys[0]) continue
+    if (
+      program === ASSOCIATED_TOKEN_PROGRAM_ADDRESS && same(ix.data, [1]) &&
+      keys[ix.accountIndices?.[0] ?? -1] === keys[0]
+    ) continue
     return `it also calls ${program}`
   }
   if (ours.length !== 1) return `it has ${ours.length} instructions for the program, not 1`
@@ -100,11 +124,19 @@ export async function ownerTxProblem(transaction: string, action: OwnerAction, s
   // The program lets Proceeds go to the Pay Wallet too: "to you" means the owner's own USDC account, nowhere else.
   if (action._tag === "withdraw_reserve" || (action._tag === "withdraw_proceeds" && action.to === "owner")) {
     // OwnerPayout: owner, config, vault, vault authority, to, token program.
-    const [usdc] = await findAssociatedTokenPda({ owner: address(signer), mint: address(mint), tokenProgram: TOKEN_PROGRAM_ADDRESS })
+    const [usdc] = await findAssociatedTokenPda({
+      owner: address(signer),
+      mint: address(mint),
+      tokenProgram: TOKEN_PROGRAM_ADDRESS
+    })
     if (accounts[4] !== usdc) return "it sends the money to another account"
   }
   if (action._tag === "set_pay_wallet") {
-    const [usdc] = await findAssociatedTokenPda({ owner: address(action.payWallet), mint: address(mint), tokenProgram: TOKEN_PROGRAM_ADDRESS })
+    const [usdc] = await findAssociatedTokenPda({
+      owner: address(action.payWallet),
+      mint: address(mint),
+      tokenProgram: TOKEN_PROGRAM_ADDRESS
+    })
     if (accounts[2] !== usdc) return "it names another Pay Wallet"
   }
   return alone

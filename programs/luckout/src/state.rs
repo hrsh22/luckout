@@ -200,11 +200,7 @@ impl Checkout {
 
     /// Every card is delivered (and drawn), failed or reclaimed, and no refund is owed.
     pub fn done(&self) -> bool {
-        self.refund_pending == 0
-            && self
-                .cards
-                .iter()
-                .all(|c| !matches!(c.status, Status::Pending | Status::Drawing))
+        self.refund_pending == 0 && self.cards.iter().all(|c| !matches!(c.status, Status::Pending | Status::Drawing))
     }
 
     /// The Pending cards' Reference Prices: the most the Checkout may have advanced.

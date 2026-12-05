@@ -16,9 +16,10 @@ const memoryKv = () => {
       const e = m.get(key)
       return e && e.until > Date.now() + skew ? JSON.parse(e.value) : null
     },
-    put: async (key, value, o) => void m.set(key, { value, until: o?.expirationTtl ? Date.now() + skew + o.expirationTtl * 1000 : Infinity }),
+    put: async (key, value, o) =>
+      void m.set(key, { value, until: o?.expirationTtl ? Date.now() + skew + o.expirationTtl * 1000 : Infinity }),
     later: (ms) => void (skew += ms),
-    client: () => (m.has("bitrefill-client") ? JSON.parse(m.get("bitrefill-client")!.value) : undefined)
+    client: () => m.has("bitrefill-client") ? JSON.parse(m.get("bitrefill-client")!.value) : undefined
   }
   return kv
 }
@@ -40,12 +41,21 @@ const fakeBitrefill = (o: { valid?: Array<string>; register?: number; refuseNew?
       registered.push(JSON.parse(String(init.body)))
       const id = `client-${registered.length}`
       if (!o.refuseNew) valid.add(id)
-      return Response.json({ client_id: id, client_secret: `secret-${registered.length}`, client_secret_expires_at: now() + 90 * DAY, grant_types: ["client_credentials"] }, { status: 201 })
+      return Response.json(
+        {
+          client_id: id,
+          client_secret: `secret-${registered.length}`,
+          client_secret_expires_at: now() + 90 * DAY,
+          grant_types: ["client_credentials"]
+        },
+        { status: 201 }
+      )
     }
     if (path === "/oauth/mcp/token") {
       const p = new URLSearchParams(String(init.body))
       logins.push(p.get("client_id")!)
-      return valid.has(p.get("client_id")!) && p.get("client_secret") === p.get("client_id")!.replace("client", "secret")
+      return valid.has(p.get("client_id")!) &&
+          p.get("client_secret") === p.get("client_id")!.replace("client", "secret")
         ? Response.json({ access_token: `login-${p.get("client_id")}`, expires_in: 21_600 })
         : Response.json({ error: "invalid_client", error_description: "Invalid client_id" }, { status: 400 })
     }
@@ -77,12 +87,22 @@ test("the secrets seed the client until KV holds one; the first daily check rene
   assert.equal((await logIn(env)).access_token, "login-client-seed", "the seed logs in as it is")
 
   await daily(env)
-  assert.deepEqual(b.registered, [{ client_name: "Luckout verifier (staging)", grant_types: ["client_credentials"], token_endpoint_auth_method: "client_secret_post", redirect_uris: [] }])
+  assert.deepEqual(b.registered, [{
+    client_name: "Luckout verifier (staging)",
+    grant_types: ["client_credentials"],
+    token_endpoint_auth_method: "client_secret_post",
+    redirect_uris: []
+  }])
   assert.deepEqual(b.logins.slice(1), ["client-1"], "the new client is checked before it's kept")
-  assert.deepEqual({ ...kv.client(), expiresAt: undefined }, { id: "client-1", secret: "secret-1", expiresAt: undefined })
+  assert.deepEqual(
+    { ...kv.client(), expiresAt: undefined },
+    { id: "client-1", secret: "secret-1", expiresAt: undefined }
+  )
   assert.equal((await currentClient(env)).id, "client-1", "KV wins over the secrets from then on")
   const ends = new Date(kv.client()!.expiresAt! * 1000).toISOString().slice(0, 10)
-  assert.deepEqual(b.alerts, [`🔑 Luckout verifier [FM2m]: renewed its Bitrefill login (its end isn't known); the new one lasts until ${ends}.`])
+  assert.deepEqual(b.alerts, [
+    `🔑 Luckout verifier [FM2m]: renewed its Bitrefill login (its end isn't known); the new one lasts until ${ends}.`
+  ])
 
   kv.later(2 * 3_600_000)
   await daily(env)
@@ -90,7 +110,14 @@ test("the secrets seed the client until KV holds one; the first daily check rene
 })
 
 test("the daily check renews a client with 14 days or less left, and leaves one with more, or one that never ends, alone", async () => {
-  for (const [expiresAt, renewed] of [[now() + RENEW_AHEAD + 3_600, false], [now() + RENEW_AHEAD - 3_600, true], [now() - DAY, true], [0, false]] as const) {
+  for (
+    const [expiresAt, renewed] of [
+      [now() + RENEW_AHEAD + 3_600, false],
+      [now() + RENEW_AHEAD - 3_600, true],
+      [now() - DAY, true],
+      [0, false]
+    ] as const
+  ) {
     const kv = memoryKv()
     const b = fakeBitrefill({ valid: ["client-old"] })
     await keep(kv, { id: "client-old", secret: "secret-old", expiresAt })
@@ -108,7 +135,10 @@ test("a failed renewal keeps the current client, tells the admins how long it st
   await daily(env)
   assert.equal(kv.client()!.id, "client-old")
   assert.equal(b.alerts.length, 1)
-  assert.match(b.alerts[0]!, /^⚠️ Luckout verifier \[FM2m\]: couldn't renew its Bitrefill login \(it ends in 10 day\(s\)\): Bitrefill's registration failed: HTTP 503 server_error\. The current one lasts until \d{4}-\d\d-\d\d; it tries again tomorrow/)
+  assert.match(
+    b.alerts[0]!,
+    /^⚠️ Luckout verifier \[FM2m\]: couldn't renew its Bitrefill login \(it ends in 10 day\(s\)\): Bitrefill's registration failed: HTTP 503 server_error\. The current one lasts until \d{4}-\d\d-\d\d; it tries again tomorrow/
+  )
 
   const refused = fakeBitrefill({ valid: ["client-old"], refuseNew: true })
   await daily(env)
@@ -118,7 +148,9 @@ test("a failed renewal keeps the current client, tells the admins how long it st
   assert.equal(refused.registered.length, 1)
   assert.equal(kv.client()!.id, "client-old", "a new client that doesn't log in isn't kept")
   assert.match(refused.alerts[0]!, /couldn't renew its Bitrefill login .*: Bitrefill refused the new client's login\./)
-  for (const a of [...b.alerts, ...refused.alerts]) assert.ok(!/secret-|client-/.test(a), "no client or secret in an alert")
+  for (const a of [...b.alerts, ...refused.alerts]) {
+    assert.ok(!/secret-|client-/.test(a), "no client or secret in an alert")
+  }
 })
 
 test("a login Bitrefill refuses (its secret lapsed) renews the client at once, but only once an hour", async () => {

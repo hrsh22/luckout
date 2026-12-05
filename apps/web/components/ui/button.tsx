@@ -8,7 +8,8 @@ const buttonVariants = cva(
     variants: {
       variant: {
         primary: "bg-ink text-white shadow-btn hover:bg-[#2a2448]",
-        light: "bg-white text-ink shadow-[inset_0_0_0_1.5px_var(--color-line)] hover:shadow-[inset_0_0_0_1.5px_#cfcae0]",
+        light:
+          "bg-white text-ink shadow-[inset_0_0_0_1.5px_var(--color-line)] hover:shadow-[inset_0_0_0_1.5px_#cfcae0]",
         soft: "bg-soft text-ink hover:bg-[#ebe9f3]",
         ghost: "text-ink-soft hover:bg-white/70 hover:text-ink",
         danger: "bg-bad-soft text-bad hover:bg-[#ffd6de]",
@@ -28,7 +29,9 @@ const buttonVariants = cva(
 
 type ButtonProps = React.ComponentProps<"button"> & VariantProps<typeof buttonVariants> & { loading?: boolean }
 
-function Button({ className, variant, size, loading = false, children, disabled, type = "button", ...props }: ButtonProps) {
+function Button(
+  { className, variant, size, loading = false, children, disabled, type = "button", ...props }: ButtonProps
+) {
   return (
     <button
       type={type}

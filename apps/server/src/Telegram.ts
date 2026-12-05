@@ -1,4 +1,12 @@
-import { AgentAttestation, drawProofPath, MAX_CART, NewPurchase, NotFound, type Purchase, redemptionFields } from "@luckout/api"
+import {
+  AgentAttestation,
+  drawProofPath,
+  MAX_CART,
+  NewPurchase,
+  NotFound,
+  type Purchase,
+  redemptionFields
+} from "@luckout/api"
 import { PublicKey } from "@solana/web3.js"
 import { Config, Context, Effect, FiberSet, Layer, Option, Redacted, Schedule } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
@@ -7,7 +15,18 @@ import { Bot, GrammyError, InlineKeyboard, type Transformer } from "grammy"
 import type { PhotoSize } from "grammy/types"
 import { randomUUID } from "node:crypto"
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions"
-import { dateText, type DepositTo, makeAgent, modeName, type Offer, type Pending, trimHistory, usd, usdUp, worksIn } from "./Agent.ts"
+import {
+  dateText,
+  type DepositTo,
+  makeAgent,
+  modeName,
+  type Offer,
+  type Pending,
+  trimHistory,
+  usd,
+  usdUp,
+  worksIn
+} from "./Agent.ts"
 import { Alerts } from "./Alerts.ts"
 import { makeAttestation } from "./Attestation.ts"
 import { Bitrefill, MIN_PRICE } from "./Bitrefill.ts"
@@ -56,13 +75,20 @@ export const describe = (e: unknown) =>
  * account and by Telegram user alike, so re-linking either to another doesn't start the count over.
  */
 export const messageLimits = (
-  o = { perMinute: MESSAGES_PER_MINUTE, perDay: MESSAGES_PER_DAY, unfundedPerDay: UNFUNDED_MESSAGES_PER_DAY, unfundedBotPerDay: UNFUNDED_BOT_MESSAGES_PER_DAY }
+  o = {
+    perMinute: MESSAGES_PER_MINUTE,
+    perDay: MESSAGES_PER_DAY,
+    unfundedPerDay: UNFUNDED_MESSAGES_PER_DAY,
+    unfundedBotPerDay: UNFUNDED_BOT_MESSAGES_PER_DAY
+  }
 ) => {
   const minutes = new Map<number, { count: number; resetAt: number }>()
   /** Today's messages by `account:<id>` and by `telegram:<id>`. */
   const days = new Map<string, { count: number; day: number }>()
   const usedToday = (accountId: string, userId: number, day: number) =>
-    Math.max(...[`account:${accountId}`, `telegram:${userId}`].map((k) => (days.get(k)?.day === day ? days.get(k)!.count : 0)))
+    Math.max(
+      ...[`account:${accountId}`, `telegram:${userId}`].map((k) => days.get(k)?.day === day ? days.get(k)!.count : 0)
+    )
   let unfunded = { count: 0, day: 0 }
   return {
     /** Every message, before anything else: "minute" when this user is over theirs. */
@@ -73,7 +99,8 @@ export const messageLimits = (
       return undefined
     },
     /** Whether this account or Telegram user has had today's highest allowance: known without reading their Balance. */
-    capped: (accountId: string, userId: number, now = Date.now()) => usedToday(accountId, userId, Math.floor(now / 86_400_000)) >= o.perDay,
+    capped: (accountId: string, userId: number, now = Date.now()) =>
+      usedToday(accountId, userId, Math.floor(now / 86_400_000)) >= o.perDay,
     /**
      * A message about to reach the model, counted only if it goes ahead: "day" when this account or Telegram user has had
      * today's (fewer with no Balance to buy with), "bot" when accounts with no Balance have had today's, all together.
@@ -130,11 +157,16 @@ export const buySummary = (cards: ReadonlyArray<Pending>, short = 0) => {
   const receipt = cards[0]?.receiptTo ? ` Also emailed to ${cards[0].receiptTo}.` : ""
   // Their tap waits for the money (waitingRound): said by code, so the button's promise is exact.
   const wait = short > 0
-    ? ` Your balance is ${usdUp(short)} short: tap Buy and I'll buy ${cards.length === 1 ? "it" : "them"} once the money lands, within 30 minutes.`
+    ? ` Your balance is ${usdUp(short)} short: tap Buy and I'll buy ${
+      cards.length === 1 ? "it" : "them"
+    } once the money lands, within 30 minutes.`
     : ""
   if (cards.length === 1) return cardLine(cards[0]!) + receipt + wait
   const total = cards.reduce((s, c) => s + c.maxPrice, 0)
-  return [...cards.map((c, i) => `${i + 1}. ${cardLine(c)}`), `${cards.length} cards: ${usdUp(total)} in all.${receipt}${wait}`].join("\n")
+  return [
+    ...cards.map((c, i) => `${i + 1}. ${cardLine(c)}`),
+    `${cards.length} cards: ${usdUp(total)} in all.${receipt}${wait}`
+  ].join("\n")
 }
 
 /**
@@ -145,7 +177,9 @@ export const depositLines = (d: DepositTo, now = Date.now()) => {
   const c = d.oneClick
   if (!c) {
     return [
-      `Send at least ${usdUp(d.amount)} of ${d.token} on ${d.chain} to your Deposit Address below. It reaches your balance by itself${
+      `Send at least ${
+        usdUp(d.amount)
+      } of ${d.token} on ${d.chain} to your Deposit Address below. It reaches your balance by itself${
         d.tapInApp ? " after one tap in the app" : " within a few minutes"
       }.`,
       d.address
@@ -153,8 +187,14 @@ export const depositLines = (d: DepositTo, now = Date.now()) => {
   }
   const until = Date.parse(c.until)
   return [
-    `Send ${c.send} ${d.token} on ${d.chain} to 1Click's address below within ${Math.max(1, Math.round((until - now) / 60_000))} minutes (by ${utc(until)}), and about ${usd(d.amount)} lands in your balance. Only ${d.token} on ${d.chain}: another token or network can't be swapped.`,
-    `More is fine, it's all swapped${c.least ? `, but at least ${c.least} ${d.token} must arrive` : ""}. If the swap fails, 1Click refunds it to ${c.refundTo} on ${d.chain}.`,
+    `Send ${c.send} ${d.token} on ${d.chain} to 1Click's address below within ${
+      Math.max(1, Math.round((until - now) / 60_000))
+    } minutes (by ${utc(until)}), and about ${
+      usd(d.amount)
+    } lands in your balance. Only ${d.token} on ${d.chain}: another token or network can't be swapped.`,
+    `More is fine, it's all swapped${
+      c.least ? `, but at least ${c.least} ${d.token} must arrive` : ""
+    }. If the swap fails, 1Click refunds it to ${c.refundTo} on ${d.chain}.`,
     ...(c.memo ? [`Include this memo, or 1Click can't match your transfer: ${c.memo}`] : []),
     d.address
   ]
@@ -169,14 +209,19 @@ const cardLine = (p: Pending) =>
           ? ` on Normal: Lucky cards play together from ${usd(p.luckyFrom)} a checkout, so there's no Draw.`
           : ` on Normal: the Cashback Reserve can't cover ${modeName(p.requestedMode)} right now, so there's no Draw.`
         : ".")
-    : `${p.voucherName}, ${p.value} ${p.currency} on ${modeName(p.mode)}: ${usdUp(p.maxPrice)} now (price ${usd(p.referencePrice)}).`) +
+    : `${p.voucherName}, ${p.value} ${p.currency} on ${modeName(p.mode)}: ${usdUp(p.maxPrice)} now (price ${
+      usd(p.referencePrice)
+    }).`) +
   // A card only works in its own country: said on the button's line, every time.
   ` Works in ${worksIn(p.country)}.` +
   // Bitrefill gives no date before an order: the last delivered one's is the best guess, and said as one.
   (p.useBy ? ` Use it by about ${dateText(p.useBy)}.` : "")
 
 /** Codes only ever go to a private chat with their owner: the bot ignores groups and channels. */
-export const privateOnly = async (ctx: { readonly chat?: { readonly type: string } | undefined }, next: () => Promise<void>) => {
+export const privateOnly = async (
+  ctx: { readonly chat?: { readonly type: string } | undefined },
+  next: () => Promise<void>
+) => {
   if (ctx.chat?.type === "private") await next()
 }
 
@@ -184,13 +229,21 @@ export const privateOnly = async (ctx: { readonly chat?: { readonly type: string
  * What the customer wrote themselves (a photo's caption counts, the photo doesn't): nothing for a forwarded message, or
  * one sent through an inline bot (ADR-0007).
  */
-export const typedText = (m: { readonly text?: string; readonly caption?: string; readonly forward_origin?: unknown; readonly via_bot?: unknown }) =>
-  m.forward_origin || m.via_bot ? "" : m.text ?? m.caption ?? ""
+export const typedText = (
+  m: {
+    readonly text?: string
+    readonly caption?: string
+    readonly forward_origin?: unknown
+    readonly via_bot?: unknown
+  }
+) => m.forward_origin || m.via_bot ? "" : m.text ?? m.caption ?? ""
 
 /** The size of a photo to send the model: the largest up to 1280 px, plenty for a screenshot and fewer tokens than full size. */
-export const photoSize = <P extends { readonly width: number; readonly height: number }>(sizes: ReadonlyArray<P>): P | undefined => {
+export const photoSize = <P extends { readonly width: number; readonly height: number }>(
+  sizes: ReadonlyArray<P>
+): P | undefined => {
   const fit = sizes.filter((s) => Math.max(s.width, s.height) <= 1280)
-  return fit.length ? fit.reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a)) : sizes[0]
+  return fit.length ? fit.reduce((a, b) => b.width * b.height > a.width * a.height ? b : a) : sizes[0]
 }
 
 interface Held {
@@ -230,7 +283,13 @@ export const makeOffers = (ttl = OFFER_TTL_MS) => {
      * its own kind, and while they're still linked to the account it was made for (`linkedTo`). Cancel needs no link: it
      * only takes the buttons off. Otherwise, what to tell them, and whether the offer is gone (its buttons can come off).
      */
-    take: (id: string, userId: number, action: "buy" | "email" | "cancel", linkedTo: string | undefined, now = Date.now()):
+    take: (
+      id: string,
+      userId: number,
+      action: "buy" | "email" | "cancel",
+      linkedTo: string | undefined,
+      now = Date.now()
+    ):
       | { readonly held: Held }
       | { readonly refused: string; readonly consumed: boolean } =>
     {
@@ -240,7 +299,9 @@ export const makeOffers = (ttl = OFFER_TTL_MS) => {
         return { refused: "This offer expired. Ask again.", consumed: false }
       }
       held.delete(id)
-      return action === "cancel" || h.accountId === linkedTo ? { held: h } : { refused: "This Telegram account is no longer linked to that wallet.", consumed: true }
+      return action === "cancel" || h.accountId === linkedTo
+        ? { held: h }
+        : { refused: "This Telegram account is no longer linked to that wallet.", consumed: true }
     },
     sweep: (now = Date.now()) => {
       for (const [id, h] of held) if (h.expires < now) held.delete(id)
@@ -268,8 +329,9 @@ export const purchaseItems = (id: string, cards: ReadonlyArray<Pending>) =>
 const fit = (items: ReadonlyArray<string>, sep: string) =>
   items.reduce<Array<string>>((out, item) => {
     const last = out.at(-1)
-    if (last !== undefined && last.length + sep.length + item.length <= MESSAGE_MAX) out[out.length - 1] = last + sep + item
-    else out.push(item)
+    if (last !== undefined && last.length + sep.length + item.length <= MESSAGE_MAX) {
+      out[out.length - 1] = last + sep + item
+    } else out.push(item)
     return out
   }, [])
 
@@ -305,7 +367,11 @@ export const buyMessages = (reply: string, cards: ReadonlyArray<Pending>, short 
   const messages = replyMessages(reply, [...lines, roomy])
   const onLast = fit([...lines, roomy], "\n").at(-1)!.split("\n").length - 1
   const above = lines.length - onLast
-  const note = above === 0 ? "" : above === 1 ? " Card 1 is in the message above." : ` Cards 1 to ${above} are in the messages above.`
+  const note = above === 0
+    ? ""
+    : above === 1
+    ? " Card 1 is in the message above."
+    : ` Cards 1 to ${above} are in the messages above.`
   return [...messages.slice(0, -1), messages.at(-1)!.slice(0, -roomy.length) + total + note]
 }
 
@@ -315,9 +381,15 @@ export const buyMessages = (reply: string, cards: ReadonlyArray<Pending>, short 
  */
 export const purchaseLines = (p: Purchase, web: string): Array<string> => {
   if (p.status === "waiting") {
-    return [`Your ${p.voucherName} ${p.value} needs a little time: we're topping up our gift card supply, usually a few minutes. You're only charged once it's ready, and you can cancel until then in the app under Purchases. I'll message you here when it's ready.`]
+    return [
+      `Your ${p.voucherName} ${p.value} needs a little time: we're topping up our gift card supply, usually a few minutes. You're only charged once it's ready, and you can cancel until then in the app under Purchases. I'll message you here when it's ready.`
+    ]
   }
-  if (p.status === "pending") return [`Your ${p.voucherName} ${p.value} is on its way: Bitrefill usually sends the code within a minute. I'll message you here when it's ready.`]
+  if (p.status === "pending") {
+    return [
+      `Your ${p.voucherName} ${p.value} is on its way: Bitrefill usually sends the code within a minute. I'll message you here when it's ready.`
+    ]
+  }
   if (p.status !== "delivered") return [p.error ?? `Purchase ${p.status}.`]
   const paid = p.draw ? p.draw.finalPrice : p.referencePrice
   const diff = paid - p.referencePrice
@@ -326,11 +398,19 @@ export const purchaseLines = (p: Purchase, web: string): Array<string> => {
     `${p.voucherName} ${p.value} is yours.`,
     !p.draw
       ? typeof p.mode === "object"
-        ? `You paid ${usdUp(p.maxPrice ?? paid)}. Your Draw is still running on Solana; I'll message you its result as soon as it's in.`
+        ? `You paid ${
+          usdUp(p.maxPrice ?? paid)
+        }. Your Draw is still running on Solana; I'll message you its result as soon as it's in.`
         : `You paid ${usdUp(paid)}.`
       : p.draw.cashback === 0
       ? `No cashback this time: you paid ${usdUp(paid)}.`
-      : `${paid === 0 ? "100% off!" : `${usd(p.draw.cashback)} cashback!`} You paid ${usdUp(paid)}${diff < 0 ? `, ${usd(-diff)} less than the price` : diff > 0 ? `, ${usd(diff)} above the price` : ", exactly the price"}.`,
+      : `${paid === 0 ? "100% off!" : `${usd(p.draw.cashback)} cashback!`} You paid ${usdUp(paid)}${
+        diff < 0
+          ? `, ${usd(-diff)} less than the price`
+          : diff > 0
+          ? `, ${usd(diff)} above the price`
+          : ", exactly the price"
+      }.`,
     ...r.secrets.map((f) => `${f.label}: ${f.value}`),
     ...(r.other ? pieces(r.other) : []),
     r.link ? `Link: ${r.link}` : "",
@@ -357,8 +437,9 @@ export const deliver = async (
   for (const lines of cards) {
     const blocks = fit(lines, "\n")
     const last = messages.at(-1)
-    if (open && blocks.length === 1 && last!.length + 2 + blocks[0]!.length <= MESSAGE_MAX) messages[messages.length - 1] = `${last}\n\n${blocks[0]}`
-    else messages.push(...blocks)
+    if (open && blocks.length === 1 && last!.length + 2 + blocks[0]!.length <= MESSAGE_MAX) {
+      messages[messages.length - 1] = `${last}\n\n${blocks[0]}`
+    } else messages.push(...blocks)
     open = blocks.length === 1
   }
   let failed = false
@@ -419,10 +500,14 @@ export interface Waiting {
 
 /** Keeps a Buy tap until its money lands or its quote expires. The same tap again changes nothing. */
 export const holdBuy = (w: Waiting) =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql`INSERT INTO pending_buys (id, account_id, chat_id, cards, balance, expires_at)
-        VALUES (${w.id}, ${w.accountId}, ${String(w.chatId)}, ${JSON.stringify(w.cards)}::jsonb, ${w.balance}, ${w.expiresAt})
-        ON CONFLICT (id) DO NOTHING`).pipe(Effect.asVoid, Effect.orDie)
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`INSERT INTO pending_buys (id, account_id, chat_id, cards, balance, expires_at)
+        VALUES (${w.id}, ${w.accountId}, ${String(w.chatId)}, ${
+          JSON.stringify(w.cards)
+        }::jsonb, ${w.balance}, ${w.expiresAt})
+        ON CONFLICT (id) DO NOTHING`
+  ).pipe(Effect.asVoid, Effect.orDie)
 
 const utc = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`
 
@@ -435,14 +520,31 @@ const utc = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`
 export const waitingRound = (deps: {
   readonly balance: (accountId: string) => Effect.Effect<number, unknown>
   /** Buys the cards and tells the chat what came of it. */
-  readonly buy: (w: { readonly id: string; readonly accountId: string; readonly chatId: string; readonly cards: ReadonlyArray<Pending> }) => Effect.Effect<void>
+  readonly buy: (
+    w: {
+      readonly id: string
+      readonly accountId: string
+      readonly chatId: string
+      readonly cards: ReadonlyArray<Pending>
+    }
+  ) => Effect.Effect<void>
   readonly say: (chatId: string, text: string) => Effect.Effect<void>
 }, at?: number) =>
   Effect.gen(function*() {
     // Read on every round: the same Effect runs again and again.
     const now = at ?? Date.now()
     const sql = yield* SqlClient.SqlClient
-    const rows = yield* sql<{ id: string; account_id: string; chat_id: string; cards: ReadonlyArray<Pending>; balance: string; expires_at: Date | string; linked: boolean }>`
+    const rows = yield* sql<
+      {
+        id: string
+        account_id: string
+        chat_id: string
+        cards: ReadonlyArray<Pending>
+        balance: string
+        expires_at: Date | string
+        linked: boolean
+      }
+    >`
       SELECT p.id, p.account_id, p.chat_id::text AS chat_id, p.cards, p.balance::text AS balance, p.expires_at,
              EXISTS (SELECT 1 FROM telegram_links t WHERE t.account_id = p.account_id AND t.chat_id = p.chat_id) AS linked
       FROM pending_buys p ORDER BY p.created_at`
@@ -454,11 +556,18 @@ export const waitingRound = (deps: {
       }
       const w = { id: r.id, accountId: r.account_id, chatId: r.chat_id, cards: r.cards }
       const total = r.cards.reduce((s, c) => s + c.maxPrice, 0)
-      const what = r.cards.length === 1 ? `your ${r.cards[0]!.voucherName} ${r.cards[0]!.value}` : `your ${r.cards.length} cards`
+      const what = r.cards.length === 1
+        ? `your ${r.cards[0]!.voucherName} ${r.cards[0]!.value}`
+        : `your ${r.cards.length} cards`
       if (new Date(r.expires_at).getTime() <= now) {
         // Dropped before it's said, so it's said once.
         const [gone] = yield* sql`DELETE FROM pending_buys WHERE id = ${r.id} RETURNING id`
-        if (gone) yield* deps.say(r.chat_id, `The money for ${what} didn't arrive within 30 minutes, so I didn't buy it. Anything that lands stays in your balance; ask me again when you're ready.`)
+        if (gone) {
+          yield* deps.say(
+            r.chat_id,
+            `The money for ${what} didn't arrive within 30 minutes, so I didn't buy it. Anything that lands stays in your balance; ask me again when you're ready.`
+          )
+        }
         continue
       }
       const balance = yield* deps.balance(r.account_id).pipe(Effect.option)
@@ -475,7 +584,11 @@ export const waitingRound = (deps: {
       if (balance.value > was) {
         yield* deps.say(
           r.chat_id,
-          `${usd(balance.value - was)} arrived, but your balance is still ${usdUp(total - balance.value)} short of ${usdUp(total)}, so I haven't bought ${what}. Send ${usdUp(total - balance.value)} more by ${utc(new Date(r.expires_at).getTime())} and I'll buy it then.`
+          `${usd(balance.value - was)} arrived, but your balance is still ${usdUp(total - balance.value)} short of ${
+            usdUp(total)
+          }, so I haven't bought ${what}. Send ${usdUp(total - balance.value)} more by ${
+            utc(new Date(r.expires_at).getTime())
+          } and I'll buy it then.`
         )
       }
     }
@@ -502,14 +615,18 @@ export class Telegram extends Context.Service<Telegram, {
       const token = yield* Config.option(Config.Redacted("TELEGRAM_BOT_TOKEN"))
       const aiKey = yield* Config.option(Config.Redacted("NEAR_AI_API_KEY"))
       const aiBase = yield* Config.String("NEAR_AI_BASE_URL").pipe(Config.withDefault("https://cloud-api.near.ai/v1"))
-      const aiModel = yield* Config.String("NEAR_AI_MODEL").pipe(Config.withDefault("deepseek-ai/DeepSeek-V4.1-Flash-1017"))
+      const aiModel = yield* Config.String("NEAR_AI_MODEL").pipe(
+        Config.withDefault("deepseek-ai/DeepSeek-V4.1-Flash-1017")
+      )
       const webOrigin = yield* Config.String("WEB_ORIGIN").pipe(Config.withDefault("http://localhost:3000"))
       const testnet = (yield* Cluster) !== "mainnet"
 
       const bot = Option.isSome(token) ? new Bot(Redacted.value(token.value)) : undefined
       bot?.api.config.use(noLinkPreviews)
 
-      const botName = bot ? yield* Effect.promise(() => bot.api.getMe().then((me) => me.username, () => undefined)) : undefined
+      const botName = bot
+        ? yield* Effect.promise(() => bot.api.getMe().then((me) => me.username, () => undefined))
+        : undefined
       const botUrl = botName ? `https://t.me/${botName}` : undefined
 
       const status = (accountId: string) =>
@@ -543,14 +660,20 @@ export class Telegram extends Context.Service<Telegram, {
       const solana = yield* Solana
       const deposits = yield* Deposits
       const customer = (accountId: string) =>
-        Effect.try({ try: () => new PublicKey(accountId), catch: () => new SolanaUnavailable({ message: `${accountId} isn't a Solana wallet` }) }).pipe(
+        Effect.try({
+          try: () => new PublicKey(accountId),
+          catch: () => new SolanaUnavailable({ message: `${accountId} isn't a Solana wallet` })
+        }).pipe(
           Effect.flatMap(solana.customer)
         )
       const balanceOf = (accountId: string) => Effect.map(customer(accountId), (c) => Number(c?.balance ?? 0n))
       /** What a stranger to the bot is told: linking is signing in with Telegram once, in the app. */
-      const signInFirst = `Welcome to Luckout. To buy from here, sign in at ${webOrigin} with Telegram; that links this chat. Then tell me what you'd like.`
+      const signInFirst =
+        `Welcome to Luckout. To buy from here, sign in at ${webOrigin} with Telegram; that links this chat. Then tell me what you'd like.`
       const offline = `The assistant is offline right now. You can still buy in the web app: ${webOrigin}/shop`
-      const ai = Option.isSome(aiKey) ? { apiKey: Redacted.value(aiKey.value), baseURL: aiBase, model: aiModel } : undefined
+      const ai = Option.isSome(aiKey)
+        ? { apiKey: Redacted.value(aiKey.value), baseURL: aiBase, model: aiModel }
+        : undefined
       const tee = ai && makeAttestation(ai, (message) => void run(alerts.admin(message)))
       if (tee) yield* Effect.promise(tee.refresh).pipe(Effect.repeat(Schedule.spaced("1 hour")), Effect.forkScoped)
       const agent = ai && tee
@@ -560,7 +683,7 @@ export class Telegram extends Context.Service<Telegram, {
           account: (accountId) => Effect.map(customer(accountId), accountOf),
           deposits,
           topUp: yield* TopUp,
-          shopClosed: Effect.map((yield* Sales).status, (st) => (st.open ? undefined : closedMessage(st))),
+          shopClosed: Effect.map((yield* Sales).status, (st) => st.open ? undefined : closedMessage(st)),
           minLuckyCheckout: Effect.map(solana.config, (c) => Number(c.min_lucky_checkout)),
           testnet,
           web: webOrigin,
@@ -578,7 +701,9 @@ export class Telegram extends Context.Service<Telegram, {
       const offers = makeOffers()
 
       const linkedAccount = (telegramUserId: number) =>
-        db(sql<{ account_id: string }>`SELECT account_id FROM telegram_links WHERE telegram_user_id = ${telegramUserId}`)
+        db(
+          sql<{ account_id: string }>`SELECT account_id FROM telegram_links WHERE telegram_user_id = ${telegramUserId}`
+        )
           .then((r) => r[0]?.account_id)
 
       bot.use(privateOnly)
@@ -587,37 +712,68 @@ export class Telegram extends Context.Service<Telegram, {
       // one chat waiting never holds up another. Each chat's jobs still run in order.
       const chains = new Map<number, Promise<void>>()
       const inChat = (chatId: number, job: () => Promise<void>) => {
-        const next = (chains.get(chatId) ?? Promise.resolve()).then(job).catch((e) => console.error("telegram job failed:", describe(e)))
+        const next = (chains.get(chatId) ?? Promise.resolve()).then(job).catch((e) =>
+          console.error("telegram job failed:", describe(e))
+        )
         chains.set(chatId, next)
         void next.then(() => chains.get(chatId) === next && chains.delete(chatId))
       }
       /** Buys an offer's cards (keyed by its id, so a repeat buys nothing new) and sends the chat each card's lines. */
-      const buy = async (w: { readonly id: string; readonly accountId: string; readonly chatId: string; readonly cards: ReadonlyArray<Pending> }) => {
+      const buy = async (
+        w: {
+          readonly id: string
+          readonly accountId: string
+          readonly chatId: string
+          readonly cards: ReadonlyArray<Pending>
+        }
+      ) => {
         // Only while the chat is still the account's: it may have been disconnected while this waited its turn.
-        const [linked] = await db(sql`SELECT 1 FROM telegram_links WHERE account_id = ${w.accountId} AND chat_id = ${w.chatId}`)
+        const [linked] = await db(
+          sql`SELECT 1 FROM telegram_links WHERE account_id = ${w.accountId} AND chat_id = ${w.chatId}`
+        )
         if (!linked) return
         const items = purchaseItems(w.id, w.cards)
-        const lost = `I couldn't send all of your purchase details here. See them, and any codes, at ${webOrigin}/purchases`
+        const lost =
+          `I couldn't send all of your purchase details here. See them, and any codes, at ${webOrigin}/purchases`
         // Something unexpected: whether it went through is unknown, so send them to their purchases rather than say it failed.
-        const unsure = `Something went wrong on my side, so I can't tell whether that went through. Check ${webOrigin}/purchases before buying again.`
+        const unsure =
+          `Something went wrong on my side, so I can't tell whether that went through. Check ${webOrigin}/purchases before buying again.`
         const outcome = await run(
-          (items.length === 1 ? Effect.map(purchases.create(w.accountId, items[0]!), (one) => [one]) : purchases.createCart(w.accountId, items)).pipe(
-            Effect.match({
-              onFailure: (e) => ({ cards: [[e.message]], notice: e.message }),
-              onSuccess: (bought) => ({ cards: bought.map((p) => purchaseLines(p, webOrigin)), notice: lost })
-            }),
-            Effect.catchCause((cause) => Effect.as(Effect.logError("telegram buy failed", cause), { cards: [[unsure]], notice: unsure }))
-          )
+          (items.length === 1
+            ? Effect.map(purchases.create(w.accountId, items[0]!), (one) => [one])
+            : purchases.createCart(w.accountId, items)).pipe(
+              Effect.match({
+                onFailure: (e) => ({ cards: [[e.message]], notice: e.message }),
+                onSuccess: (bought) => ({ cards: bought.map((p) => purchaseLines(p, webOrigin)), notice: lost })
+              }),
+              Effect.catchCause((cause) =>
+                Effect.as(Effect.logError("telegram buy failed", cause), { cards: [[unsure]], notice: unsure })
+              )
+            )
         )
-        await deliver((text, other) => bot.api.sendMessage(w.chatId, text, other), outcome.cards, () =>
-          run(alerts.customer(w.accountId, outcome.notice).pipe(Effect.repeat({ schedule: Schedule.spaced("30 seconds"), until: (sent) => sent, times: 3 }))))
+        await deliver(
+          (text, other) => bot.api.sendMessage(w.chatId, text, other),
+          outcome.cards,
+          () =>
+            run(
+              alerts.customer(w.accountId, outcome.notice).pipe(
+                Effect.repeat({ schedule: Schedule.spaced("30 seconds"), until: (sent) => sent, times: 3 })
+              )
+            )
+        )
       }
       const say = (chatId: string, text: string) =>
-        Effect.promise(() => bot.api.sendMessage(chatId, text).then(() => undefined, (e) => void console.error("telegram notice failed:", describe(e))))
+        Effect.promise(() =>
+          bot.api.sendMessage(chatId, text).then(
+            () => undefined,
+            (e) => void console.error("telegram notice failed:", describe(e))
+          )
+        )
       // Each waiting tap's purchase runs in its chat's order, after whatever that chat is doing.
       yield* waitingRound({
         balance: balanceOf,
-        buy: (w) => Effect.promise(() => new Promise<void>((done) => inChat(Number(w.chatId), () => buy(w).finally(done)))),
+        buy: (w) =>
+          Effect.promise(() => new Promise<void>((done) => inChat(Number(w.chatId), () => buy(w).finally(done)))),
         say
       }).pipe(
         withSql,
@@ -643,7 +799,9 @@ export class Telegram extends Context.Service<Telegram, {
         history.delete(ctx.chat.id)
         await ctx.reply(
           accountId
-            ? `You're linked to ${accountId}. Tell me what you want, like ${testnet ? `"a $10 test gift card" (this is the test shop)` : `"a ₹500 Swiggy voucher"`}. Nothing is bought until you tap Buy.`
+            ? `You're linked to ${accountId}. Tell me what you want, like ${
+              testnet ? `"a $10 test gift card" (this is the test shop)` : `"a ₹500 Swiggy voucher"`
+            }. Nothing is bought until you tap Buy.`
             : signInFirst
         )
       })
@@ -656,7 +814,9 @@ export class Telegram extends Context.Service<Telegram, {
         const file = await bot.api.getFile(photoSize(sizes)!.file_id)
         if (!file.file_path) throw new Error("Telegram gave no file path")
         // The URL holds the bot token: never log it.
-        const res = await fetch(`https://api.telegram.org/file/bot${bot.token}/${file.file_path}`, { signal: AbortSignal.timeout(20_000) })
+        const res = await fetch(`https://api.telegram.org/file/bot${bot.token}/${file.file_path}`, {
+          signal: AbortSignal.timeout(20_000)
+        })
         if (!res.ok) throw new Error(`Telegram file download answered ${res.status}`)
         return `data:image/jpeg;base64,${Buffer.from(await res.arrayBuffer()).toString("base64")}`
       }
@@ -681,14 +841,29 @@ export class Telegram extends Context.Service<Telegram, {
             `The Telegram Agent had ${UNFUNDED_BOT_MESSAGES_PER_DAY} messages today from accounts with no Balance; they get no answers until 00:00 UTC (funded customers still do). If that's real use, raise UNFUNDED_BOT_MESSAGES_PER_DAY.`
           ))
         }
-        if (over) return void ctx.reply(funded ? capped : `That's all I can chat today until you add funds at ${webOrigin}/wallet. You can browse cards at ${webOrigin}/shop`)
+        if (over) {
+          return void ctx.reply(
+            funded
+              ? capped
+              : `That's all I can chat today until you add funds at ${webOrigin}/wallet. You can browse cards at ${webOrigin}/shop`
+          )
+        }
         const photo = ctx.message.photo
-        const image = photo && await photoUrl(photo).catch((e) => void console.error("telegram photo download failed:", describe(e)))
+        const image = photo &&
+          await photoUrl(photo).catch((e) => void console.error("telegram photo download failed:", describe(e)))
         if (photo && !image) return void ctx.reply("I couldn't open that photo. Try sending it again.")
         let failure: unknown
         // A forwarded message, or one sent through an inline bot, was written by someone else: the model
         // reads it, but it can't set the Checkout Email (ADR-0007). Nor can a photo: only its caption is typed.
-        const turn = await run(agent(accountId, history.get(ctx.chat.id)?.messages ?? [], ctx.message.text ?? ctx.message.caption ?? "", typedText(ctx.message), image)).catch((e) => {
+        const turn = await run(
+          agent(
+            accountId,
+            history.get(ctx.chat.id)?.messages ?? [],
+            ctx.message.text ?? ctx.message.caption ?? "",
+            typedText(ctx.message),
+            image
+          )
+        ).catch((e) => {
           failure = e
           console.error("agent error", e)
           return undefined
@@ -696,7 +871,11 @@ export class Telegram extends Context.Service<Telegram, {
         if (!turn) {
           // 402: the NEAR AI account has no credits or spending limit. Tell the customer plainly, and us.
           if ((failure as { status?: number })?.status === 402) {
-            void run(alerts.admin("NEAR AI returned 402 (no credits or spending limit): the bot can't chat until credits are added at cloud.near.ai"))
+            void run(
+              alerts.admin(
+                "NEAR AI returned 402 (no credits or spending limit): the bot can't chat until credits are added at cloud.near.ai"
+              )
+            )
             return void ctx.reply(offline)
           }
           return void ctx.reply("Sorry, something went wrong on my side. Try again in a moment.")
@@ -719,13 +898,20 @@ export class Telegram extends Context.Service<Telegram, {
         // The button always sits on the message with the code-written lines, whatever the model wrote above them.
         const [messages, keyboard] = "email" in offer
           ? [
-            replyMessages(turn.reply, [`Your cards are also emailed to ${offer.email.from} now. Change that to ${offer.email.to}?`]),
+            replyMessages(turn.reply, [
+              `Your cards are also emailed to ${offer.email.from} now. Change that to ${offer.email.to}?`
+            ]),
             new InlineKeyboard().text("Change it", `email:${id}`).text("Keep it", `cancel:${id}`)
           ]
           : [
             buyMessages(turn.reply, offer.cards, offer.short),
             new InlineKeyboard()
-              .text(`${offer.cards.length === 1 ? "Buy" : `Buy ${offer.cards.length} cards`} for ${usdUp(total)}${offer.short ? " once paid" : ""}`, `buy:${id}`)
+              .text(
+                `${offer.cards.length === 1 ? "Buy" : `Buy ${offer.cards.length} cards`} for ${usdUp(total)}${
+                  offer.short ? " once paid" : ""
+                }`,
+                `buy:${id}`
+              )
               .text("Cancel", `cancel:${id}`)
           ]
         for (const text of messages.slice(0, -1)) await ctx.reply(text)
@@ -738,7 +924,12 @@ export class Telegram extends Context.Service<Telegram, {
         const [, a, id] = ctx.match as RegExpMatchArray
         const action = a as "buy" | "email" | "cancel"
         // Only the customer it was made for, by its own kind of button, still linked to that wallet, and only once.
-        const tap = offers.take(id!, ctx.from.id, action, action === "cancel" ? undefined : await linkedAccount(ctx.from.id))
+        const tap = offers.take(
+          id!,
+          ctx.from.id,
+          action,
+          action === "cancel" ? undefined : await linkedAccount(ctx.from.id)
+        )
         if ("refused" in tap) {
           if (tap.consumed) await ctx.editMessageReplyMarkup().catch(() => {})
           return void ctx.answerCallbackQuery({ text: tap.refused })
@@ -748,7 +939,10 @@ export class Telegram extends Context.Service<Telegram, {
         const { offer, accountId } = tap.held
         if ("email" in offer) {
           await ctx.answerCallbackQuery()
-          return inChat(ctx.chat!.id, async () => void (await ctx.reply(await run(replaceCheckoutEmail(purchases, accountId, offer.email)))))
+          return inChat(
+            ctx.chat!.id,
+            async () => void (await ctx.reply(await run(replaceCheckoutEmail(purchases, accountId, offer.email))))
+          )
         }
         const total = offer.cards.reduce((s, c) => s + c.maxPrice, 0)
         const chatId = ctx.chat!.id
@@ -757,10 +951,16 @@ export class Telegram extends Context.Service<Telegram, {
         const balance = await run(balanceOf(accountId).pipe(Effect.orElseSucceed(() => undefined)))
         if (balance !== undefined && balance < total) {
           const expiresAt = tap.held.quotedAt + QUOTE_TTL_MS
-          await db(withSql(holdBuy({ id: id!, accountId, chatId, cards: offer.cards, expiresAt: new Date(expiresAt), balance })))
+          await db(
+            withSql(
+              holdBuy({ id: id!, accountId, chatId, cards: offer.cards, expiresAt: new Date(expiresAt), balance })
+            )
+          )
           await ctx.answerCallbackQuery({ text: "Waiting for your money…" })
           return void ctx.reply(
-            `I'll buy ${offer.cards.length === 1 ? "it" : "them"} as soon as ${usdUp(total - balance)} more lands in your balance, until ${utc(expiresAt)}. Ask me where to send it if you haven't yet.`
+            `I'll buy ${offer.cards.length === 1 ? "it" : "them"} as soon as ${
+              usdUp(total - balance)
+            } more lands in your balance, until ${utc(expiresAt)}. Ask me where to send it if you haven't yet.`
           )
         }
         await ctx.answerCallbackQuery({ text: "Buying…" })
@@ -775,7 +975,11 @@ export class Telegram extends Context.Service<Telegram, {
         Effect.sync(() =>
           void bot.start({ drop_pending_updates: true }).catch((e) => {
             console.error("telegram polling stopped:", describe(e))
-            void run(alerts.admin(`Telegram polling stopped (${describe(e)}): the bot answers no one until the server restarts`))
+            void run(
+              alerts.admin(
+                `Telegram polling stopped (${describe(e)}): the bot answers no one until the server restarts`
+              )
+            )
           })
         ),
         () => Effect.promise(() => bot.stop())

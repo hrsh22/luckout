@@ -7,9 +7,17 @@ test("the most Cashback one Lucky Buy can get is the lower of the cap's two limi
   assert.equal(maxCashbackAt(cap, 1_000_000_000), 50_000_000, "a big reserve: the fixed limit binds")
   assert.equal(maxCashbackAt(cap, 100_000_000), 20_000_000, "a small reserve: the share binds")
   assert.equal(maxCashbackAt(cap, 999_999), 199_999, "199,999.8 rounds down, as the program's integer division does")
-  assert.equal(maxCashbackAt({ fixed: null, reserveBps: 2_000 }, 1_000_000_000), 200_000_000, "no fixed limit: only the share")
+  assert.equal(
+    maxCashbackAt({ fixed: null, reserveBps: 2_000 }, 1_000_000_000),
+    200_000_000,
+    "no fixed limit: only the share"
+  )
   assert.equal(maxCashbackAt(cap, 0), 0, "no free reserve, no Cashback")
-  assert.equal(maxCashbackAt({ fixed: null, reserveBps: 5_000 }, Number.MAX_SAFE_INTEGER), Math.floor(Number.MAX_SAFE_INTEGER / 2), "exact past 2^53 / 10,000")
+  assert.equal(
+    maxCashbackAt({ fixed: null, reserveBps: 5_000 }, Number.MAX_SAFE_INTEGER),
+    Math.floor(Number.MAX_SAFE_INTEGER / 2),
+    "exact past 2^53 / 10,000"
+  )
 })
 
 test("the Cashback Cap reads as the owner set it", () => {

@@ -19,37 +19,43 @@ export const DOCS: ReadonlyArray<Doc> = [
   {
     slug: "",
     title: "How Luckout works",
-    description: "Buy gift cards with USDC at their price, or pay a little more for a fair chance at cashback. You always get the card. Start here.",
+    description:
+      "Buy gift cards with USDC at their price, or pay a little more for a fair chance at cashback. You always get the card. Start here.",
     section: "Start"
   },
   {
     slug: "sign-in",
     title: "Create your account",
-    description: "Sign in with email, Google, Telegram or a Solana wallet, pick your default mode, and give the email your cards are sent to.",
+    description:
+      "Sign in with email, Google, Telegram or a Solana wallet, pick your default mode, and give the email your cards are sent to.",
     section: "Start"
   },
   {
     slug: "add-funds",
     title: "Add funds",
-    description: "Add USDC to your balance at your own Solana Deposit Address, from another chain or an exchange, or with ORE or USDT on Solana.",
+    description:
+      "Add USDC to your balance at your own Solana Deposit Address, from another chain or an exchange, or with ORE or USDT on Solana.",
     section: "Start"
   },
   {
     slug: "add-funds/other-chains",
     title: "From another chain",
-    description: "Send USDC, USDT, ETH, BTC or SOL from nine chains or an exchange, and it lands in your Luckout balance as USDC.",
+    description:
+      "Send USDC, USDT, ETH, BTC or SOL from nine chains or an exchange, and it lands in your Luckout balance as USDC.",
     section: "Start"
   },
   {
     slug: "add-funds/ore",
     title: "Pay with ORE",
-    description: "Send ORE or USDT on Solana to your Deposit Address, and one tap swaps it to USDC and moves it into your Luckout balance.",
+    description:
+      "Send ORE or USDT on Solana to your Deposit Address, and one tap swaps it to USDC and moves it into your Luckout balance.",
     section: "Start"
   },
   {
     slug: "buy",
     title: "Buy a card",
-    description: "Find a card for your country, choose an amount and a mode, and pay from your balance. The code usually arrives within a minute.",
+    description:
+      "Find a card for your country, choose an amount and a mode, and pay from your balance. The code usually arrives within a minute.",
     section: "Buying"
   },
   {
@@ -67,66 +73,76 @@ export const DOCS: ReadonlyArray<Doc> = [
   {
     slug: "modes",
     title: "The four modes",
-    description: "Normal, Lite, Classic and Jackpot: what each costs up front, how often it pays cashback and how much, with the exact odds.",
+    description:
+      "Normal, Lite, Classic and Jackpot: what each costs up front, how often it pays cashback and how much, with the exact odds.",
     section: "Modes and cashback"
   },
   {
     slug: "draw",
     title: "The Draw",
-    description: "When the Draw runs, where its randomness comes from, why nobody can retry it, and how to read, check and share a Draw Proof.",
+    description:
+      "When the Draw runs, where its randomness comes from, why nobody can retry it, and how to read, check and share a Draw Proof.",
     section: "Modes and cashback"
   },
   {
     slug: "fairness",
     title: "How Luckout stays fair",
-    description: "How Luckout earns, why a Draw can't be retried, how every cashback is covered, and how to check any Draw yourself.",
+    description:
+      "How Luckout earns, why a Draw can't be retried, how every cashback is covered, and how to check any Draw yourself.",
     section: "Modes and cashback"
   },
   {
     slug: "balance",
     title: "Your balance",
-    description: "Where your USDC is held, how to withdraw it to any Solana address, and why you never need SOL for fees.",
+    description:
+      "Where your USDC is held, how to withdraw it to any Solana address, and why you never need SOL for fees.",
     section: "Your money"
   },
   {
     slug: "limits",
     title: "Limits",
-    description: "The spending limits you set on your balance, the per-email limits on each card, and how to raise them.",
+    description:
+      "The spending limits you set on your balance, the per-email limits on each card, and how to raise them.",
     section: "Your money"
   },
   {
     slug: "refunds",
     title: "Refunds and Reclaim",
-    description: "What happens when a card can't be delivered, how to reclaim a stuck purchase, and where Top-Up refunds go.",
+    description:
+      "What happens when a card can't be delivered, how to reclaim a stuck purchase, and where Top-Up refunds go.",
     section: "Your money"
   },
   {
     slug: "telegram",
     title: "The Telegram bot",
-    description: "Link Telegram and ask the Luckout bot for a card, even from a photo of a checkout. Nothing is bought until you tap.",
+    description:
+      "Link Telegram and ask the Luckout bot for a card, even from a photo of a checkout. Nothing is bought until you tap.",
     section: "Telegram"
   },
   {
     slug: "telegram/safety",
     title: "How the bot keeps you safe",
-    description: "Why the bot can't spend without your tap or past your limits, how its AI runs in a verified enclave, and what it keeps of your chats.",
+    description:
+      "Why the bot can't spend without your tap or past your limits, how its AI runs in a verified enclave, and what it keeps of your chats.",
     section: "Telegram"
   },
   {
     slug: "faq",
     title: "Questions and answers",
-    description: "Short answers on cards and countries, modes and cashback, your money, the Draw, Telegram, and how Luckout earns.",
+    description:
+      "Short answers on cards and countries, modes and cashback, your money, the Draw, Telegram, and how Luckout earns.",
     section: "Help"
   },
   {
     slug: "support",
     title: "Get help",
-    description: "What to do when a code doesn't work, a purchase is slow or a Top-Up hasn't landed, and how to reach us on Telegram.",
+    description:
+      "What to do when a code doesn't work, a purchase is slow or a Top-Up hasn't landed, and how to reach us on Telegram.",
     section: "Help"
   }
 ]
 
-export const docHref = (d: Doc) => (d.slug ? `/docs/${d.slug}` : "/docs")
+export const docHref = (d: Doc) => d.slug ? `/docs/${d.slug}` : "/docs"
 export const docFile = (d: Doc) => d.slug || "index"
 /** The page a subpage sits under, or undefined for a top-level page. */
 export const parentOf = (d: Doc) => DOCS.find((p) => p.slug !== "" && d.slug.startsWith(`${p.slug}/`))

@@ -36,8 +36,6 @@ apps/verifier   Cloudflare Worker that co-signs settlements and advances (ADR-00
 packages/api    the shared HttpApi definition and schemas
 programs/       the Solana program (Anchor), its LiteSVM tests and the IDL
 deploy/         VM setup, pm2 config, deploy script and runbook
-docs/adr/       why it works the way it does
-CONTEXT.md      the glossary: Balance, Checkout, Lucky Buy, Draw, Cashback and so on
 ```
 
 ## Run it locally
@@ -55,6 +53,7 @@ The tests run the real program on LiteSVM, so build it first, with Agave 4.4.1 (
 ```sh
 cd programs && cargo build-sbf --manifest-path luckout/Cargo.toml && ./fixtures.sh && cargo test && cd ..
 pnpm typecheck && pnpm test   # nothing here calls Bitrefill or 1Click
+pnpm fmt                      # dprint, and rustfmt for the program; CI fails on unformatted code
 ```
 
 Deploying: [`deploy/README.md`](deploy/README.md). When something breaks: [`deploy/RUNBOOK.md`](deploy/RUNBOOK.md).

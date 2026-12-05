@@ -16,8 +16,14 @@ import { toast } from "sonner"
 const RUNBOOK = "https://github.com/hrsh22/luckout/blob/main/deploy/RUNBOOK.md#a-card-bitrefill-didnt-deliver"
 
 const Tx = ({ sig, children }: { sig: string; children: string }) => (
-  <a href={explorer(sig)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">
-    {children}<ExternalLink size={12} aria-hidden="true" />
+  <a
+    href={explorer(sig)}
+    target="_blank"
+    rel="noreferrer"
+    className="inline-flex items-center gap-1 underline underline-offset-2"
+  >
+    {children}
+    <ExternalLink size={12} aria-hidden="true" />
   </a>
 )
 
@@ -64,7 +70,14 @@ export function UndeliveredList({ cards }: { cards: ReadonlyArray<UndeliveredCar
       <div>
         <p className="font-semibold">Paid, not delivered</p>
         <p className="mt-1 text-sm text-muted">
-          Refunds are marked when they reach the Pay Wallet. None after {REFUND_DUE_DAYS} days? Ask Bitrefill (<a href={RUNBOOK} target="_blank" rel="noreferrer" className="underline underline-offset-2">how</a>).
+          Refunds are marked when they reach the Pay Wallet. None after {REFUND_DUE_DAYS} days? Ask Bitrefill (<a
+            href={RUNBOOK}
+            target="_blank"
+            rel="noreferrer"
+            className="underline underline-offset-2"
+          >
+            how
+          </a>).
         </p>
       </div>
       {invoices.length === 0
@@ -87,7 +100,8 @@ export function UndeliveredList({ cards }: { cards: ReadonlyArray<UndeliveredCar
                         <span className={`pill ${state.tone}`}>{state.text}</span>
                       </p>
                       <p className="mt-1 text-sm text-muted">
-                        {shortAccount(c.accountId)} · paid {c.paidAt ? ago(c.paidAt) : ""} · <Tx sig={c.payTx}>payment</Tx> · {c.advance > 0 ? `${usd(c.advance)} advanced` : "no advance"}
+                        {shortAccount(c.accountId)} · paid {c.paidAt ? ago(c.paidAt) : ""} ·{" "}
+                        <Tx sig={c.payTx}>payment</Tx> · {c.advance > 0 ? `${usd(c.advance)} advanced` : "no advance"}
                       </p>
                       <p className="mt-1 text-sm text-muted">
                         Bitrefill says refunded: {c.bitrefillRefunded}
@@ -98,20 +112,41 @@ export function UndeliveredList({ cards }: { cards: ReadonlyArray<UndeliveredCar
                       ? (
                         <div className="flex flex-col items-start gap-2 sm:items-end">
                           <p className="text-sm text-muted">
-                            {c.claimed.by === "server" ? "Found by the server" : `Marked by ${shortAccount(c.claimed.by)}`} {ago(c.claimed.at)} · <Tx sig={c.claimed.tx}>refund</Tx>
+                            {c.claimed.by === "server"
+                              ? "Found by the server"
+                              : `Marked by ${shortAccount(c.claimed.by)}`} {ago(c.claimed.at)} ·{" "}
+                            <Tx sig={c.claimed.tx}>refund</Tx>
                             {c.claimed.short ? ` · ${usd(c.claimed.short)} short` : ""}
                           </p>
-                          {c.claimed.unsure && <p className="text-sm text-warn">Right amount, but not from the address we paid.</p>}
-                          <Button size="sm" variant="light" disabled={clearing === c.checkoutId} onClick={() => clear(c)}>Not the refund? Clear it</Button>
+                          {c.claimed.unsure && (
+                            <p className="text-sm text-warn">Right amount, but not from the address we paid.</p>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="light"
+                            disabled={clearing === c.checkoutId}
+                            onClick={() => clear(c)}
+                          >
+                            Not the refund? Clear it
+                          </Button>
                         </div>
                       )
-                      : <Button size="sm" variant="light" onClick={() => setMarking(c)}>Mark Bitrefill's refund received</Button>}
+                      : (
+                        <Button size="sm" variant="light" onClick={() => setMarking(c)}>
+                          Mark Bitrefill's refund received
+                        </Button>
+                      )}
                   </div>
                   <ul className="flex flex-col gap-1 text-sm text-ink-soft">
                     {group.map((x) => (
                       <li key={x.purchaseId}>
                         {x.voucherName} {x.value}, {usd(x.amount)}: customer {customerRefund(x)}
-                        {x.refundTx && <> · <Tx sig={x.refundTx}>transaction</Tx></>}
+                        {x.refundTx && (
+                          <>
+                            {" "}
+                            · <Tx sig={x.refundTx}>transaction</Tx>
+                          </>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -125,12 +160,18 @@ export function UndeliveredList({ cards }: { cards: ReadonlyArray<UndeliveredCar
         open={!!marking}
         onClose={() => setMarking(undefined)}
         title="Bitrefill's refund received"
-        description={`The transaction that brought invoice ${marking?.invoiceId ?? ""}'s refund to the Pay Wallet. Only records it; no money moves.`}
+        description={`The transaction that brought invoice ${
+          marking?.invoiceId ?? ""
+        }'s refund to the Pay Wallet. Only records it; no money moves.`}
         label="Transaction signature"
         save={() => "Mark it received"}
         onSave={async (tx) => {
           try {
-            await mutate({ admin: [] }, (c) => c.admin.claimed({ params: { id: marking!.checkoutId }, payload: { tx } }), token)
+            await mutate(
+              { admin: [] },
+              (c) => c.admin.claimed({ params: { id: marking!.checkoutId }, payload: { tx } }),
+              token
+            )
             toast.success(`Invoice ${marking!.invoiceId}: Bitrefill's refund marked received`)
             return true
           } catch (e) {

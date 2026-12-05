@@ -1,5 +1,9 @@
 import { BitrefillUnavailable, type Mode, NewPurchase, ShopStatus, Voucher } from "@luckout/api"
-import { createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token"
+import {
+  createAssociatedTokenAccountIdempotentInstruction,
+  createTransferCheckedInstruction,
+  getAssociatedTokenAddressSync
+} from "@solana/spl-token"
 import { Keypair, PublicKey, Transaction, type TransactionInstruction, VersionedTransaction } from "@solana/web3.js"
 import { ConfigProvider, Effect, Exit, Fiber, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
@@ -27,8 +31,24 @@ import {
 } from "./Program.ts"
 import { GAVE_UP_AT, guestLimitRefusal, Purchases, retryPurchase } from "./Purchases.ts"
 import { Sales } from "./Sales.ts"
-import { Chain, type Cosigner, type Outcome, type Refused, type Signed, type SignerName, Solana, SolanaUnavailable } from "./Solana.ts"
-import { fakeBitrefill, fakeBitrefillOAuth, fakeGuestClient, solanaLayer, solanaWorld, type SolanaWorld } from "./testing.ts"
+import {
+  Chain,
+  type Cosigner,
+  type Outcome,
+  type Refused,
+  type Signed,
+  type SignerName,
+  Solana,
+  SolanaUnavailable
+} from "./Solana.ts"
+import {
+  fakeBitrefill,
+  fakeBitrefillOAuth,
+  fakeGuestClient,
+  solanaLayer,
+  solanaWorld,
+  type SolanaWorld
+} from "./testing.ts"
 import { Verifier, VerifierRefused, VerifierUnavailable } from "./Verifier.ts"
 
 // The purchase workflow end to end on an in-memory database and the real program on LiteSVM (MagicBlock's VRF program
@@ -45,7 +65,10 @@ const PREMIUM_BPS = [1_000, 2_000, 5_000]
 type Fault = "down" | "crash"
 
 const setOperator = (sw: SolanaWorld, operator: PublicKey) =>
-  void sw.send([sw.program.instruction("set_operator", { owner: sw.owner.publicKey, config: sw.program.config }, { operator })], [sw.owner])
+  void sw.send(
+    [sw.program.instruction("set_operator", { owner: sw.owner.publicKey, config: sw.program.config }, { operator })],
+    [sw.owner]
+  )
 
 const world = (opts: {
   /** The customer's Balance, micro-USDC ($500 unless set); null: they never made the one-time approval. */
@@ -124,20 +147,33 @@ const world = (opts: {
     const s = sw.shopper()
     if (balance > 0) {
       sw.give(s.usdc, BigInt(balance))
-      sw.send([
-        p.instruction("deposit_for", { config: p.config, customer: p.customer(s.wallet.publicKey), source: s.usdc, vault: p.vault, vault_authority: p.vaultAuthority })
-      ], [])
+      sw.send(
+        [
+          p.instruction("deposit_for", {
+            config: p.config,
+            customer: p.customer(s.wallet.publicKey),
+            source: s.usdc,
+            vault: p.vault,
+            vault_authority: p.vaultAuthority
+          })
+        ],
+        []
+      )
     }
     return { ...s, id: s.wallet.publicKey.toBase58() }
   }
   type Shopper = ReturnType<typeof shopper>
   const limit = (who: Shopper, perPurchase: number, daily: number) =>
-    void sw.send([
-      p.instruction("set_limits", { wallet: who.wallet.publicKey, config: p.config, customer: p.customer(who.wallet.publicKey) }, {
-        per_purchase: BigInt(perPurchase),
-        daily: BigInt(daily)
-      })
-    ], [who.wallet])
+    void sw.send(
+      [
+        p.instruction(
+          "set_limits",
+          { wallet: who.wallet.publicKey, config: p.config, customer: p.customer(who.wallet.publicKey) },
+          { per_purchase: BigInt(perPurchase), daily: BigInt(daily) }
+        )
+      ],
+      [who.wallet]
+    )
   const alice = shopper(opts.balance === undefined ? 500 * USDC : opts.balance)
   const bob = shopper(500 * USDC)
   if (opts.limits) limit(alice, opts.limits.perPurchase, opts.limits.daily)
@@ -192,7 +228,9 @@ const world = (opts: {
   const observe = (out: Outcome) => {
     for (const e of out.events) {
       events.push(e)
-      if (e.name === "DrawRequested" && autoAnswer) sw.answer(e.data.checkout as PublicKey, Number(e.data.round), OUTPUT)
+      if (e.name === "DrawRequested" && autoAnswer) {
+        sw.answer(e.data.checkout as PublicKey, Number(e.data.round), OUTPUT)
+      }
     }
     return out
   }
@@ -202,7 +240,12 @@ const world = (opts: {
       const real = yield* Solana
       return Solana.of({
         ...real,
-        send: <E, C>(ixs: ReadonlyArray<TransactionInstruction>, signers: ReadonlyArray<SignerName>, persist: (s: Signed) => Effect.Effect<void, E>, cosign?: Cosigner<C>) =>
+        send: <E, C>(
+          ixs: ReadonlyArray<TransactionInstruction>,
+          signers: ReadonlyArray<SignerName>,
+          persist: (s: Signed) => Effect.Effect<void, E>,
+          cosign?: Cosigner<C>
+        ) =>
           Effect.gen(function*() {
             const name = ixs.map((ix) => nameOf(ix.programId, ix.data)).find(Boolean) ?? "?"
             yield* Effect.sleep(delays.get(name) ?? 0)
@@ -211,28 +254,47 @@ const world = (opts: {
             if (fault === "crash") faults.delete(name)
             // Saved, it's sent at once, so its first look finds it landed: LiteSVM needs no half-second wait.
             const keep: (s: Signed) => Effect.Effect<void, E | SolanaUnavailable> = fault === "crash"
-              ? (s) => Effect.andThen(persist(s), Effect.fail(new SolanaUnavailable({ message: "the server died before sending it" })))
+              ? (s) =>
+                Effect.andThen(
+                  persist(s),
+                  Effect.fail(new SolanaUnavailable({ message: "the server died before sending it" }))
+                )
               : (s) => Effect.andThen(persist(s), Effect.ignore(chain.submit(Buffer.from(s.bytes, "base64"))))
             return observe(yield* real.send(ixs, signers, keep, cosign))
           }),
         resume: (signed) => Effect.map(real.resume(signed), observe)
       })
     })
-  ).pipe(Layer.provide(solanaLayer({ ...sw, chain, env: { ...sw.env, SOLANA_CLUSTER: opts.real ? "mainnet" : "localnet" } })))
+  ).pipe(
+    Layer.provide(solanaLayer({ ...sw, chain, env: { ...sw.env, SOLANA_CLUSTER: opts.real ? "mainnet" : "localnet" } }))
+  )
 
   /** What the verifier was asked to sign: the instruction its signature is for, and the invoice token it read with. */
   const cosigned: Array<string> = []
   let verifierMode = opts.verifier
   const verifier = Verifier.of({
     cosigner: (key, invoice) => (transaction) =>
-      Effect.suspend((): Effect.Effect<{ readonly key: PublicKey; readonly signature: Uint8Array }, VerifierRefused | VerifierUnavailable> => {
-        const tx = Transaction.from(Buffer.from(transaction, "base64"))
-        cosigned.push(`${tx.instructions.map((ix) => nameOf(ix.programId, ix.data)).find((n) => n === "settle" || n === "advance")}:${invoice?.token}`)
-        if (verifierMode === "down") return Effect.fail(new VerifierUnavailable({ message: "the verifier didn't answer: TimeoutError" }))
-        if (verifierMode === "refuses") return Effect.fail(new VerifierRefused({ reason: "no payment of this invoice names this checkout" }))
-        tx.partialSign(verifierKey)
-        return Effect.succeed({ key, signature: tx.signatures.find((x) => x.publicKey.equals(key))!.signature! })
-      })
+      Effect.suspend(
+        (): Effect.Effect<
+          { readonly key: PublicKey; readonly signature: Uint8Array },
+          VerifierRefused | VerifierUnavailable
+        > => {
+          const tx = Transaction.from(Buffer.from(transaction, "base64"))
+          cosigned.push(
+            `${
+              tx.instructions.map((ix) => nameOf(ix.programId, ix.data)).find((n) => n === "settle" || n === "advance")
+            }:${invoice?.token}`
+          )
+          if (verifierMode === "down") {
+            return Effect.fail(new VerifierUnavailable({ message: "the verifier didn't answer: TimeoutError" }))
+          }
+          if (verifierMode === "refuses") {
+            return Effect.fail(new VerifierRefused({ reason: "no payment of this invoice names this checkout" }))
+          }
+          tx.partialSign(verifierKey)
+          return Effect.succeed({ key, signature: tx.signatures.find((x) => x.publicKey.equals(key))!.signature! })
+        }
+      )
   })
 
   const alerts: Array<string> = []
@@ -261,15 +323,31 @@ const world = (opts: {
     voucher: () =>
       Effect.suspend(() => {
         lookups++
-        if (opts.pricesBusy) return Effect.fail(new BitrefillUnavailable({ message: "Prices are busy right now; try again in a minute" }))
+        if (opts.pricesBusy) {
+          return Effect.fail(new BitrefillUnavailable({ message: "Prices are busy right now; try again in a minute" }))
+        }
         return opts.noCard
           ? Effect.fail(new BitrefillUnavailable({ message: "No such voucher" }))
-          : Effect.succeed(new Voucher({ id: voucherId, name: "Card", countryCode: "US", currency: "USD", packages: [{ value: "10", priceMicroUsdc: price }] }))
+          : Effect.succeed(
+            new Voucher({
+              id: voucherId,
+              name: "Card",
+              countryCode: "US",
+              currency: "USD",
+              packages: [{ value: "10", priceMicroUsdc: price }]
+            })
+          )
       }),
     order: (cart, buyer) =>
-      Effect.suspend(() => (bitrefillDown === "order" ? Effect.fail(new BitrefillUnavailable({ message: "Bitrefill is rate limiting us" })) : Effect.void)).pipe(
+      Effect.suspend(() =>
+        bitrefillDown === "order"
+          ? Effect.fail(new BitrefillUnavailable({ message: "Bitrefill is rate limiting us" }))
+          : Effect.void
+      ).pipe(
         Effect.andThen(Effect.sync((): Order => {
-          calls.push(!opts.guest ? "order" : buyer && "token" in buyer ? `order:token:${buyer.token}` : `order:${buyer?.email}`)
+          calls.push(
+            !opts.guest ? "order" : buyer && "token" in buyer ? `order:token:${buyer.token}` : `order:${buyer?.email}`
+          )
           ordered.push(cart.length)
           opts.onOrder?.(sw, ordered.length)
           const tag = orders.shift() ?? (opts.guest ? "Invoiced" : "Ordered")
@@ -280,7 +358,13 @@ const world = (opts: {
           if (tag === "Invoiced") {
             const payTo = Keypair.generate().publicKey
             payees.push(payTo)
-            return { _tag: "Invoiced", invoiceId, accessToken: "secret-token", payTo: payTo.toBase58(), amount: opts.invoiceAmount ?? price * cart.length }
+            return {
+              _tag: "Invoiced",
+              invoiceId,
+              accessToken: "secret-token",
+              payTo: payTo.toBase58(),
+              amount: opts.invoiceAmount ?? price * cart.length
+            }
           }
           if (tag === "NoCredit") return { _tag: "NoCredit", reason: "Balance too low (INVALID_INPUT)" }
           return { _tag: "Ordered", invoiceId }
@@ -317,14 +401,24 @@ const world = (opts: {
         }).pipe(Effect.delay(opts.deliveryDelay ?? 0))
   })
   const layer = Purchases.layer.pipe(
-    Layer.provideMerge(Connect.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, (opts.oauth ?? fakeBitrefillOAuth()).fetch)))),
+    Layer.provideMerge(
+      Connect.layer.pipe(
+        Layer.provide(Layer.succeed(FetchHttpClient.Fetch, (opts.oauth ?? fakeBitrefillOAuth()).fetch))
+      )
+    ),
     Layer.provide(Layer.mergeAll(
       solana,
       Layer.succeed(Bitrefill, bitrefill),
       Layer.succeed(GuestClient, fakeGuestClient()),
       Layer.succeed(Verifier, verifier),
       Layer.succeed(Sales, Sales.of({ status: Effect.sync(() => shop), setOpen: () => Effect.die("not used") })),
-      Layer.succeed(Alerts, Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(t)), customer: (_, t) => Effect.sync(() => (notices.push(t), telegramDown-- <= 0)) }))
+      Layer.succeed(
+        Alerts,
+        Alerts.of({
+          admin: (t) => Effect.sync(() => void alerts.push(t)),
+          customer: (_, t) => Effect.sync(() => (notices.push(t), telegramDown-- <= 0))
+        })
+      )
     )),
     Layer.provideMerge(DbMemory),
     Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({
@@ -337,13 +431,21 @@ const world = (opts: {
     })))
   )
   /** What the customer confirms: the price, or a Lucky Buy on all of it. */
-  const maxPrice = (m: Mode) => (m === "normal" ? price : price + Math.ceil(price * PREMIUM_BPS[m.lucky]! / 10_000))
+  const maxPrice = (m: Mode) => m === "normal" ? price : price + Math.ceil(price * PREMIUM_BPS[m.lucky]! / 10_000)
   const buy = (key: string = crypto.randomUUID(), who = alice.id) =>
-    Purchases.use((s) => s.create(who, new NewPurchase({ voucherId, value: "10", mode, maxPrice: maxPrice(mode), idempotencyKey: key })))
+    Purchases.use((s) =>
+      s.create(who, new NewPurchase({ voucherId, value: "10", mode, maxPrice: maxPrice(mode), idempotencyKey: key }))
+    )
   /** A Cart of `keys.length` of the card, all in one request. */
   const cart = (keys: ReadonlyArray<string>, who = alice.id) =>
-    Purchases.use((s) => s.createCart(who, keys.map((k) => new NewPurchase({ voucherId, value: "10", mode, maxPrice: maxPrice(mode), idempotencyKey: k }))))
-  const run = <A, E>(e: Effect.Effect<A, E, Purchases | Connect | SqlClient.SqlClient>) => Effect.runPromise(Effect.scoped(e).pipe(Effect.provide(layer)))
+    Purchases.use((s) =>
+      s.createCart(
+        who,
+        keys.map((k) => new NewPurchase({ voucherId, value: "10", mode, maxPrice: maxPrice(mode), idempotencyKey: k }))
+      )
+    )
+  const run = <A, E>(e: Effect.Effect<A, E, Purchases | Connect | SqlClient.SqlClient>) =>
+    Effect.runPromise(Effect.scoped(e).pipe(Effect.provide(layer)))
   return {
     sw,
     alice,
@@ -367,7 +469,11 @@ const world = (opts: {
     setShop: (s: ShopStatus) => void (shop = s),
     setBitrefillDown: (d: typeof bitrefillDown) => void (bitrefillDown = d),
     withdrawReserve: (amount: bigint) =>
-      owner("withdraw_reserve", { amount }, { vault: p.vault, vault_authority: p.vaultAuthority, to: sw.tokenAccount(sw.owner.publicKey, 0n) }),
+      owner(
+        "withdraw_reserve",
+        { amount },
+        { vault: p.vault, vault_authority: p.vaultAuthority, to: sw.tokenAccount(sw.owner.publicKey, 0n) }
+      ),
     customer: (who: Shopper = alice) => decodeAccount<Customer>("Customer", account(p.customer(who.wallet.publicKey))!),
     /** A Checkout account; undefined once it closed. */
     checkout: (address: string | PublicKey) => {
@@ -379,7 +485,10 @@ const world = (opts: {
     float: () => sw.tokens(sw.payWalletUsdc),
     admitted: () => events.filter((e) => e.name === "Admitted").flatMap((e) => e.data.cards as Array<ChainCard>),
     settles: () =>
-      events.filter((e) => e.name === "Settled").map((e) => ({ delivered: [...(e.data.delivered as Buffer)], failed: [...(e.data.failed as Buffer)] })),
+      events.filter((e) => e.name === "Settled").map((e) => ({
+        delivered: [...(e.data.delivered as Buffer)],
+        failed: [...(e.data.failed as Buffer)]
+      })),
     draws: () => events.filter((e) => e.name === "Drawn").map((e) => e.data as unknown as DrawEvent),
     /** What each payment advanced from the Vault (ADR-0016). */
     advances: () => events.filter((e) => e.name === "Advanced").map((e) => Number(e.data.amount as bigint)),
@@ -393,16 +502,32 @@ const hex = (b: Uint8Array) => Buffer.from(b).toString("hex")
 
 /** A purchase's row as saved. */
 const rowOf = (id: string) =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql<{ step: string; attempts: number; due: boolean; quoted_lucky_amount: string | null }>`
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ step: string; attempts: number; due: boolean; quoted_lucky_amount: string | null }>`
       SELECT p.step, c.attempts, c.next_attempt_at <= now() AS due, p.quoted_lucky_amount::text
-      FROM purchases p JOIN checkouts c ON c.id = p.checkout_id WHERE p.id = ${id}`).pipe(Effect.map((r) => r[0]!))
+      FROM purchases p JOIN checkouts c ON c.id = p.checkout_id WHERE p.id = ${id}`
+  ).pipe(Effect.map((r) => r[0]!))
 /** Its checkout's row. */
 const checkoutOf = (id: string) =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql<{ step: string; error: string | null; number: string | null; address: string | null; admit_tx: Signed | null; pay_to: string | null; pay_tx: Signed | null }>`
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (
+      sql
+    ) => sql<
+      {
+        step: string
+        error: string | null
+        number: string | null
+        address: string | null
+        admit_tx: Signed | null
+        pay_to: string | null
+        pay_tx: Signed | null
+      }
+    >`
       SELECT c.step, c.error, c.number::text, c.address, c.admit_tx, c.pay_to, c.pay_tx
-      FROM checkouts c JOIN purchases p ON p.checkout_id = c.id WHERE p.id = ${id}`).pipe(Effect.map((r) => r[0]!))
+      FROM checkouts c JOIN purchases p ON p.checkout_id = c.id WHERE p.id = ${id}`
+  ).pipe(Effect.map((r) => r[0]!))
 
 /** Steps a card rests at: nothing more happens to it without the reconciler, money, or a human. */
 const RESTING = ["settled", "failed", "rejected", "stuck", "waiting", "restock"]
@@ -430,7 +555,13 @@ const until = <E, R>(ready: Effect.Effect<boolean, E, R>, what: string) =>
     return yield* Effect.die(`never: ${what}`)
   })
 const stepIs = (want: string) =>
-  until(Effect.flatMap(SqlClient.SqlClient, (sql) => Effect.map(sql<{ step: string }>`SELECT step FROM purchases`, (r) => r[0]?.step === want)), want)
+  until(
+    Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => Effect.map(sql<{ step: string }>`SELECT step FROM purchases`, (r) => r[0]?.step === want)
+    ),
+    want
+  )
 /** Makes every open checkout due, as 30 seconds of waiting would, then runs one reconciler pass. */
 const reconcilePass = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
@@ -446,7 +577,10 @@ const withEmail = (email: string, who: string) => Purchases.use((s) => s.setChec
 const boughtFor = (who: string, n: number, at = { created: "now()", ordered: "NULL" }) =>
   Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
-    const [{ email_key }] = (yield* sql<{ email_key: string }>`SELECT email_key FROM checkout_emails WHERE account_id = ${who}`) as [{ email_key: string }]
+    const [{ email_key }] =
+      (yield* sql<{ email_key: string }>`SELECT email_key FROM checkout_emails WHERE account_id = ${who}`) as [
+        { email_key: string }
+      ]
     for (let i = 0; i < n; i++) {
       yield* sql`WITH co AS (INSERT INTO checkouts (account_id, step) VALUES ('test', 'done') RETURNING id)
                  INSERT INTO purchases (checkout_id, account_id, idempotency_key, voucher_id, voucher_name, package_value, reference_price, step, email_key, invoice_id, created_at, ordered_at)
@@ -488,7 +622,11 @@ test("a delivered card's use-by date is kept outside its sealed code, so the car
     yield* sql`UPDATE purchases SET created_at = now() - interval '61 days'`
     return { fresh, other, stale: yield* purchases.useBy("test-card") }
   }))
-  assert.deepEqual(r, { fresh: "2027-03-30T00:00:00.000Z", other: undefined, stale: undefined }, "only this card's, and only from the last 60 days")
+  assert.deepEqual(
+    r,
+    { fresh: "2027-03-30T00:00:00.000Z", other: undefined, stale: undefined },
+    "only this card's, and only from the last 60 days"
+  )
 })
 
 test("the same idempotency key never buys twice", async () => {
@@ -546,7 +684,11 @@ test("a guest card is debited onchain, paid once from the Pay Wallet and deliver
   assert.equal(w.checkout(r.co.address!), undefined, "the Checkout account closed")
   assert.ok(!r.stored.includes("alice"), "the email is sealed at rest")
   assert.deepEqual({ needed: r.seen.needed, email: r.seen.email }, { needed: true, email: "alice@example.com" })
-  assert.deepEqual(r.seen.used, { orders: 1, day: 10_000_000, month: 10_000_000 }, "what the email has used of a guest's limits")
+  assert.deepEqual(
+    r.seen.used,
+    { orders: 1, day: 10_000_000, month: 10_000_000 },
+    "what the email has used of a guest's limits"
+  )
 })
 
 test("a 15-card Lucky cart is admitted, paid and settled as one; the buy answers with the codes and every Draw's result together", async () => {
@@ -556,21 +698,36 @@ test("a 15-card Lucky cart is admitted, paid and settled as one; the buy answers
     const sql = yield* SqlClient.SqlClient
     const placed = yield* w.cart(keys(15))
     const [co] = yield* sql<{ step: string; address: string }>`SELECT step, address FROM checkouts`
-    const rows = yield* sql<{ step: string; round: number; draw: { cashback: string; answer?: string; input: string } }>`
+    const rows = yield* sql<
+      { step: string; round: number; draw: { cashback: string; answer?: string; input: string } }
+    >`
       SELECT step, round, draw FROM purchases ORDER BY position`
     return { co: co!, placed, rows }
   }))
-  assert.deepEqual(r.placed.map((p) => [p.status, !!p.redemption, !!p.draw]), Array(15).fill(["delivered", true, true]), "answered with the codes and the results")
+  assert.deepEqual(
+    r.placed.map((p) => [p.status, !!p.redemption, !!p.draw]),
+    Array(15).fill(["delivered", true, true]),
+    "answered with the codes and the results"
+  )
   assert.equal(r.co.step, "done")
   assert.deepEqual(r.rows.map((x) => [x.step, x.round]), Array(15).fill(["settled", 0]), "one request for every card")
   assert.equal(new Set(r.placed.map((p) => p.checkoutId)).size, 1, "one checkout")
-  assert.deepEqual(w.calls, ["admit", "order:alice@example.com", "pay", "delivery:secret-token", "settle", "finish_draw"])
+  assert.deepEqual(w.calls, [
+    "admit",
+    "order:alice@example.com",
+    "pay",
+    "delivery:secret-token",
+    "settle",
+    "finish_draw"
+  ])
   assert.deepEqual(w.ordered, [15], "one invoice")
   assert.equal(w.usdcOf(w.payees[0]!), 150_000_000n, "one payment")
   assert.deepEqual(w.settles(), [{ delivered: Array.from({ length: 15 }, (_, i) => i), failed: [] }])
   const draws = w.draws()
   assert.equal(draws.length, 15)
-  r.placed.forEach((p, i) => assert.equal(p.draw?.cashback, Number(draws.find((d) => d.card === i)!.cashback), `card ${i}: the program's Draw`))
+  r.placed.forEach((p, i) =>
+    assert.equal(p.draw?.cashback, Number(draws.find((d) => d.card === i)!.cashback), `card ${i}: the program's Draw`)
+  )
   for (const row of r.rows) {
     assert.ok(row.draw.answer, "kept with MagicBlock's answer")
     assert.equal(row.draw.input, hex(draws[0]!.input), "and the VRF input the program kept")
@@ -578,7 +735,11 @@ test("a 15-card Lucky cart is admitted, paid and settled as one; the buy answers
   const total = r.rows.reduce((s, row) => s + BigInt(row.draw.cashback), 0n)
   assert.equal(total, w.customer().cashback_received, "every Cashback reached the customer's Balance")
   assert.equal(w.checkout(r.co.address), undefined, "the Checkout account closed")
-  assert.equal(Effect.runSync(w.sw.chain.accounts([w.sw.program.randomness(new PublicKey(r.co.address), 0)]))[0], undefined, "and so did its Randomness account")
+  assert.equal(
+    Effect.runSync(w.sw.chain.accounts([w.sw.program.randomness(new PublicKey(r.co.address), 0)]))[0],
+    undefined,
+    "and so did its Randomness account"
+  )
 })
 
 test("a Draw MagicBlock hasn't answered 10 s after delivery: the buy answers with the code and the Draw pending, and it finishes once the answer comes", async () => {
@@ -619,7 +780,15 @@ test("an admission saved before a crash is resumed as signed; one whose blockhas
     const lost = yield* checkoutOf(second.id)
     w.sw.expire()
     yield* reconcilePass
-    return { first, saved, untouched, resumed, lost, again: yield* get(w.alice.id, second.id), after: yield* checkoutOf(second.id) }
+    return {
+      first,
+      saved,
+      untouched,
+      resumed,
+      lost,
+      again: yield* get(w.alice.id, second.id),
+      after: yield* checkoutOf(second.id)
+    }
   }))
   assert.equal(r.first.status, "pending")
   assert.equal(r.saved.number, "0")
@@ -691,7 +860,9 @@ test("a request MagicBlock never answered is asked again once their queue lets i
     w.sw.answer(address, 1, OUTPUT)
     const p = yield* Fiber.join(buying)
     yield* stepIs("settled")
-    const [row] = yield* sql<{ step: string; draw: { round: number; request: string } }>`SELECT step, draw FROM purchases`
+    const [row] = yield* sql<
+      { step: string; draw: { round: number; request: string } }
+    >`SELECT step, draw FROM purchases`
     return { address, early, moved, p, row: row! }
   }))
   assert.equal(r.early, 1, "not while MagicBlock could still answer")
@@ -718,18 +889,25 @@ test("a Draw someone else finished first is recorded from their transaction, wit
     // closes with it.
     const { program } = w.sw
     w.sw.answer(address, 0, OUTPUT)
-    const finish = w.sw.send([
-      program.instruction("finish_draw", {
-        config: program.config,
-        customer: program.customer(w.alice.wallet.publicKey),
-        checkout: address,
-        randomness: program.randomness(address, 0),
-        randomness_payer: w.sw.feePayer.publicKey,
-        checkout_payer: w.checkout(address)!.payer,
-        event_authority: program.eventAuthority,
-        program: program.id
-      }, { round: 0 })
-    ], [])
+    const finish = w.sw.send(
+      [
+        program.instruction(
+          "finish_draw",
+          {
+            config: program.config,
+            customer: program.customer(w.alice.wallet.publicKey),
+            checkout: address,
+            randomness: program.randomness(address, 0),
+            randomness_payer: w.sw.feePayer.publicKey,
+            checkout_payer: w.checkout(address)!.payer,
+            event_authority: program.eventAuthority,
+            program: program.id
+          },
+          { round: 0 }
+        )
+      ],
+      []
+    )
     const answered = yield* Fiber.join(buying)
     yield* stepIs("settled")
     // The buy answered before the Draw; the customer's page reads it again.
@@ -743,7 +921,11 @@ test("a Draw someone else finished first is recorded from their transaction, wit
   assert.equal(r.p.status, "delivered")
   assert.equal(r.row.step, "settled")
   assert.equal(r.row.draw.finish, r.finish, "the proof names their transaction")
-  assert.deepEqual(r.p.draw?.proof, { tx: r.finish, checkout: r.address.toBase58(), card: 0 }, "the customer's link to its Draw Proof")
+  assert.deepEqual(
+    r.p.draw?.proof,
+    { tx: r.finish, checkout: r.address.toBase58(), card: 0 },
+    "the customer's link to its Draw Proof"
+  )
   assert.equal(r.p.draw?.cashback, Number(theirs.cashback))
   assert.equal(r.p.draw?.finalPrice, Number(theirs.final_price))
   assert.equal(r.p.draw?.seed, hex(theirs.seed))
@@ -756,7 +938,13 @@ test("a Draw finished in the same transaction as another Checkout's is recorded 
   const r = await w.run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const buying = yield* Effect.forkChild(Effect.all([w.buy(), w.buy(undefined, w.bob.id)], { concurrency: 2 }))
-    yield* until(Effect.map(sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step = 'drawing'`, (r) => r[0]?.n === 2), "both drawing")
+    yield* until(
+      Effect.map(
+        sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step = 'drawing'`,
+        (r) => r[0]?.n === 2
+      ),
+      "both drawing"
+    )
     const rows = yield* sql<{ account_id: string; address: string }>`SELECT account_id, address FROM checkouts`
     const at = (id: string) => new PublicKey(rows.find((c) => c.account_id === id)!.address)
     const alices = at(w.alice.id)
@@ -764,26 +952,46 @@ test("a Draw finished in the same transaction as another Checkout's is recorded 
     const { program } = w.sw
     const finish = (who: PublicKey, address: PublicKey, output: Uint8Array) => {
       w.sw.answer(address, 0, output)
-      return program.instruction("finish_draw", {
-        config: program.config,
-        customer: program.customer(who),
-        checkout: address,
-        randomness: program.randomness(address, 0),
-        randomness_payer: w.sw.feePayer.publicKey,
-        checkout_payer: w.checkout(address)!.payer,
-        event_authority: program.eventAuthority,
-        program: program.id
-      }, { round: 0 })
+      return program.instruction(
+        "finish_draw",
+        {
+          config: program.config,
+          customer: program.customer(who),
+          checkout: address,
+          randomness: program.randomness(address, 0),
+          randomness_payer: w.sw.feePayer.publicKey,
+          checkout_payer: w.checkout(address)!.payer,
+          event_authority: program.eventAuthority,
+          program: program.id
+        },
+        { round: 0 }
+      )
     }
     // One transaction finishes bob's card 0 first, then alice's card 0.
-    const tx = w.sw.send([finish(w.bob.wallet.publicKey, bobs, OUTPUT), finish(w.alice.wallet.publicKey, alices, OUTPUT.map((b) => b ^ 0xff))], [])
+    const tx = w.sw.send(
+      [
+        finish(w.bob.wallet.publicKey, bobs, OUTPUT),
+        finish(w.alice.wallet.publicKey, alices, OUTPUT.map((b) => b ^ 0xff))
+      ],
+      []
+    )
     yield* Fiber.join(buying)
-    yield* until(Effect.map(sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step = 'settled'`, (r) => r[0]?.n === 2), "both settled")
-    const drawn = yield* sql<{ account_id: string; draw: { checkout: string; seed: string; finish: string } }>`SELECT account_id, draw FROM purchases`
+    yield* until(
+      Effect.map(
+        sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step = 'settled'`,
+        (r) => r[0]?.n === 2
+      ),
+      "both settled"
+    )
+    const drawn = yield* sql<
+      { account_id: string; draw: { checkout: string; seed: string; finish: string } }
+    >`SELECT account_id, draw FROM purchases`
     return { tx, alices, bobs, drawn }
   }))
   const ran = Effect.runSync(w.sw.chain.landed(r.tx))!
-  const events = decodeEvents(ran.logs, ran.inner).filter((e) => e.name === "Drawn").map((e) => e.data as unknown as DrawEvent)
+  const events = decodeEvents(ran.logs, ran.inner).filter((e) => e.name === "Drawn").map((e) =>
+    e.data as unknown as DrawEvent
+  )
   const own = (address: PublicKey) => events.find((d) => d.checkout.equals(address))!
   const alices = r.drawn.find((d) => d.account_id === w.alice.id)!.draw
   const bobs = r.drawn.find((d) => d.account_id === w.bob.id)!.draw
@@ -799,15 +1007,22 @@ test("a card the customer reclaimed after 24 hours is recorded as reclaimed when
   const w = world({ real: true, guest: true, deliveries: [["Pending", "Pending"]] })
   const reclaim = (x: World, address: PublicKey, card: number) => {
     const { program } = x.sw
-    x.sw.send([
-      program.instruction("reclaim", {
-        wallet: x.alice.wallet.publicKey,
-        config: program.config,
-        customer: program.customer(x.alice.wallet.publicKey),
-        checkout: address,
-        checkout_payer: x.checkout(address)!.payer
-      }, { card })
-    ], [x.alice.wallet])
+    x.sw.send(
+      [
+        program.instruction(
+          "reclaim",
+          {
+            wallet: x.alice.wallet.publicKey,
+            config: program.config,
+            customer: program.customer(x.alice.wallet.publicKey),
+            checkout: address,
+            checkout_payer: x.checkout(address)!.payer
+          },
+          { card }
+        )
+      ],
+      [x.alice.wallet]
+    )
   }
   const r = await w.run(Effect.gen(function*() {
     yield* withEmail("alice@example.com", w.alice.id)
@@ -821,7 +1036,11 @@ test("a card the customer reclaimed after 24 hours is recorded as reclaimed when
   assert.deepEqual(r.cards.map((p) => p.status), ["failed", "delivered"])
   assert.equal(r.cards[0]!.error, "You reclaimed the full amount after 24 hours.")
   assert.equal(r.cards[1]!.redemption?.code, "ABC-124")
-  assert.deepEqual(w.settles(), [{ delivered: [1], failed: [] }], "the refused settlement changed nothing; a fresh one settled the other card")
+  assert.deepEqual(
+    w.settles(),
+    [{ delivered: [1], failed: [] }],
+    "the refused settlement changed nothing; a fresh one settled the other card"
+  )
   assert.equal(balanceOf(w), 490 * USDC, "the reclaimed card's money is back")
   assert.match(w.alerts.join(" "), /was delivered but closed onchain as Reclaimed/)
   assert.equal(w.checkout(r.co.address!), undefined)
@@ -849,7 +1068,9 @@ test("a stuck card the customer reclaimed is closed as failed; if we had deliver
   const r = await w.run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const card = (id: string) =>
-      sql<{ step: string; error: string | null; coded: boolean }>`SELECT step, error, redemption IS NOT NULL AS coded FROM purchases WHERE id = ${id}`.pipe(
+      sql<
+        { step: string; error: string | null; coded: boolean }
+      >`SELECT step, error, redemption IS NOT NULL AS coded FROM purchases WHERE id = ${id}`.pipe(
         Effect.map((rows) => rows[0]!)
       )
     const p = yield* w.buy()
@@ -859,22 +1080,32 @@ test("a stuck card the customer reclaimed is closed as failed; if we had deliver
     const co = yield* checkoutOf(p.id)
     const { program } = w.sw
     w.sw.warp(24 * 3_600 + 60)
-    w.sw.send([
-      program.instruction("reclaim", {
-        wallet: w.alice.wallet.publicKey,
-        config: program.config,
-        customer: program.customer(w.alice.wallet.publicKey),
-        checkout: new PublicKey(co.address!),
-        checkout_payer: w.checkout(co.address!)!.payer
-      }, { card: 0 })
-    ], [w.alice.wallet])
+    w.sw.send(
+      [
+        program.instruction(
+          "reclaim",
+          {
+            wallet: w.alice.wallet.publicKey,
+            config: program.config,
+            customer: program.customer(w.alice.wallet.publicKey),
+            checkout: new PublicKey(co.address!),
+            checkout_payer: w.checkout(co.address!)!.payer
+          },
+          { card: 0 }
+        )
+      ],
+      [w.alice.wallet]
+    )
     yield* Purchases.use((s) => s.settleClosed)
     return { p, stuck, after: yield* card(p.id) }
   }))
   assert.deepEqual([r.stuck.step, r.stuck.coded], ["stuck", true])
   assert.deepEqual([r.after.step, r.after.error], ["failed", "Reclaimed"])
   assert.equal(balanceOf(w), 500 * USDC, "the customer has their money back")
-  assert.match(w.alerts.at(-1) ?? "", new RegExp(`purchase ${r.p.id} was delivered but closed onchain as Reclaimed; its voucher cost is ours`))
+  assert.match(
+    w.alerts.at(-1) ?? "",
+    new RegExp(`purchase ${r.p.id} was delivered but closed onchain as Reclaimed; its voucher cost is ours`)
+  )
 })
 
 test("a refused settlement whose cards are still open onchain waits with their codes showing, and the next try signs afresh", async () => {
@@ -909,10 +1140,17 @@ test("a checkout the float and the repay cap can't cover waits uncharged while t
   }))
   assert.equal(r.first, "waiting")
   assert.deepEqual(r.before, { calls: [], balance: 500 * USDC }, "nothing signed or charged while waiting")
-  assert.match(w.alerts.join(" "), /waits, uncharged: the Pay Wallet's float is \$7\.00 short of its \$12\.00, and today's repay cap has room to advance only \$5\.00 of that/)
+  assert.match(
+    w.alerts.join(" "),
+    /waits, uncharged: the Pay Wallet's float is \$7\.00 short of its \$12\.00, and today's repay cap has room to advance only \$5\.00 of that/
+  )
   assert.equal(r.after, "settled")
   assert.equal(w.usdcOf(w.payees[0]!), 12_000_000n)
-  assert.deepEqual([w.float(), w.config().proceeds], [28_000_000n, 7_000_000n], "paid, then repaid up to the cap; the rest waits as Proceeds")
+  assert.deepEqual(
+    [w.float(), w.config().proceeds],
+    [28_000_000n, 7_000_000n],
+    "paid, then repaid up to the cap; the rest waits as Proceeds"
+  )
 })
 
 test("a checkout that waits too long is cancelled, and nothing was charged", async () => {
@@ -956,7 +1194,11 @@ test("every payment names its Checkout; with a verifier, a settlement that confi
     return { p, address: co.address, transfer: paid.outer!.find((ix) => ix.program.equals(TOKEN_PROGRAM))! }
   }))
   assert.equal(r.p.status, "delivered")
-  assert.deepEqual(r.transfer.accounts.slice(4).map(String), [r.address], "read-only, after the transfer's own four accounts")
+  assert.deepEqual(
+    r.transfer.accounts.slice(4).map(String),
+    [r.address],
+    "read-only, after the transfer's own four accounts"
+  )
   assert.deepEqual(w.cosigned, ["settle:secret-token"], "the float paid alone: only the settlement")
   assert.equal(w.float(), 1_000_000_000n, "repaid")
 })
@@ -976,9 +1218,16 @@ test("with a verifier, a payment that advances is signed by it too; if it refuse
     return yield* get(no.alice.id, q.id)
   }))
   assert.equal(q.status, "failed")
-  assert.deepEqual(no.calls, ["admit", "order:alice@example.com", "settle"], "never paid; failing it needed no verifier")
+  assert.deepEqual(
+    no.calls,
+    ["admit", "order:alice@example.com", "settle"],
+    "never paid; failing it needed no verifier"
+  )
   assert.deepEqual([no.advances(), no.float(), balanceOf(no)], [[], 5_000_000n, 500 * USDC])
-  assert.match(no.alerts.join(" "), /the verifier refused its payment's advance \(no payment of this invoice names this checkout\)/)
+  assert.match(
+    no.alerts.join(" "),
+    /the verifier refused its payment's advance \(no payment of this invoice names this checkout\)/
+  )
 })
 
 test("the verifier down: the settlement waits with the code showing, and goes through once it answers", async () => {
@@ -993,7 +1242,11 @@ test("the verifier down: the settlement waits with the code showing, and goes th
     yield* reconcilePass
     return { ...waiting, still, after: yield* settled(p.id) }
   }))
-  assert.deepEqual([r.p.status, r.p.redemption?.code], ["delivered", "ABC-123"], "the code shows while the settlement waits")
+  assert.deepEqual(
+    [r.p.status, r.p.redemption?.code],
+    ["delivered", "ABC-123"],
+    "the code shows while the settlement waits"
+  )
   assert.equal(r.co.step, "settle")
   assert.match(r.co.error ?? "", /the verifier didn't answer/)
   assert.equal(r.float, 990_000_000n, "paid, not yet repaid")
@@ -1019,7 +1272,10 @@ test("the verifier refuses a settlement: its cards wait for a human, the admins 
   }))
   assert.equal(r.stuck, "stuck")
   assert.deepEqual(r.still, { step: "stuck", asked: r.asked }, "never sent again as it is")
-  assert.match(w.alerts.join(" "), /the verifier refused its settlement \(no payment of this invoice names this checkout\), so nothing was repaid/)
+  assert.match(
+    w.alerts.join(" "),
+    /the verifier refused its settlement \(no payment of this invoice names this checkout\), so nothing was repaid/
+  )
   assert.equal(r.back, "confirm")
   assert.equal(r.after, "settled")
   assert.equal(w.float(), 1_000_000_000n)
@@ -1037,18 +1293,33 @@ test("a checkout bigger than the float is bought at once: its payment advances j
     return { p, advance: co!.advance }
   }))
   assert.equal(r.p.status, "delivered")
-  assert.deepEqual(w.calls, ["admit", "order:alice@example.com", "advance", "pay", "delivery:secret-token", "settle"], "the advance and the payment are one transaction")
+  assert.deepEqual(
+    w.calls,
+    ["admit", "order:alice@example.com", "advance", "pay", "delivery:secret-token", "settle"],
+    "the advance and the payment are one transaction"
+  )
   assert.deepEqual(w.advances(), [7 * USDC], "only the shortfall")
   assert.equal(r.advance, String(7 * USDC), "kept with the payment")
   assert.equal(w.usdcOf(w.payees[0]!), 12_000_000n)
   assert.equal(w.settledEvents()[0]!.from_advance, 7_000_000n, "the delivered card's price came from the advance first")
   assert.equal(w.float(), 5_000_000n, "the float is back where it was")
-  assert.deepEqual([w.config().advanced, w.config().repaid_today], [0n, 12_000_000n], "the advance and the repayment both count against the cap")
+  assert.deepEqual(
+    [w.config().advanced, w.config().repaid_today],
+    [0n, 12_000_000n],
+    "the advance and the repayment both count against the cap"
+  )
   assert.equal(balanceOf(w), 488 * USDC)
 })
 
 test("an order Bitrefill refuses needs no advance: nothing leaves the Vault early, and the customer gets it all back", async () => {
-  const w = world({ real: true, guest: true, price: 12 * USDC, float: 5 * USDC, orders: ["Refused"], refusal: "OUT_OF_STOCK" })
+  const w = world({
+    real: true,
+    guest: true,
+    price: 12 * USDC,
+    float: 5 * USDC,
+    orders: ["Refused"],
+    refusal: "OUT_OF_STOCK"
+  })
   const p = await w.run(Effect.gen(function*() {
     yield* withEmail("alice@example.com", w.alice.id)
     const p = yield* w.buy()
@@ -1112,7 +1383,14 @@ test("a payment and its advance are one transaction: a crash after it was signed
 
 test("a card Bitrefill fails after an advance is refunded from the Pay Wallet in its settlement, when the Pay Wallet holds the money", async () => {
   // Money reaches the Pay Wallet (here, Bitrefill's refund) before the card is settled.
-  const w = world({ real: true, guest: true, price: 12 * USDC, float: 5 * USDC, deliveries: [["Failed"]], onDelivery: (sw) => sw.give(sw.payWalletUsdc, 12n * BigInt(USDC)) })
+  const w = world({
+    real: true,
+    guest: true,
+    price: 12 * USDC,
+    float: 5 * USDC,
+    deliveries: [["Failed"]],
+    onDelivery: (sw) => sw.give(sw.payWalletUsdc, 12n * BigInt(USDC))
+  })
   const p = await w.run(Effect.gen(function*() {
     yield* withEmail("alice@example.com", w.alice.id)
     const p = yield* w.buy()
@@ -1125,7 +1403,10 @@ test("a card Bitrefill fails after an advance is refunded from the Pay Wallet in
   assert.equal(balanceOf(w), 500 * USDC)
   assert.equal(w.float(), 5_000_000n, "5, +7 advanced, -12 paid, +12 back from Bitrefill, -7 refunded")
   assert.deepEqual([w.config().advanced, w.config().refunds_pending], [0n, 0n])
-  assert.match(w.alerts.join("\n"), /Bitrefill didn't deliver .* The server watches the Pay Wallet for Bitrefill's refund and says when it arrives/)
+  assert.match(
+    w.alerts.join("\n"),
+    /Bitrefill didn't deliver .* The server watches the Pay Wallet for Bitrefill's refund and says when it arrives/
+  )
 })
 
 test("in a cart, delivered cards take the advance first and cards still on their way keep backing it: only the rest is owed, and paid with the settlement", async () => {
@@ -1145,7 +1426,10 @@ test("in a cart, delivered cards take the advance first and cards still on their
   }))
   assert.deepEqual(steps, ["settled", "failed", "settled"])
   assert.deepEqual(w.advances(), [25 * USDC])
-  assert.deepEqual(w.settledEvents().map((e) => [e.from_advance, e.refund_pending]), [[10_000_000n, 5_000_000n], [10_000_000n, 0n]])
+  assert.deepEqual(w.settledEvents().map((e) => [e.from_advance, e.refund_pending]), [
+    [10_000_000n, 5_000_000n],
+    [10_000_000n, 0n]
+  ])
   assert.equal(w.calls.filter((c) => c === "pay_refund").length, 1, "paid in the first settlement")
   assert.equal(balanceOf(w), 480 * USDC, "the failed card's $10 is all back")
   assert.deepEqual([w.float(), w.config().advanced, w.config().refunds_pending], [15_000_000n, 0n, 0n])
@@ -1182,7 +1466,10 @@ test("a refund the Pay Wallet can't pay yet waits onchain and the customer sees 
   assert.equal(r.account, undefined, "the Checkout account closed once nothing was owed")
   assert.equal(balanceOf(w), 500 * USDC)
   assert.deepEqual([w.float(), w.config().refunds_pending], [0n, 0n])
-  assert.match(w.alerts.join("\n"), /\$7\.00 of a failed card's refund had been advanced, and the Pay Wallet can't pay it yet/)
+  assert.match(
+    w.alerts.join("\n"),
+    /\$7\.00 of a failed card's refund had been advanced, and the Pay Wallet can't pay it yet/
+  )
   assert.match(w.alerts.join("\n"), /its pending refund of \$7\.00 is paid: \w+/)
   assert.match(w.notices.join("\n"), /The \$7\.00 still owed for your Card 10 is back in your Luckout balance/)
 })
@@ -1197,17 +1484,24 @@ test("a refund paid outside the server is found on its Checkout account and reco
     const p = w.sw.program
     const from = w.sw.tokenAccount(w.sw.owner.publicKey, 7n * BigInt(USDC))
     const onchain = w.checkout(co.address!)!
-    const tx = w.sw.send([
-      p.instruction("pay_refund", {
-        payer: w.sw.owner.publicKey,
-        config: p.config,
-        customer: p.customer(w.alice.wallet.publicKey),
-        checkout: new PublicKey(co.address!),
-        from,
-        vault: p.vault,
-        checkout_payer: onchain.payer
-      }, { amount: 7n * BigInt(USDC) })
-    ], [w.sw.owner])
+    const tx = w.sw.send(
+      [
+        p.instruction(
+          "pay_refund",
+          {
+            payer: w.sw.owner.publicKey,
+            config: p.config,
+            customer: p.customer(w.alice.wallet.publicKey),
+            checkout: new PublicKey(co.address!),
+            from,
+            vault: p.vault,
+            checkout_payer: onchain.payer
+          },
+          { amount: 7n * BigInt(USDC) }
+        )
+      ],
+      [w.sw.owner]
+    )
     yield* promote
     return { tx, paid: yield* get(w.alice.id, placed.id) }
   }))
@@ -1229,9 +1523,22 @@ test("a stuck card reclaimed after its money was advanced owes that part from th
     const co = yield* checkoutOf(placed.id)
     w.sw.warp(24 * 3600)
     const p = w.sw.program
-    w.sw.send([
-      p.instruction("reclaim", { wallet: w.alice.wallet.publicKey, config: p.config, customer: p.customer(w.alice.wallet.publicKey), checkout: new PublicKey(co.address!), checkout_payer: w.sw.feePayer.publicKey }, { card: 0 })
-    ], [w.alice.wallet])
+    w.sw.send(
+      [
+        p.instruction(
+          "reclaim",
+          {
+            wallet: w.alice.wallet.publicKey,
+            config: p.config,
+            customer: p.customer(w.alice.wallet.publicKey),
+            checkout: new PublicKey(co.address!),
+            checkout_payer: w.sw.feePayer.publicKey
+          },
+          { card: 0 }
+        )
+      ],
+      [w.alice.wallet]
+    )
     yield* Purchases.use((s) => s.settleClosed)
     const reclaimed = yield* get(w.alice.id, placed.id)
     w.sw.give(w.sw.payWalletUsdc, 7n * BigInt(USDC))
@@ -1241,7 +1548,10 @@ test("a stuck card reclaimed after its money was advanced owes that part from th
   assert.equal(r.stuck, "stuck")
   assert.equal(r.reclaimed.status, "failed")
   assert.deepEqual(r.reclaimed.refund, { amount: 7 * USDC })
-  assert.match(r.reclaimed.error ?? "", /You reclaimed it after 24 hours\. \$5\.00 went back to your balance, and the other \$7\.00 is on its way/)
+  assert.match(
+    r.reclaimed.error ?? "",
+    /You reclaimed it after 24 hours\. \$5\.00 went back to your balance, and the other \$7\.00 is on its way/
+  )
   assert.ok(r.paid.refund?.paidTx)
   assert.equal(balanceOf(w), 500 * USDC)
 })
@@ -1317,7 +1627,13 @@ test("each step gets its own retries: a backoff earned earlier never delays the 
 
 test("a payment that fails moves nothing, its advance included: the charged checkout waits for the float, then a fresh invoice is paid once", async () => {
   // Another payment emptied the float between admission and this one, and the repay cap has no room to advance it.
-  const w = world({ real: true, guest: true, float: 10 * USDC, repayCap: 0, onOrder: (sw, n) => n === 1 && sw.give(sw.payWalletUsdc, -sw.tokens(sw.payWalletUsdc)) })
+  const w = world({
+    real: true,
+    guest: true,
+    float: 10 * USDC,
+    repayCap: 0,
+    onOrder: (sw, n) => n === 1 && sw.give(sw.payWalletUsdc, -sw.tokens(sw.payWalletUsdc))
+  })
   const r = await w.run(Effect.gen(function*() {
     yield* withEmail("alice@example.com", w.alice.id)
     const p = yield* w.buy()
@@ -1333,13 +1649,23 @@ test("a payment that fails moves nothing, its advance included: the charged chec
   assert.equal(r.charged, 490 * USDC, "charged once, at admission")
   assert.match(w.alerts.join(" "), /its payment to Bitrefill failed \(Today's repay cap has no room for this advance\)/)
   assert.equal(r.after, "settled")
-  assert.deepEqual(w.payees.map((x) => w.usdcOf(x)), [0n, 10_000_000n], "the first invoice was never paid; a fresh one was, once")
+  assert.deepEqual(
+    w.payees.map((x) => w.usdcOf(x)),
+    [0n, 10_000_000n],
+    "the first invoice was never paid; a fresh one was, once"
+  )
   assert.equal(w.calls.filter((c) => c === "admit").length, 1)
   assert.equal(balanceOf(w), 490 * USDC)
 })
 
 test("a charged checkout the float never covers in time is refunded in full", async () => {
-  const w = world({ real: true, guest: true, float: 10 * USDC, repayCap: 0, onOrder: (sw) => sw.give(sw.payWalletUsdc, -sw.tokens(sw.payWalletUsdc)) })
+  const w = world({
+    real: true,
+    guest: true,
+    float: 10 * USDC,
+    repayCap: 0,
+    onOrder: (sw) => sw.give(sw.payWalletUsdc, -sw.tokens(sw.payWalletUsdc))
+  })
   const r = await w.run(Effect.gen(function*() {
     yield* withEmail("alice@example.com", w.alice.id)
     const sql = yield* SqlClient.SqlClient
@@ -1383,7 +1709,11 @@ test("a purchase that waited for money is admitted at today's price", async () =
     return yield* settled(row!.id)
   }))
   assert.equal(step, "settled")
-  assert.equal(w.admitted()[0]!.reference_price, 10_000_000n, "admitted at the current price, within what they confirmed")
+  assert.equal(
+    w.admitted()[0]!.reference_price,
+    10_000_000n,
+    "admitted at the current price, within what they confirmed"
+  )
   assert.equal(balanceOf(w), 490 * USDC)
 })
 
@@ -1406,7 +1736,17 @@ test("the Lucky Amount the customer saw is the one bound; an impossible one is r
   const w = world({ mode: { lucky: 1 } })
   const create = (luckyAmount: number) =>
     Purchases.use((p) =>
-      p.create(w.alice.id, new NewPurchase({ voucherId: "test-card", value: "10", mode: { lucky: 1 }, maxPrice: 11_200_000, luckyAmount, idempotencyKey: crypto.randomUUID() }))
+      p.create(
+        w.alice.id,
+        new NewPurchase({
+          voucherId: "test-card",
+          value: "10",
+          mode: { lucky: 1 },
+          maxPrice: 11_200_000,
+          luckyAmount,
+          idempotencyKey: crypto.randomUUID()
+        })
+      )
     )
   const r = await w.run(Effect.gen(function*() {
     const p = yield* create(5_000_000)
@@ -1427,9 +1767,21 @@ test("a Lucky Buy is checked against what the program will debit before anything
   assert.deepEqual(poor.calls, [], "nothing signed")
   // A maximum under the Lucky price: the program would refuse it, after the operator paid to ask.
   const w = world({ mode: { lucky: 1 } })
-  const low = await w.run(Purchases.use((p) =>
-    p.create(w.alice.id, new NewPurchase({ voucherId: "test-card", value: "10", mode: { lucky: 1 }, maxPrice: 10_000_000, luckyAmount: 6_000_000, idempotencyKey: crypto.randomUUID() }))
-  ).pipe(Effect.flip))
+  const low = await w.run(
+    Purchases.use((p) =>
+      p.create(
+        w.alice.id,
+        new NewPurchase({
+          voucherId: "test-card",
+          value: "10",
+          mode: { lucky: 1 },
+          maxPrice: 10_000_000,
+          luckyAmount: 6_000_000,
+          idempotencyKey: crypto.randomUUID()
+        })
+      )
+    ).pipe(Effect.flip)
+  )
   assert.match(low.message, /Price changed/)
   assert.deepEqual(w.calls, [], "nothing signed")
   // The quote the customer saw, as the program gives it now, goes through.
@@ -1453,10 +1805,19 @@ test("a Lucky cart confirmed under a smaller reserve is admitted as confirmed; a
   w.owner("set_cashback_cap", { fixed: 50_000_000n, reserve_bps: 5_000 })
   w.withdrawReserve(w.config().free_reserve - 12_000_000n)
   const card = (luckyAmount: number) =>
-    new NewPurchase({ voucherId: "test-card", value: "10", mode: { lucky: 1 }, luckyAmount, maxPrice: 10_000_000 + luckyAmount / 5, idempotencyKey: crypto.randomUUID() })
+    new NewPurchase({
+      voucherId: "test-card",
+      value: "10",
+      mode: { lucky: 1 },
+      luckyAmount,
+      maxPrice: 10_000_000 + luckyAmount / 5,
+      idempotencyKey: crypto.randomUUID()
+    })
   const r = await w.run(Effect.gen(function*() {
     // $5 for the second card is more than the first leaves it: the program would refuse it.
-    const stale = yield* Purchases.use((p) => p.createCart(w.alice.id, [card(4_000_000), card(5_000_000)])).pipe(Effect.flip)
+    const stale = yield* Purchases.use((p) => p.createCart(w.alice.id, [card(4_000_000), card(5_000_000)])).pipe(
+      Effect.flip
+    )
     const signed = [...w.calls]
     const placed = yield* Purchases.use((p) => p.createCart(w.alice.id, [card(4_000_000), card(3_000_000)]))
     return { stale, signed, steps: yield* Effect.forEach(placed, (p) => settled(p.id)) }
@@ -1464,7 +1825,10 @@ test("a Lucky cart confirmed under a smaller reserve is admitted as confirmed; a
   assert.match(r.stale.message, /^Card 10: That quote is out of date/)
   assert.deepEqual(r.signed, [], "nothing signed for the stale cart")
   assert.deepEqual(r.steps, ["settled", "settled"])
-  assert.deepEqual(w.admitted().map((a) => [a.lucky_amount, a.max_price]), [[4_000_000n, 10_800_000n], [3_000_000n, 10_600_000n]])
+  assert.deepEqual(w.admitted().map((a) => [a.lucky_amount, a.max_price]), [
+    [4_000_000n, 10_800_000n],
+    [3_000_000n, 10_600_000n]
+  ])
 })
 
 // $1.25 cards on Classic play their whole price: one alone plays less than the $2.50 Lucky Checkout the program starts
@@ -1473,9 +1837,12 @@ const SMALL = 1_250_000
 const atNormal = { mode: "normal", referencePrice: SMALL, luckyAmount: 0, maxPrice: SMALL, belowMin: true }
 const plays = { mode: { lucky: 1 }, referencePrice: SMALL, luckyAmount: SMALL, maxPrice: 1_500_000 }
 const quoteOf = (n: number) =>
-  Purchases.use((s) => s.quoteCart(Array.from({ length: n }, () => ({ voucherId: "test-card", value: "10", mode: { lucky: 1 } }))))
+  Purchases.use((s) =>
+    s.quoteCart(Array.from({ length: n }, () => ({ voucherId: "test-card", value: "10", mode: { lucky: 1 } })))
+  )
     .pipe(Effect.map((qs) => qs.map((q) => ({ ...q }))))
-const setMin = (w: World, amount: number) => Effect.sync(() => w.owner("set_min_lucky_checkout", { amount: BigInt(amount) }))
+const setMin = (w: World, amount: number) =>
+  Effect.sync(() => w.owner("set_min_lucky_checkout", { amount: BigInt(amount) }))
 
 test("Lucky cards playing less than the smallest Lucky Checkout together are quoted and bought at the normal price; at or over it they play", async () => {
   const w = world({ mode: { lucky: 1 }, price: SMALL })
@@ -1489,12 +1856,27 @@ test("Lucky cards playing less than the smallest Lucky Checkout together are quo
     const alone = yield* w.buy()
     const two = yield* w.cart(keys(2))
     // Classic as their Default Mode, with no mode sent: still Normal, never left to the program to refuse.
-    w.sw.send([
-      p.instruction("set_default_mode", { wallet: w.alice.wallet.publicKey, config: p.config, customer: p.customer(w.alice.wallet.publicKey) }, {
-        mode: { kind: "Lucky", fields: [1] }
-      })
-    ], [w.alice.wallet])
-    const byDefault = yield* Purchases.use((s) => s.create(w.alice.id, new NewPurchase({ voucherId: "test-card", value: "10", maxPrice: 1_500_000, idempotencyKey: crypto.randomUUID() })))
+    w.sw.send(
+      [
+        p.instruction(
+          "set_default_mode",
+          { wallet: w.alice.wallet.publicKey, config: p.config, customer: p.customer(w.alice.wallet.publicKey) },
+          { mode: { kind: "Lucky", fields: [1] } }
+        )
+      ],
+      [w.alice.wallet]
+    )
+    const byDefault = yield* Purchases.use((s) =>
+      s.create(
+        w.alice.id,
+        new NewPurchase({
+          voucherId: "test-card",
+          value: "10",
+          maxPrice: 1_500_000,
+          idempotencyKey: crypto.randomUUID()
+        })
+      )
+    )
     return { one, carts, alone, two, byDefault }
   }))
   assert.deepEqual(r.one, atNormal, "one card alone: the normal price, and says why")
@@ -1505,7 +1887,12 @@ test("Lucky cards playing less than the smallest Lucky Checkout together are quo
     ["delivered", { lucky: 1 }],
     ["delivered", "normal"]
   ])
-  assert.deepEqual(w.admitted().map((a) => [a.mode.kind, a.max_price]), [["Normal", 1_250_000n], ["Lucky", 1_500_000n], ["Lucky", 1_500_000n], ["Normal", 1_250_000n]])
+  assert.deepEqual(w.admitted().map((a) => [a.mode.kind, a.max_price]), [
+    ["Normal", 1_250_000n],
+    ["Lucky", 1_500_000n],
+    ["Lucky", 1_500_000n],
+    ["Normal", 1_250_000n]
+  ])
 })
 
 test("the smallest Lucky Checkout is read from Config: the owner's change applies to the next quote and purchase", async () => {
@@ -1531,7 +1918,9 @@ test("a card whose price rose since it was confirmed is refused before anything 
   const w = world({ price: 10 * USDC })
   const lucky = { lucky: 1 }
   const buy = (cards: ReadonlyArray<{ mode: Mode; maxPrice: number; luckyAmount?: number }>) => {
-    const items = cards.map((c) => new NewPurchase({ voucherId: "test-card", value: "10", ...c, idempotencyKey: crypto.randomUUID() }))
+    const items = cards.map((c) =>
+      new NewPurchase({ voucherId: "test-card", value: "10", ...c, idempotencyKey: crypto.randomUUID() })
+    )
     return items.length === 1
       ? Effect.map(Purchases.use((p) => p.create(w.alice.id, items[0]!)), (p) => [p])
       : Purchases.use((p) => p.createCart(w.alice.id, items))
@@ -1546,14 +1935,30 @@ test("a card whose price rose since it was confirmed is refused before anything 
   const luckyGrown = { mode: lucky, luckyAmount: 5_000_000, maxPrice: 11_000_000 }
   const r = await w.run(Effect.gen(function*() {
     const refused: Array<string> = []
-    for (const cards of [[normalUp], [luckyUp], [normalDown, luckyUp], [luckyDown, normalUp]]) refused.push((yield* Effect.flip(buy(cards))).message)
+    for (const cards of [[normalUp], [luckyUp], [normalDown, luckyUp], [luckyDown, normalUp]]) {
+      refused.push((yield* Effect.flip(buy(cards))).message)
+    }
     const signed = [...w.calls]
-    const bought = [...(yield* buy([normalDown])), ...(yield* buy([luckyDown])), ...(yield* buy([normalDown, luckyDown])), ...(yield* buy([luckyGrown]))]
+    const bought = [
+      ...(yield* buy([normalDown])),
+      ...(yield* buy([luckyDown])),
+      ...(yield* buy([normalDown, luckyDown])),
+      ...(yield* buy([luckyGrown]))
+    ]
     return { refused, signed, bought: yield* Effect.forEach(bought, (p) => settled(p.id)) }
   }))
-  assert.deepEqual(r.refused.map((m) => /Price changed since you confirmed; please confirm again/.test(m)), [true, true, true, true])
+  assert.deepEqual(r.refused.map((m) => /Price changed since you confirmed; please confirm again/.test(m)), [
+    true,
+    true,
+    true,
+    true
+  ])
   assert.deepEqual(r.signed, [], "nothing signed, so none of it counts as a refusal against the customer")
-  assert.deepEqual(r.bought, ["settled", "settled", "settled", "settled", "settled"], "four refusals later the customer still buys")
+  assert.deepEqual(
+    r.bought,
+    ["settled", "settled", "settled", "settled", "settled"],
+    "four refusals later the customer still buys"
+  )
   assert.deepEqual(w.admitted().map((a) => [a.reference_price, a.lucky_amount]), [
     [10_000_000n, 0n],
     [10_000_000n, 10_000_000n],
@@ -1631,14 +2036,21 @@ const connectAs = (who: string) =>
   Connect.use((c) =>
     Effect.gen(function*() {
       const state = new URL(yield* c.url(who)).searchParams.get("state")!
-      const back = new URL(yield* c.callback(new URLSearchParams({ code: "the-code", state, iss: "https://api.bitrefill.com/oauth/mcp" }))).searchParams
+      const back = new URL(
+        yield* c.callback(
+          new URLSearchParams({ code: "the-code", state, iss: "https://api.bitrefill.com/oauth/mcp" })
+        )
+      ).searchParams
       yield* c.finish(who, back.get("code")!, back.get("state")!)
       return back.get("bitrefill")
     })
   )
 const buyerOf = (id: string) =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql<{ buyer: string | null; email_key: string | null }>`SELECT buyer, email_key FROM purchases WHERE id = ${id}`).pipe(Effect.map((r) => r[0]!))
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) =>
+      sql<{ buyer: string | null; email_key: string | null }>`SELECT buyer, email_key FROM purchases WHERE id = ${id}`
+  ).pipe(Effect.map((r) => r[0]!))
 
 test("a connected customer's card is ordered on their own Bitrefill account, with no email and none of the guest limits", async () => {
   const w = world({ real: true, guest: true })
@@ -1654,7 +2066,11 @@ test("a connected customer's card is ordered on their own Bitrefill account, wit
   assert.equal(r.connected, "finish")
   assert.deepEqual({ needed: r.seen.needed, bitrefill: r.seen.bitrefill }, { needed: false, bitrefill: true })
   assert.equal(r.p.status, "delivered")
-  assert.deepEqual(w.calls, ["admit", "order:token:access-1", "pay", "delivery:secret-token", "settle"], "their token and no email; delivery still reads the invoice by its access token")
+  assert.deepEqual(
+    w.calls,
+    ["admit", "order:token:access-1", "pay", "delivery:secret-token", "settle"],
+    "their token and no email; delivery still reads the invoice by its access token"
+  )
   assert.deepEqual(r.row, { buyer: "account", email_key: null }, "not counted against the email's guest limits")
   assert.equal(w.usdcOf(w.payees[0]!), 10_000_000n, "paid once from the Pay Wallet, as any card")
 })
@@ -1694,7 +2110,11 @@ test("a lapsed Bitrefill login falls back to a guest order with the Checkout Ema
   assert.deepEqual(w.calls, ["admit", "order:alice@example.com", "pay", "delivery:secret-token", "settle"])
   assert.equal(r.row.buyer, "guest")
   assert.ok(r.row.email_key, "counted against the email's guest limits")
-  assert.deepEqual({ needed: r.seen.needed, bitrefill: r.seen.bitrefill }, { needed: true, bitrefill: false }, "the lapsed login is forgotten")
+  assert.deepEqual(
+    { needed: r.seen.needed, bitrefill: r.seen.bitrefill },
+    { needed: true, bitrefill: false },
+    "the lapsed login is forgotten"
+  )
 
   const lapsing = fakeBitrefillOAuth(60)
   const bare = world({ real: true, guest: true, oauth: lapsing })
@@ -1704,7 +2124,10 @@ test("a lapsed Bitrefill login falls back to a guest order with the Checkout Ema
     return yield* bare.buy()
   }))
   assert.equal(p.status, "failed")
-  assert.match(p.error ?? "", /Your Bitrefill login expired\. Connect again or add an email in Settings\. The full amount went back/)
+  assert.match(
+    p.error ?? "",
+    /Your Bitrefill login expired\. Connect again or add an email in Settings\. The full amount went back/
+  )
   assert.deepEqual(bare.calls, ["admit", "settle"], "nothing ordered or paid")
   assert.equal(balanceOf(bare), 500 * USDC)
 })
@@ -1712,7 +2135,9 @@ test("a lapsed Bitrefill login falls back to a guest order with the Checkout Ema
 test("two purchases at once renew a login only once, and are admitted one after the other under their own Checkout numbers", async () => {
   const oauth = fakeBitrefillOAuth(60)
   const w = world({ real: true, guest: true, oauth })
-  const ps = await w.run(Effect.andThen(connectAs(w.alice.id), Effect.all([w.buy(), w.buy()], { concurrency: "unbounded" })))
+  const ps = await w.run(
+    Effect.andThen(connectAs(w.alice.id), Effect.all([w.buy(), w.buy()], { concurrency: "unbounded" }))
+  )
   assert.deepEqual(ps.map((p) => p.status), ["delivered", "delivered"])
   assert.equal(oauth.grants("refresh_token").length, 1)
   assert.deepEqual(w.calls.filter((c) => c.startsWith("order:")), ["order:token:access-2", "order:token:access-2"])
@@ -1726,7 +2151,12 @@ test("a login Bitrefill stops taking (401) is renewed once and the card ordered 
   assert.equal(p.status, "delivered")
   assert.deepEqual(w.calls.filter((c) => c.startsWith("order:")), ["order:token:access-1", "order:token:access-2"])
 
-  const limited = world({ real: true, guest: true, orders: ["Refused"], refusal: "Purchase limit reached (INVALID_INPUT)" })
+  const limited = world({
+    real: true,
+    guest: true,
+    orders: ["Refused"],
+    refusal: "Purchase limit reached (INVALID_INPUT)"
+  })
   const refused = await limited.run(Effect.andThen(connectAs(limited.alice.id), limited.buy()))
   assert.equal(refused.status, "failed")
   assert.match(refused.error ?? "", /^Your Bitrefill account's limit was reached/)
@@ -1779,11 +2209,23 @@ test("a payment is never saved over one another run already saved: the saved one
     const other = otherPayment(w, w.payees[0]!, 10_000_000n)
     yield* sql`UPDATE checkouts SET pay_tx = ${JSON.stringify(other)}::jsonb`
     const p = yield* Fiber.join(buying)
-    const during = { status: p.status, sent: w.calls.includes("pay"), saved: (yield* checkoutOf(p.id)).pay_tx?.signature === other.signature }
+    const during = {
+      status: p.status,
+      sent: w.calls.includes("pay"),
+      saved: (yield* checkoutOf(p.id)).pay_tx?.signature === other.signature
+    }
     yield* reconcilePass
-    return { during, after: yield* settled(p.id), saved: (yield* checkoutOf(p.id)).pay_tx?.signature === other.signature }
+    return {
+      during,
+      after: yield* settled(p.id),
+      saved: (yield* checkoutOf(p.id)).pay_tx?.signature === other.signature
+    }
   }))
-  assert.deepEqual(r.during, { status: "pending", sent: false, saved: true }, "its own payment was neither saved nor sent")
+  assert.deepEqual(
+    r.during,
+    { status: "pending", sent: false, saved: true },
+    "its own payment was neither saved nor sent"
+  )
   assert.equal(r.after, "settled")
   assert.ok(r.saved)
   assert.equal(w.calls.filter((c) => c === "pay").length, 1, "the saved payment was sent, once")
@@ -1801,11 +2243,20 @@ test("a payment signed after its invoice neared expiry is neither saved nor sent
     // The invoice passes 50 minutes while the payment is still being signed.
     yield* sql`UPDATE checkouts SET invoice_at = now() - interval '51 minutes'`
     const p = yield* Fiber.join(buying)
-    const during = { status: p.status, sent: w.calls.includes("pay"), step: (yield* rowOf(p.id)).step, saved: (yield* checkoutOf(p.id)).pay_tx !== null }
+    const during = {
+      status: p.status,
+      sent: w.calls.includes("pay"),
+      step: (yield* rowOf(p.id)).step,
+      saved: (yield* checkoutOf(p.id)).pay_tx !== null
+    }
     yield* reconcilePass
     return { during, after: yield* settled(p.id) }
   }))
-  assert.deepEqual(r.during, { status: "pending", sent: false, step: "pay", saved: false }, "the late payment was neither saved nor sent")
+  assert.deepEqual(
+    r.during,
+    { status: "pending", sent: false, step: "pay", saved: false },
+    "the late payment was neither saved nor sent"
+  )
   assert.equal(r.after, "settled")
   assert.deepEqual(w.payees.map((x) => w.usdcOf(x)), [0n, 10_000_000n], "a fresh invoice was asked for, and paid once")
 })
@@ -1839,7 +2290,11 @@ test("a saved payment that never landed is signed again while its invoice is fre
     return yield* settled(p.id)
   }))
   assert.equal(after, "settled")
-  assert.deepEqual(late.payees.map((x) => late.usdcOf(x)), [0n, 10_000_000n], "the old invoice is let go; a fresh one is paid once")
+  assert.deepEqual(
+    late.payees.map((x) => late.usdcOf(x)),
+    [0n, 10_000_000n],
+    "the old invoice is let go; a fresh one is paid once"
+  )
 })
 
 test("a charged purchase that can't be paid for in time is refunded in full, with no new invoice", async () => {
@@ -1869,7 +2324,9 @@ test("after three admissions the program refused, the account waits before the o
   const e = await w.run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const refused = JSON.stringify({ signature: "refused", bytes: "", lastValidBlockHeight: 0 })
-    for (let i = 0; i < 3; i++) yield* sql`INSERT INTO checkouts (account_id, step, admit_tx) VALUES (${w.alice.id}, 'rejected', ${refused}::jsonb)`
+    for (let i = 0; i < 3; i++) {
+      yield* sql`INSERT INTO checkouts (account_id, step, admit_tx) VALUES (${w.alice.id}, 'rejected', ${refused}::jsonb)`
+    }
     return yield* w.buy().pipe(Effect.flip)
   }))
   assert.match(e.message, /just refused/)
@@ -1950,7 +2407,13 @@ test("the purchase list pages newest first, every purchase exactly once, and onl
         VALUES ((SELECT id FROM co), ${who}, ${crypto.randomUUID()}, 'amazon-us', 'Card', '10', '"normal"', 10000000, 10000000, 'failed',
                 date_trunc('minute', now()) - make_interval(mins => ${minutesAgo}))
         RETURNING id`.pipe(Effect.map((r) => r[0]!.id))
-    const mine = [yield* add("alice.test", 1), yield* add("alice.test", 2), yield* add("alice.test", 2), yield* add("alice.test", 3), yield* add("alice.test", 4)]
+    const mine = [
+      yield* add("alice.test", 1),
+      yield* add("alice.test", 2),
+      yield* add("alice.test", 2),
+      yield* add("alice.test", 3),
+      yield* add("alice.test", 4)
+    ]
     const bobs = yield* add("bob.test", 0)
     const p = yield* Purchases
     const seen: Array<string> = []
@@ -1979,16 +2442,39 @@ test("the Activity lists charged cards, cashback, deposits and withdrawals newes
   const w = world()
   const r = await w.run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
-    const card = (who: string, step: string, minutesAgo: number, extra: { charged?: boolean; cashback?: number; changedAgo?: number } = {}) =>
+    const card = (
+      who: string,
+      step: string,
+      minutesAgo: number,
+      extra: { charged?: boolean; cashback?: number; changedAgo?: number } = {}
+    ) =>
       sql<{ id: string }>`
         WITH co AS (INSERT INTO checkouts (account_id, step) VALUES ('test', 'done') RETURNING id) INSERT INTO purchases (checkout_id, account_id, idempotency_key, voucher_id, voucher_name, package_value, requested_mode, reference_price, max_debit, step, contract_purchase_id, draw, created_at, updated_at)
-        VALUES ((SELECT id FROM co), ${who}, ${crypto.randomUUID()}, 'amazon-us', 'Card', '10', '"normal"', 10000000, 10000000, ${step}, ${extra.charged === false ? null : 0},
-                ${extra.cashback === undefined ? null : JSON.stringify({ game_version: 1, final_price: 10000000 - extra.cashback, cashback: extra.cashback })}::jsonb,
-                date_trunc('minute', now()) - make_interval(mins => ${minutesAgo}), date_trunc('minute', now()) - make_interval(mins => ${extra.changedAgo ?? minutesAgo}))
+        VALUES ((SELECT id FROM co), ${who}, ${crypto.randomUUID()}, 'amazon-us', 'Card', '10', '"normal"', 10000000, 10000000, ${step}, ${
+          extra.charged === false ? null : 0
+        },
+                ${
+                  extra.cashback === undefined
+                    ? null
+                    : JSON.stringify({
+                      game_version: 1,
+                      final_price: 10000000 - extra.cashback,
+                      cashback: extra.cashback
+                    })
+                }::jsonb,
+                date_trunc('minute', now()) - make_interval(mins => ${minutesAgo}), date_trunc('minute', now()) - make_interval(mins => ${
+                  extra.changedAgo ?? minutesAgo
+                }))
         RETURNING id`.pipe(Effect.map((r) => r[0]!.id))
-    const move = (who: string, kind: string, minutesAgo: number, amount: number) =>
-      sql`INSERT INTO balance_moves (signature, account_id, kind, amount, fee, to_address, at)
-          VALUES (${crypto.randomUUID()}, ${who}, ${kind}, ${amount}, ${kind === "withdrawal" ? 230000 : 0}, ${kind === "withdrawal" ? "friend" : null},
+    const move = (
+      who: string,
+      kind: string,
+      minutesAgo: number,
+      amount: number
+    ) => sql`INSERT INTO balance_moves (signature, account_id, kind, amount, fee, to_address, at)
+          VALUES (${crypto.randomUUID()}, ${who}, ${kind}, ${amount}, ${kind === "withdrawal" ? 230000 : 0}, ${
+            kind === "withdrawal" ? "friend" : null
+          },
                   date_trunc('minute', now()) - make_interval(mins => ${minutesAgo}))`
     yield* move("alice.test", "deposit", 10, 25_000_000)
     const lucky = yield* card("alice.test", "settled", 8, { cashback: 2_000_000, changedAgo: 7 })
@@ -2075,13 +2561,21 @@ test("a customer marks their own delivered card used, again changes nothing, and
   assert.ok(r.used.usedAt && Date.parse(r.used.usedAt) > 0)
   assert.equal(r.again.usedAt, r.used.usedAt, "marking it again keeps when it was first marked")
   assert.equal(r.got.usedAt, r.used.usedAt)
-  assert.deepEqual(r.listed.map((x) => [x.id, x.usedAt]), [[r.other.id, undefined], [r.card.id, r.used.usedAt]], "only that card, in the list too")
+  assert.deepEqual(
+    r.listed.map((x) => [x.id, x.usedAt]),
+    [[r.other.id, undefined], [r.card.id, r.used.usedAt]],
+    "only that card, in the list too"
+  )
   assert.equal(r.cleared.usedAt, undefined)
   assert.equal(r.clearedAgain.usedAt, undefined)
   assert.ok(r.after.every((x) => x.usedAt === undefined))
   assert.equal(r.cleared.status, "delivered", "only a note: the card is as it was")
   assert.equal(r.cleared.redemption?.code, "ABC-123")
-  assert.deepEqual(w.calls, ["admit", "order", "settle", "admit", "order", "settle"], "nothing is sent to the chain or Bitrefill")
+  assert.deepEqual(
+    w.calls,
+    ["admit", "order", "settle", "admit", "order", "settle"],
+    "nothing is sent to the chain or Bitrefill"
+  )
 })
 
 test("only the customer's own card, and only once delivered, can be marked used", async () => {
@@ -2100,13 +2594,29 @@ test("only the customer's own card, and only once delivered, can be marked used"
     const delivered = yield* w.buy(undefined, w.bob.id)
     const notYours = yield* p.setUsed(me, delivered.id, true).pipe(Effect.flip)
     const unknown = yield* p.setUsed(me, crypto.randomUUID(), true).pipe(Effect.flip)
+    // Whoever asks (the HTTP API, the Agent), an id that isn't a UUID is just as unknown.
+    const notAnId = yield* Effect.all([
+      Effect.flip(p.get(me, "p1")),
+      Effect.flip(p.cancel(me, "p1")),
+      Effect.flip(p.setUsed(me, "p1", true))
+    ])
     const sql = yield* SqlClient.SqlClient
     const marked = yield* sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE used_at IS NOT NULL`
-    return { delivered, notYours, notDelivered, unknown, notBought, marked: marked[0]!.n, bobs: yield* p.get(w.bob.id, delivered.id) }
+    return {
+      delivered,
+      notYours,
+      notDelivered,
+      unknown,
+      notAnId,
+      notBought,
+      marked: marked[0]!.n,
+      bobs: yield* p.get(w.bob.id, delivered.id)
+    }
   }))
   assert.equal(r.delivered.status, "delivered")
   assert.equal(r.notYours._tag, "NotFound", "someone else's card is no different from one that doesn't exist")
   assert.equal(r.unknown._tag, "NotFound")
+  assert.deepEqual(r.notAnId.map((e) => e._tag), ["NotFound", "NotFound", "NotFound"])
   assert.match(r.notDelivered.message, /Only a delivered card/)
   assert.match(r.notBought.message, /Only a delivered card/)
   assert.equal(r.marked, 0, "nothing was marked")
@@ -2142,7 +2652,11 @@ test("a cart buys every card as its own purchase, admitted together in one Check
   assert.deepEqual(r.placed.map((p) => p.contractPurchaseId), [0, 1, 2], "each its own card in the Checkout")
   assert.deepEqual(w.calls, ["admit", "order", "settle"])
   assert.equal(w.admitted().length, 3)
-  assert.deepEqual(r.again.map((p) => p.id), r.placed.map((p) => p.id), "a retry with the same keys returns the same purchases, in order")
+  assert.deepEqual(
+    r.again.map((p) => p.id),
+    r.placed.map((p) => p.id),
+    "a retry with the same keys returns the same purchases, in order"
+  )
   assert.deepEqual(w.calls, ["admit", "order", "settle"], "and buys nothing again")
 })
 
@@ -2161,7 +2675,9 @@ test("a cart is checked as a whole before anything is signed: all its cards or n
   const twice = await dup.run(dup.cart([k, k]).pipe(Effect.flip))
   assert.match(twice.message, /its own key/)
   for (const x of [poor, capped, perCard, dup]) assert.deepEqual(x.calls, [], "nothing signed")
-  const rows = await poor.run(Effect.flatMap(SqlClient.SqlClient, (sql) => sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases`))
+  const rows = await poor.run(
+    Effect.flatMap(SqlClient.SqlClient, (sql) => sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases`)
+  )
   assert.equal(rows[0]!.n, 0, "nothing recorded")
 })
 
@@ -2199,15 +2715,26 @@ test("each card of a cart gets its own code, and a card Bitrefill fails is refun
     return yield* Effect.forEach(placed, (p) => get(w.alice.id, p.id))
   }))
   assert.deepEqual(r.map((p) => p.status), ["delivered", "failed", "delivered"])
-  assert.deepEqual(r.map((p) => p.redemption?.code), ["ABC-123", undefined, "ABC-125"], "each card its own order's code")
+  assert.deepEqual(
+    r.map((p) => p.redemption?.code),
+    ["ABC-123", undefined, "ABC-125"],
+    "each card its own order's code"
+  )
   assert.deepEqual(w.settles(), [{ delivered: [0, 2], failed: [1] }])
   assert.equal(balanceOf(w), 480 * USDC, "the failed card's money is back")
-  assert.ok(w.alerts.some((a) => /didn't deliver purchase .* on paid invoice/.test(a)), "we paid for it: ask Bitrefill for the money back")
+  assert.ok(
+    w.alerts.some((a) => /didn't deliver purchase .* on paid invoice/.test(a)),
+    "we paid for it: ask Bitrefill for the money back"
+  )
 })
 
 test("a card still on its way doesn't hold the others: they're settled now, it is later", async () => {
   // Still pending when it's asked about again: the run pauses there, the others settled.
-  const w = world({ real: true, guest: true, deliveries: [["Delivered", "Pending", "Delivered"], ["Delivered", "Pending", "Delivered"]] })
+  const w = world({
+    real: true,
+    guest: true,
+    deliveries: [["Delivered", "Pending", "Delivered"], ["Delivered", "Pending", "Delivered"]]
+  })
   const r = await w.run(Effect.gen(function*() {
     yield* withEmail("alice@example.com", w.alice.id)
     const placed = yield* w.cart(keys(3))
@@ -2232,7 +2759,11 @@ test("identical cards delivered in different rounds each get their own order's c
     return { first, cards: yield* Effect.forEach(placed, (p) => get(w.alice.id, p.id)) }
   }))
   assert.deepEqual(r.first, ["settled", "delivery"], "the second copy is still on its way after the first round")
-  assert.deepEqual(r.cards.map((p) => p.redemption?.code), ["ABC-123", "ABC-124"], "the second copy gets the second order's code, never the first's again")
+  assert.deepEqual(
+    r.cards.map((p) => p.redemption?.code),
+    ["ABC-123", "ABC-124"],
+    "the second copy gets the second order's code, never the first's again"
+  )
   assert.deepEqual(w.settles(), [{ delivered: [0], failed: [] }, { delivered: [1], failed: [] }])
 })
 
@@ -2242,7 +2773,9 @@ test("two carts at once can't both pass an email's guest limits or an account's 
   const g = await guest.run(Effect.gen(function*() {
     yield* withEmail("shared@example.com", guest.bob.id)
     yield* withEmail("shared@example.com", guest.alice.id)
-    return yield* Effect.all([Effect.exit(guest.cart(keys(10))), Effect.exit(guest.cart(keys(10), guest.bob.id))], { concurrency: "unbounded" })
+    return yield* Effect.all([Effect.exit(guest.cart(keys(10))), Effect.exit(guest.cart(keys(10), guest.bob.id))], {
+      concurrency: "unbounded"
+    })
   }))
   assert.equal(g.filter(Exit.isSuccess).length, 1, "only one cart goes through")
   assert.match(JSON.stringify(g.find(Exit.isFailure)), /15 cards a day per email/)
@@ -2250,7 +2783,9 @@ test("two carts at once can't both pass an email's guest limits or an account's 
 
   // One account, two carts of 10 at once: 20 unfinished cards, more than a full cart.
   const one = world({ deliveryDelay: 300 })
-  const o = await one.run(Effect.all([Effect.exit(one.cart(keys(10))), Effect.exit(one.cart(keys(10)))], { concurrency: "unbounded" }))
+  const o = await one.run(
+    Effect.all([Effect.exit(one.cart(keys(10))), Effect.exit(one.cart(keys(10)))], { concurrency: "unbounded" })
+  )
   assert.equal(o.filter(Exit.isSuccess).length, 1)
   assert.match(JSON.stringify(o.find(Exit.isFailure)), /still in progress/)
 })
@@ -2284,7 +2819,10 @@ test("a notice Telegram didn't take is sent again on the next pass, and only onc
     yield* withEmail("alice@example.com", w.alice.id)
     yield* w.buy()
     const sql = yield* SqlClient.SqlClient
-    yield* until(Effect.map(sql<{ retell: boolean }>`SELECT retell FROM checkouts`, ([c]) => c!.retell), "Telegram didn't take it")
+    yield* until(
+      Effect.map(sql<{ retell: boolean }>`SELECT retell FROM checkouts`, ([c]) => c!.retell),
+      "Telegram didn't take it"
+    )
     yield* reconcilePass
     yield* reconcilePass
   }))
@@ -2306,7 +2844,11 @@ test("a checkout is ordered with the Checkout Email it was placed under, even if
   }))
   assert.equal(r.first, "waiting")
   assert.equal(r.after, "settled")
-  assert.deepEqual(w.calls.filter((c) => c.startsWith("order:")), ["order:alice@example.com"], "the email the customer confirmed")
+  assert.deepEqual(
+    w.calls.filter((c) => c.startsWith("order:")),
+    ["order:alice@example.com"],
+    "the email the customer confirmed"
+  )
   assert.ok(r.stored && !r.stored.includes("alice"), "kept on the checkout, sealed")
 })
 
@@ -2335,10 +2877,19 @@ test("a checkout that gave up at settle goes back on Retry now, each card to whe
     const at = yield* retryPurchase(placed[1]!.id)
     yield* reconcilePass
     const after = yield* Effect.forEach(placed, (p) => settled(p.id))
-    return { stuck, checkout: checkout!.step, at, after, cards: yield* Effect.forEach(placed, (p) => get(w.alice.id, p.id)) }
+    return {
+      stuck,
+      checkout: checkout!.step,
+      at,
+      after,
+      cards: yield* Effect.forEach(placed, (p) => get(w.alice.id, p.id))
+    }
   }))
   assert.equal(r.checkout, "stuck")
-  assert.deepEqual(r.stuck.map((c) => [c.step, GAVE_UP_AT.exec(c.error)?.[1]]), [["stuck", "confirm"], ["stuck", "fail"]], "each card says where it gave up")
+  assert.deepEqual(r.stuck.map((c) => [c.step, GAVE_UP_AT.exec(c.error)?.[1]]), [
+    ["stuck", "confirm"],
+    ["stuck", "fail"]
+  ], "each card says where it gave up")
   assert.equal(r.at, "fail")
   assert.deepEqual(r.after, ["settled", "failed"])
   assert.equal(r.cards[0]!.redemption?.code, "ABC-123", "the code it already had")
@@ -2357,7 +2908,12 @@ test("a checkout that gave up at delivery goes back to asking Bitrefill; at admi
     yield* reconcilePass
     const stuck = (yield* rowOf(p.id)).step
     const at = yield* retryPurchase(p.id)
-    return { stuck, at, row: yield* rowOf(p.id), checkout: (yield* sql<{ step: string; error: string | null }>`SELECT step, error FROM checkouts`)[0]! }
+    return {
+      stuck,
+      at,
+      row: yield* rowOf(p.id),
+      checkout: (yield* sql<{ step: string; error: string | null }>`SELECT step, error FROM checkouts`)[0]!
+    }
   }))
   assert.equal(d.stuck, "stuck")
   assert.equal(d.at, "delivery")
@@ -2384,7 +2940,12 @@ test("a checkout that gave up at delivery goes back to asking Bitrefill; at admi
           const stuck = (yield* rowOf(p.id)).step
           const at = yield* retryPurchase(p.id)
           yield* reconcilePass
-          return { stuck, at, after: yield* settled(p.id), resumed: (yield* checkoutOf(p.id))[column]!.signature === saved.signature }
+          return {
+            stuck,
+            at,
+            after: yield* settled(p.id),
+            resumed: (yield* checkoutOf(p.id))[column]!.signature === saved.signature
+          }
         }))
       )
       return { ...r, w }
@@ -2423,7 +2984,11 @@ test("a copy keeps its own order and the other copy gets the other, even once Bi
     yield* reconcilePass
     return { first, cards: yield* Effect.forEach(placed, (p) => get(w.alice.id, p.id)) }
   }))
-  assert.deepEqual(r.first, ["settled", "delivery"], "the second copy still on its way, never given the first copy's order")
+  assert.deepEqual(
+    r.first,
+    ["settled", "delivery"],
+    "the second copy still on its way, never given the first copy's order"
+  )
   assert.deepEqual(r.cards.map((p) => p.redemption?.code), ["ABC-123", "ABC-124"], "each its own order's code")
   assert.deepEqual(w.alerts.filter((a) => /already has/.test(a)), [], "nothing for a human to untangle")
   assert.deepEqual(w.settles(), [{ delivered: [0], failed: [] }, { delivered: [1], failed: [] }])
@@ -2433,7 +2998,9 @@ test("cards sent back to delivery by the runbook's restart take their own orders
   // Both cards have their codes, but the RPC doesn't take the settlement for six hours of retries.
   const w = world({ real: true, guest: true })
   w.faults.set("settle", "down")
-  const restart = /Restart a purchase[^]*?```sql\n([^]*?)```/.exec(readFileSync(new URL("../../../deploy/RUNBOOK.md", import.meta.url), "utf8"))![1]!
+  const restart = /Restart a purchase[^]*?```sql\n([^]*?)```/.exec(
+    readFileSync(new URL("../../../deploy/RUNBOOK.md", import.meta.url), "utf8")
+  )![1]!
   const r = await w.run(Effect.gen(function*() {
     yield* withEmail("alice@example.com", w.alice.id)
     const placed = yield* w.cart(keys(2))
@@ -2443,24 +3010,47 @@ test("cards sent back to delivery by the runbook's restart take their own orders
     const stuck = yield* Effect.forEach(placed, (p) => Effect.map(rowOf(p.id), (row) => row.step))
     // The RPC is back, and an operator runs the restart block as the runbook shows it.
     w.faults.delete("settle")
-    const [{ checkout_id }] = (yield* sql<{ checkout_id: string }>`SELECT checkout_id FROM purchases LIMIT 1`) as [{ checkout_id: string }]
-    const statements = restart.replace(/--.*$/gm, "").replaceAll("<checkout_id>", checkout_id).split(";").map((x) => x.trim())
-    yield* sql.withTransaction(Effect.forEach(statements.filter((x) => x && !/^(BEGIN|COMMIT)$/i.test(x)), (x) => sql.unsafe(x)))
+    const [{ checkout_id }] = (yield* sql<{ checkout_id: string }>`SELECT checkout_id FROM purchases LIMIT 1`) as [
+      { checkout_id: string }
+    ]
+    const statements = restart.replace(/--.*$/gm, "").replaceAll("<checkout_id>", checkout_id).split(";").map((x) =>
+      x.trim()
+    )
+    yield* sql.withTransaction(
+      Effect.forEach(statements.filter((x) => x && !/^(BEGIN|COMMIT)$/i.test(x)), (x) => sql.unsafe(x))
+    )
     yield* reconcilePass
-    return { stuck, after: yield* Effect.forEach(placed, (p) => settled(p.id)), cards: yield* Effect.forEach(placed, (p) => get(w.alice.id, p.id)) }
+    return {
+      stuck,
+      after: yield* Effect.forEach(placed, (p) => settled(p.id)),
+      cards: yield* Effect.forEach(placed, (p) => get(w.alice.id, p.id))
+    }
   }))
   assert.deepEqual(r.stuck, ["stuck", "stuck"])
   assert.deepEqual(r.after, ["settled", "settled"])
   assert.deepEqual(r.cards.map((p) => p.redemption?.code), ["ABC-123", "ABC-124"])
-  assert.deepEqual(w.alerts.filter((a) => /already has/.test(a)), [], "a card may always take the order it already holds")
+  assert.deepEqual(
+    w.alerts.filter((a) => /already has/.test(a)),
+    [],
+    "a card may always take the order it already holds"
+  )
   assert.equal(w.calls.filter((c) => c === "pay").length, 1, "never paid again")
 })
 
 test("Bitrefill's guest limits, as one rule the shop and the bot share", () => {
   assert.equal(guestLimitRefusal({ orders: 11, day: 0, month: 0 }, 4_000_000, 4), undefined)
-  assert.equal(guestLimitRefusal({ orders: 12, day: 0, month: 0 }, 4_000_000, 4), "Bitrefill allows 15 cards a day per email; this cart would go over it. Try fewer cards or wait a day.")
-  assert.match(guestLimitRefusal({ orders: 0, day: 450_000_000, month: 450_000_000 }, 60_000_000, 1) ?? "", /a day per email; this one would go over it/)
-  assert.match(guestLimitRefusal({ orders: 0, day: 0, month: 950_000_000 }, 60_000_000, 2) ?? "", /a month per email; this cart would go over it/)
+  assert.equal(
+    guestLimitRefusal({ orders: 12, day: 0, month: 0 }, 4_000_000, 4),
+    "Bitrefill allows 15 cards a day per email; this cart would go over it. Try fewer cards or wait a day."
+  )
+  assert.match(
+    guestLimitRefusal({ orders: 0, day: 450_000_000, month: 450_000_000 }, 60_000_000, 1) ?? "",
+    /a day per email; this one would go over it/
+  )
+  assert.match(
+    guestLimitRefusal({ orders: 0, day: 0, month: 950_000_000 }, 60_000_000, 2) ?? "",
+    /a month per email; this cart would go over it/
+  )
 })
 
 test("Bitrefill's word on an invoice is kept without emails, and said once: our payment unseen 5 minutes after it landed, taken as partial, a card addressed elsewhere", async () => {
@@ -2481,21 +3071,32 @@ test("Bitrefill's word on an invoice is kept without emails, and said once: our 
       yield* sql`UPDATE checkouts SET ordered_at = now() - interval '6 minutes'`
       yield* reconcilePass
       yield* reconcilePass
-      const [co] = yield* sql<{ bitrefill: unknown; bitrefill_said: ReadonlyArray<string> }>`SELECT bitrefill, bitrefill_said FROM checkouts`
+      const [co] = yield* sql<
+        { bitrefill: unknown; bitrefill_said: ReadonlyArray<string> }
+      >`SELECT bitrefill, bitrefill_said FROM checkouts`
       return { first, all: w.alerts, co: co! }
     }))
   }
   const off = await watch(unpaid(["mallory@example.com"], true))
-  const about = (alerts: ReadonlyArray<string>) => alerts.filter((a) => / invoice inv-/.test(a)).map((a) => a.replace(/^checkout \S+: invoice \S+: /, ""))
+  const about = (alerts: ReadonlyArray<string>) =>
+    alerts.filter((a) => / invoice inv-/.test(a)).map((a) => a.replace(/^checkout \S+: invoice \S+: /, ""))
   assert.deepEqual(about(off.first), [
     "Bitrefill took our payment as partial. Ask Bitrefill support (deploy/RUNBOOK.md).",
     "a card is addressed to another email than the checkout's. Ask Bitrefill support (deploy/RUNBOOK.md)."
   ], "at once; the payment has only just landed")
   assert.equal(about(off.all).length, 3, "each once, however often the invoice is read")
-  assert.match(about(off.all)[2]!, /^Bitrefill hasn't seen our payment \S+, 6 minutes after it landed\. Ask Bitrefill support/)
+  assert.match(
+    about(off.all)[2]!,
+    /^Bitrefill hasn't seen our payment \S+, 6 minutes after it landed\. Ask Bitrefill support/
+  )
   assert.ok(!off.all.join(" ").includes("mallory") && !off.all.join(" ").includes("alice@"), "no email in an alert")
   assert.deepEqual([...off.co.bitrefill_said].sort(), ["partial", "recipient", "unseen"])
-  assert.deepEqual(off.co.bitrefill, { status: "unpaid", created: "2026-12-01T00:00:00.000Z", payment: { txIds: ["someone-elses"], partial: true }, orders: [{ status: "created" }] }, "kept, without the recipients")
+  assert.deepEqual(off.co.bitrefill, {
+    status: "unpaid",
+    created: "2026-12-01T00:00:00.000Z",
+    payment: { txIds: ["someone-elses"], partial: true },
+    orders: [{ status: "created" }]
+  }, "kept, without the recipients")
 
   // Their own Checkout Email, however Bitrefill writes it, and a whole payment: only the unseen payment is said.
   const fine = await watch(unpaid([" Alice@Example.com"], false))

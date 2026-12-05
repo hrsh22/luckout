@@ -21,8 +21,9 @@ export const textBlocks = (text: string, list = false): Array<Block> => {
     const step = line.match(/^\d+\.\s+(.+)$/)?.[1]
     const item = line.match(/^-\s+(.+)$/)?.[1]
     const last = out.at(-1)
-    if (/^\s{2}/.test(raw) && (step ?? item) && (last?.kind === "steps" || last?.kind === "items")) last.entries.at(-1)!.sub.push((step ?? item)!)
-    else if (line.startsWith("# ")) out.push({ kind: "title", text: line.slice(2) })
+    if (/^\s{2}/.test(raw) && (step ?? item) && (last?.kind === "steps" || last?.kind === "items")) {
+      last.entries.at(-1)!.sub.push((step ?? item)!)
+    } else if (line.startsWith("# ")) out.push({ kind: "title", text: line.slice(2) })
     else if (step) add("steps", step)
     else if (item || list) add("items", item ?? line)
     else out.push({ kind: "text", text: line })

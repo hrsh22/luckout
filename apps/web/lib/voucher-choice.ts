@@ -16,7 +16,10 @@ export const openingAmount = (asked: string | null, packages: ReadonlyArray<{ va
  * build doesn't know (a Game Version the owner registered after it was deployed) falls back to Normal, and
  * `unknownDefault` says so, so the page can tell the customer instead of failing.
  */
-export const openingMode = (slug: string | null, preferred: Mode | undefined): { mode: Mode; unknownDefault: boolean } => {
+export const openingMode = (
+  slug: string | null,
+  preferred: Mode | undefined
+): { mode: Mode; unknownDefault: boolean } => {
   const linked = modeFromSlug(slug)
   if (linked) return { mode: linked, unknownDefault: false }
   if (preferred !== undefined && modeInfo(preferred)) return { mode: preferred, unknownDefault: false }

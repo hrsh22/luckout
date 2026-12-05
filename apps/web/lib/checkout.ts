@@ -25,11 +25,16 @@ interface CartItem {
   readonly mode: Mode
 }
 
-const cartQuote = readFamily((items: ReadonlyArray<CartItem>) => (c) => c.catalog.quoteCart({ payload: new CartQuoteRequest({ items }) }), {
-  stale: "20 seconds",
-  keys: { quoteCart: [] }
-})
-const liveCartQuote = Atom.family((items: ReadonlyArray<CartItem>) => Atom.withServerValueInitial(live(cartQuote(items), { every: () => 20_000 })))
+const cartQuote = readFamily(
+  (items: ReadonlyArray<CartItem>) => (c) => c.catalog.quoteCart({ payload: new CartQuoteRequest({ items }) }),
+  {
+    stale: "20 seconds",
+    keys: { quoteCart: [] }
+  }
+)
+const liveCartQuote = Atom.family((items: ReadonlyArray<CartItem>) =>
+  Atom.withServerValueInitial(live(cartQuote(items), { every: () => 20_000 }))
+)
 
 /**
  * Several cards priced together, as the program would admit them now (ADR-0013): each Lucky card on the reserve the
@@ -42,7 +47,11 @@ export const useCartQuote = (units: ReadonlyArray<Unit>, active = true) => {
   const items = units.map(({ line }): CartItem => ({ voucherId: line.voucherId, value: line.value, mode: line.mode }))
   const result = useAtomValue(orIdle(items.length > 0 && (active ? liveCartQuote(items) : cartQuote(items))))
   const q = dataOf(result)
-  const quotes = useMemo(() => (q && q.length === units.length ? luckyCheckout(q.map(playable), min) : undefined), [q, units.length, min])
+  const quotes = useMemo(() => q && q.length === units.length ? luckyCheckout(q.map(playable), min) : undefined, [
+    q,
+    units.length,
+    min
+  ])
   return { result, quotes }
 }
 
@@ -56,7 +65,8 @@ export const useCheckout = (onBought?: (keys: ReadonlyArray<string>) => void) =>
   const router = useRouter()
   return useAction((items: ReadonlyArray<Unit & { quote: Quote }>) => {
     const payload = checkoutRequest(items)
-    const create = (timeout?: "150 seconds") => request((c) => c.purchases.createCart({ payload }), { endSession: !!token, ...(timeout ? { timeout } : {}) })
+    const create = (timeout?: "150 seconds") =>
+      request((c) => c.purchases.createCart({ payload }), { endSession: !!token, ...(timeout ? { timeout } : {}) })
     return create("150 seconds").pipe(
       Effect.catchTag("TimedOut", (_: TimedOut) => create()),
       Effect.tap((bought) =>

@@ -19,7 +19,12 @@ export function RichText({ text, list = false }: { text: string; list?: boolean 
             <ol key={i} className="flex flex-col gap-2.5">
               {b.entries.map((e, n) => (
                 <li key={n} className="flex gap-3">
-                  <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-soft text-xs font-semibold text-ink tabular-nums" aria-hidden="true">{n + 1}</span>
+                  <span
+                    className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-soft text-xs font-semibold text-ink tabular-nums"
+                    aria-hidden="true"
+                  >
+                    {n + 1}
+                  </span>
                   <EntryText e={e} />
                 </li>
               ))}
@@ -46,7 +51,9 @@ function EntryText({ e }: { e: Entry }) {
       {e.text}
       {e.sub.length > 0 && (
         <span className="mt-1.5 flex flex-wrap gap-1.5">
-          {e.sub.map((s, k) => <span key={k} className="rounded-full bg-soft px-2.5 py-0.5 text-sm font-medium text-ink">{s}</span>)}
+          {e.sub.map((s, k) => (
+            <span key={k} className="rounded-full bg-soft px-2.5 py-0.5 text-sm font-medium text-ink">{s}</span>
+          ))}
         </span>
       )}
     </div>

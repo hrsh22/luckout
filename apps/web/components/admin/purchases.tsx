@@ -57,15 +57,28 @@ function AttentionRow({ a }: { a: AttentionPurchase }) {
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-center gap-2 font-semibold">
           {a.voucherName} {a.value}
-          <span className={`pill ${a.step === "stuck" ? "bg-bad-soft! text-bad" : "bg-warn-soft! text-warn"}`}>{stepLabel(a.step)}</span>
+          <span className={`pill ${a.step === "stuck" ? "bg-bad-soft! text-bad" : "bg-warn-soft! text-warn"}`}>
+            {stepLabel(a.step)}
+          </span>
         </p>
-        <p className="mt-1 text-sm text-muted">{shortAccount(a.accountId)} · {ago(a.createdAt)} · {a.attempts} attempts</p>
+        <p className="mt-1 text-sm text-muted">
+          {shortAccount(a.accountId)} · {ago(a.createdAt)} · {a.attempts} attempts
+        </p>
         {a.error && <p className="mt-2 line-clamp-3 text-sm text-ink-soft">{a.error}</p>}
       </div>
       {a.retryable
-        ? <Button size="sm" variant="light" loading={busy} onClick={retry}><RotateCw />Retry now</Button>
+        ? (
+          <Button size="sm" variant="light" loading={busy} onClick={retry}>
+            <RotateCw />Retry now
+          </Button>
+        )
         : (
-          <a href={RUNBOOK} target="_blank" rel="noreferrer" className={buttonVariants({ size: "sm", variant: "light" })}>
+          <a
+            href={RUNBOOK}
+            target="_blank"
+            rel="noreferrer"
+            className={buttonVariants({ size: "sm", variant: "light" })}
+          >
             Manual check<ArrowUpRight />
           </a>
         )}

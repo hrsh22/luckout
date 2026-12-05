@@ -1,0 +1,7 @@
+# Formatting-only commits: git blame skips them (GitHub does this on its own; locally run
+# git config blame.ignoreRevsFile .git-blame-ignore-revs once).
+
+# dprint formats the repo
+f3fd77dfc589099dba44f4cbafc5fa5fd5810bb6
+# rustfmt formats the program
+e477c6884f7675caa5ee3c29ecb519f00136c83a

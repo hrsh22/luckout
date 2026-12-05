@@ -1,5 +1,7 @@
 # Relay customer transactions so customers pay no gas
 
+**Superseded by ADR-0015 (2026-11-27):** the NEAR relayer is gone; on Solana our fee payer pays customers' fees.
+
 Purchases were already free for customers: the server submits them (ADR-0001). Everything else a customer signs in the Web App (depositing, withdrawing, saving their Default Mode or Spending Limits, the testnet faucet, and registering for USDC before a Top-Up) was a transaction from their own wallet, paid in NEAR. A customer holding only USDC could not even make their first deposit.
 
 These calls are now NEP-366 meta transactions. The wallet signs the call as a delegate action without sending it (`signDelegateActions` in NEAR Connect), the Web App posts it to the server's `POST /relay`, and a separate relayer account wraps it in a transaction to the customer's account and pays the gas. The network checks the customer's signature and runs the call as the customer. NEAR also charges any deposit attached to the inner call to the relayer (`total_deposit` in nearcore), so the 1 yoctoNEAR that proves a full-access signature costs the customer nothing either. The contract is unchanged: a function-call key can't attach a deposit inside a delegate action any more than outside one, so withdrawing and changing limits still need the customer's full-access key.

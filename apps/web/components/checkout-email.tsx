@@ -16,7 +16,9 @@ import { toast } from "sonner"
  * `onSaved` also runs when it's submitted unchanged, so "Continue" works with an email already given.
  */
 /** `titled`: a heading above already names the field, so its label is for screen readers only. */
-export function CheckoutEmailForm({ label = "Save", onSaved, titled = false }: { label?: string; onSaved?: () => void; titled?: boolean }) {
+export function CheckoutEmailForm(
+  { label = "Save", onSaved, titled = false }: { label?: string; onSaved?: () => void; titled?: boolean }
+) {
   const { token } = useSession()
   const current = dataOf(useCheckoutEmail(token))?.email
   const save = useSaveCheckoutEmail(token)
@@ -81,7 +83,11 @@ export function BitrefillAccount() {
       return
     }
     setBusy(true)
-    mutate({ checkoutEmail: [] }, (c) => c.purchases.finishBitrefill({ payload: { code: q.get("code") ?? "", state: q.get("state") ?? "" } }), token).then(
+    mutate(
+      { checkoutEmail: [] },
+      (c) => c.purchases.finishBitrefill({ payload: { code: q.get("code") ?? "", state: q.get("state") ?? "" } }),
+      token
+    ).then(
       () => {
         toast.success("Bitrefill connected")
       },
@@ -112,11 +118,14 @@ export function BitrefillAccount() {
 
   return (
     <div className="card flex flex-col gap-4 p-6 sm:flex-row sm:items-center">
-      <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-gold-soft text-gold-ink"><KeyRound /></span>
+      <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-gold-soft text-gold-ink">
+        <KeyRound />
+      </span>
       <div className="min-w-0 flex-1">
         <p className="font-display text-xl font-extrabold">{connected ? "Connected" : "Raise your limits"}</p>
         <p className="text-[15px] text-ink-soft">
-          {connected ? "Cards are bought on your Bitrefill account." : "Buy under your Bitrefill account's limits."}{" "}
+          {connected ? "Cards are bought on your Bitrefill account." : "Buy under your Bitrefill account's limits."}
+          {" "}
           <HelpLink href="/docs/limits#connect-bitrefill">How it works</HelpLink>
         </p>
       </div>
@@ -137,8 +146,19 @@ function Meter({ label, used, of, text }: { label: string; used: number; of: num
         <span className="text-[15px] text-ink-soft">{label}</span>
         <span className={`text-[15px] font-semibold tabular-nums ${full ? "text-bad" : ""}`}>{text}</span>
       </div>
-      <div className="h-2 overflow-hidden rounded-full bg-soft" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={of} aria-valuenow={Math.min(used, of)} aria-valuetext={text}>
-        <div className={`h-full rounded-full transition-[width] duration-500 ${full ? "bg-bad" : "bg-ink"}`} style={{ width: `${Math.min(100, (used / of) * 100)}%` }} />
+      <div
+        className="h-2 overflow-hidden rounded-full bg-soft"
+        role="meter"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={of}
+        aria-valuenow={Math.min(used, of)}
+        aria-valuetext={text}
+      >
+        <div
+          className={`h-full rounded-full transition-[width] duration-500 ${full ? "bg-bad" : "bg-ink"}`}
+          style={{ width: `${Math.min(100, (used / of) * 100)}%` }}
+        />
       </div>
     </div>
   )
@@ -160,9 +180,24 @@ export function BitrefillLimits() {
           <p className="font-display text-xl font-extrabold">Bitrefill's limits for your email</p>
         </div>
         <div className="grid gap-5 sm:grid-cols-3">
-          <Meter label="Cards, last 24 hours" used={used.orders} of={GUEST_LIMITS.orders} text={`${used.orders} of ${GUEST_LIMITS.orders}`} />
-          <Meter label="Spent, last 24 hours" used={used.day} of={GUEST_LIMITS.daily} text={`${usd(used.day)} of ${whole(GUEST_LIMITS.daily)}`} />
-          <Meter label="Spent, last 30 days" used={used.month} of={GUEST_LIMITS.monthly} text={`${usd(used.month)} of ${whole(GUEST_LIMITS.monthly)}`} />
+          <Meter
+            label="Cards, last 24 hours"
+            used={used.orders}
+            of={GUEST_LIMITS.orders}
+            text={`${used.orders} of ${GUEST_LIMITS.orders}`}
+          />
+          <Meter
+            label="Spent, last 24 hours"
+            used={used.day}
+            of={GUEST_LIMITS.daily}
+            text={`${usd(used.day)} of ${whole(GUEST_LIMITS.daily)}`}
+          />
+          <Meter
+            label="Spent, last 30 days"
+            used={used.month}
+            of={GUEST_LIMITS.monthly}
+            text={`${usd(used.month)} of ${whole(GUEST_LIMITS.monthly)}`}
+          />
         </div>
         <p className="text-sm text-muted">
           <HelpLink href="/docs/limits#bitrefills-limits">About these limits</HelpLink>
@@ -186,16 +221,28 @@ export function BitrefillLimits() {
             <p className="font-semibold">{l.name}</p>
             <p className="text-sm text-muted">{l.note}</p>
             <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-[15px] tabular-nums">
-              <dt className="text-ink-soft">Cards a day</dt><dd className="text-right font-semibold">{l.orders}</dd>
-              <dt className="text-ink-soft">One card</dt><dd className="text-right font-semibold">{whole(l.perCard)}</dd>
-              <dt className="text-ink-soft">A day</dt><dd className="text-right font-semibold">{whole(l.daily)}</dd>
-              <dt className="text-ink-soft">A month</dt><dd className="text-right font-semibold">{whole(l.monthly)}</dd>
+              <dt className="text-ink-soft">Cards a day</dt>
+              <dd className="text-right font-semibold">{l.orders}</dd>
+              <dt className="text-ink-soft">One card</dt>
+              <dd className="text-right font-semibold">{whole(l.perCard)}</dd>
+              <dt className="text-ink-soft">A day</dt>
+              <dd className="text-right font-semibold">{whole(l.daily)}</dd>
+              <dt className="text-ink-soft">A month</dt>
+              <dd className="text-right font-semibold">{whole(l.monthly)}</dd>
             </dl>
           </div>
         ))}
       </div>
       <p className="text-sm text-muted">
-        <a className="underline underline-offset-2" href="https://www.bitrefill.com/account/verification" target="_blank" rel="noreferrer">Verify on Bitrefill</a> to move up.
+        <a
+          className="underline underline-offset-2"
+          href="https://www.bitrefill.com/account/verification"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Verify on Bitrefill
+        </a>{" "}
+        to move up.
       </p>
     </div>
   )

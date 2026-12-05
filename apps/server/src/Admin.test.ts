@@ -17,7 +17,15 @@ import { Sales } from "./Sales.ts"
 import { base58 } from "./Program.ts"
 import { Chain, Solana, SolanaUnavailable } from "./Solana.ts"
 import { refundWatch } from "./Monitor.ts"
-import { fakeBitrefill, paidCheckout, sendUsdc, solanaLayer, solanaWorld, type SolanaWorld, usdcWallet } from "./testing.ts"
+import {
+  fakeBitrefill,
+  paidCheckout,
+  sendUsdc,
+  solanaLayer,
+  solanaWorld,
+  type SolanaWorld,
+  usdcWallet
+} from "./testing.ts"
 
 // The admin panel's server side on an in-memory database and the real program on LiteSVM, with Bitrefill faked.
 process.env.ADMIN_ACCOUNTS = "boss, luckout"
@@ -30,9 +38,18 @@ const funded = () => {
   const alice = world.shopper()
   world.give(alice.usdc, 120n * BigInt(USDC))
   const p = world.program
-  world.send([
-    p.instruction("deposit_for", { config: p.config, customer: p.customer(alice.wallet.publicKey), source: alice.usdc, vault: p.vault, vault_authority: p.vaultAuthority })
-  ], [])
+  world.send(
+    [
+      p.instruction("deposit_for", {
+        config: p.config,
+        customer: p.customer(alice.wallet.publicKey),
+        source: alice.usdc,
+        vault: p.vault,
+        vault_authority: p.vaultAuthority
+      })
+    ],
+    []
+  )
   return { world, alice: alice.wallet.publicKey.toBase58() }
 }
 
@@ -43,19 +60,27 @@ const layerFor = (world: SolanaWorld, chain: Chain["Service"] = world.chain) =>
     Layer.provideMerge(Layer.mergeAll(
       solanaLayer({ ...world, chain }),
       Layer.succeed(Bitrefill, fakeBitrefill()),
-      Layer.succeed(Alerts, Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(t)), customer: () => Effect.succeed(true) }))
+      Layer.succeed(
+        Alerts,
+        Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(t)), customer: () => Effect.succeed(true) })
+      )
     )),
     Layer.provideMerge(DbMemory)
   )
 
 const { world, alice } = funded()
 const layer = layerFor(world)
-const run = <A, E>(e: Effect.Effect<A, E, Admin | Sales | Solana | SqlClient.SqlClient>) => Effect.runPromise(Effect.scoped(e).pipe(Effect.provide(layer)))
+const run = <A, E>(e: Effect.Effect<A, E, Admin | Sales | Solana | SqlClient.SqlClient>) =>
+  Effect.runPromise(Effect.scoped(e).pipe(Effect.provide(layer)))
 
 const purchase = (id: string, step: string, error: string | null, minutesAgo = 30, account = alice) =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql`WITH co AS (INSERT INTO checkouts (account_id, step) VALUES ('test', 'done') RETURNING id) INSERT INTO purchases (checkout_id, id, account_id, idempotency_key, voucher_name, voucher_id, package_value, reference_price, step, error, created_at)
-        VALUES ((SELECT id FROM co), ${id}, ${account}, ${id}, 'Test Card', 'test-card', '10', 10000000, ${step}, ${error}, now() - make_interval(mins => ${minutesAgo}))`)
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (
+      sql
+    ) => sql`WITH co AS (INSERT INTO checkouts (account_id, step) VALUES ('test', 'done') RETURNING id) INSERT INTO purchases (checkout_id, id, account_id, idempotency_key, voucher_name, voucher_id, package_value, reference_price, step, error, created_at)
+        VALUES ((SELECT id FROM co), ${id}, ${account}, ${id}, 'Test Card', 'test-card', '10', 10000000, ${step}, ${error}, now() - make_interval(mins => ${minutesAgo}))`
+  )
 
 test("only whitelisted accounts are admins", () =>
   run(Effect.gen(function*() {
@@ -68,7 +93,11 @@ test("only whitelisted accounts are admins", () =>
 test("the overview reads the program's Config and Vault, the fee payer's SOL, the Pay Wallet's float, the repay cap and the paying limits", () =>
   run(Effect.gen(function*() {
     yield* purchase("00000000-0000-4000-8000-000000000001", "settled", null, 5)
-    yield* purchase("00000000-0000-4000-8000-000000000002", "stuck", "Bitrefill order outcome unknown; check the Bitrefill account")
+    yield* purchase(
+      "00000000-0000-4000-8000-000000000002",
+      "stuck",
+      "Bitrefill order outcome unknown; check the Bitrefill account"
+    )
     const o = yield* (yield* Admin).overview
     assert.equal(o.cluster, "localnet")
     assert.equal(o.program.id, world.program.id.toBase58())
@@ -84,10 +113,17 @@ test("the overview reads the program's Config and Vault, the fee payer's SOL, th
     assert.deepEqual(o.undelivered, [])
     assert.deepEqual(
       o.keys.map((k) => [k.role, k.address, k.usdcAccount, BigInt(k.balance) < BigInt(k.alertBelow) ? "low" : "ok"]),
-      [["feePayer", world.feePayer.publicKey.toBase58(), undefined, "ok"], ["payWallet", world.payWallet.publicKey.toBase58(), world.payWalletUsdc.toBase58(), "low"]],
+      [
+        ["feePayer", world.feePayer.publicKey.toBase58(), undefined, "ok"],
+        ["payWallet", world.payWallet.publicKey.toBase58(), world.payWalletUsdc.toBase58(), "low"]
+      ],
       "the fee payer has its SOL; the Pay Wallet has no float yet. Each shows the wallet to send to; the Pay Wallet's USDC account is only a detail"
     )
-    assert.deepEqual(o.paying, { daily: 0, monthly: 0, limits: { daily: 10_000 * USDC, monthly: 50_000 * USDC } }, "test cards are free")
+    assert.deepEqual(
+      o.paying,
+      { daily: 0, monthly: 0, limits: { daily: 10_000 * USDC, monthly: 50_000 * USDC } },
+      "test cards are free"
+    )
     assert.equal(o.purchases.today, 2)
     assert.equal(o.purchases.deliveredToday, 1)
     assert.deepEqual(o.purchases.attention.map((a) => [a.step, a.retryable]), [["stuck", false]])
@@ -99,7 +135,9 @@ test("our paying address counts every card the Pay Wallet paid: a guest's and on
     for (const [key, price, buyer, emailKey] of [["g", 10, "guest", "ek"], ["a", 20, "account", null]] as const) {
       yield* sql`WITH co AS (INSERT INTO checkouts (account_id, step) VALUES ('test', 'done') RETURNING id)
                  INSERT INTO purchases (checkout_id, account_id, idempotency_key, voucher_id, voucher_name, package_value, reference_price, step, buyer, email_key, invoice_id, ordered_at)
-                 VALUES ((SELECT id FROM co), ${alice}, ${key}, 'amazon-us', 'Card', '10', ${price * USDC}, 'settled', ${buyer}, ${emailKey}, 'inv', now())`
+                 VALUES ((SELECT id FROM co), ${alice}, ${key}, 'amazon-us', 'Card', '10', ${
+                   price * USDC
+                 }, 'settled', ${buyer}, ${emailKey}, 'inv', now())`
     }
     const o = yield* (yield* Admin).overview
     assert.deepEqual([o.paying.daily, o.paying.monthly], [30 * USDC, 30 * USDC])
@@ -113,11 +151,12 @@ const checkout = (step: string, cards: ReadonlyArray<readonly [string, string, s
         INSERT INTO checkouts (account_id, step, attempts, next_attempt_at, invoice_id) VALUES (${alice}, ${step}, 5, now() + interval '1 hour', 'inv-1') RETURNING id`
       for (const [i, [id, cardStep, error]] of cards.entries()) {
         yield* sql`INSERT INTO purchases (checkout_id, position, id, account_id, idempotency_key, voucher_name, voucher_id, package_value, reference_price, step, error, invoice_id)
-                   VALUES (${co!.id}, ${i}, ${id}, ${alice}, ${id}, 'Test Card', 'test-card', '10', 10000000, ${cardStep}, ${error}, 'inv-1')`
+                   VALUES (${
+                     co!.id
+                   }, ${i}, ${id}, ${alice}, ${id}, 'Test Card', 'test-card', '10', 10000000, ${cardStep}, ${error}, 'inv-1')`
       }
       return co!.id
-    })
-  )
+    }))
 
 test("Retry now moves the checkout the reconciler runs, with its cards, and only where repeating is safe", () =>
   run(Effect.gen(function*() {
@@ -127,10 +166,13 @@ test("Retry now moves the checkout the reconciler runs, with its cards, and only
     const steps = (co: string) =>
       Effect.all([
         sql<{ step: string; attempts: number; due: boolean; error: string | null }>`
-          SELECT step, attempts, next_attempt_at <= now() AND updated_at < now() - interval '30 seconds' AS due, error FROM checkouts WHERE id = ${co}`.pipe(
-          Effect.map((r) => r[0]!)
-        ),
-        sql<{ step: string }>`SELECT step FROM purchases WHERE checkout_id = ${co} ORDER BY position`.pipe(Effect.map((r) => r.map((c) => c.step)))
+          SELECT step, attempts, next_attempt_at <= now() AND updated_at < now() - interval '30 seconds' AS due, error FROM checkouts WHERE id = ${co}`
+          .pipe(
+            Effect.map((r) => r[0]!)
+          ),
+        sql<{ step: string }>`SELECT step FROM purchases WHERE checkout_id = ${co} ORDER BY position`.pipe(
+          Effect.map((r) => r.map((c) => c.step))
+        )
       ])
 
     // Still running, with a backoff: due on the next pass, cards untouched.
@@ -153,20 +195,32 @@ test("Retry now moves the checkout the reconciler runs, with its cards, and only
     assert.match(alerts.at(-1) ?? "", new RegExp(`boss retried purchase ${id(24)} at delivery`))
 
     // Gave up asking Bitrefill only: back to delivery.
-    const slow = yield* checkout("stuck", [[id(25), "stuck", "Gave up after 12 attempts at delivery: invoice inv-1 is still pending"]])
+    const slow = yield* checkout("stuck", [[
+      id(25),
+      "stuck",
+      "Gave up after 12 attempts at delivery: invoice inv-1 is still pending"
+    ]])
     yield* admin.retry(id(25), "boss")
-    assert.deepEqual((yield* steps(slow)).map((x) => (Array.isArray(x) ? x : x.step)), ["delivery", ["delivery"]])
+    assert.deepEqual((yield* steps(slow)).map((x) => Array.isArray(x) ? x : x.step), ["delivery", ["delivery"]])
 
     // Gave up at admit or pay: back there, where the saved transaction is looked up before anything is signed again.
     const pay = yield* checkout("stuck", [[id(26), "stuck", "Gave up after 12 attempts at pay: send: fetch failed"]])
-    const admit = yield* checkout("stuck", [[id(28), "stuck", "Gave up after 12 attempts at admit: send: fetch failed"]])
+    const admit = yield* checkout("stuck", [[
+      id(28),
+      "stuck",
+      "Gave up after 12 attempts at admit: send: fetch failed"
+    ]])
     yield* admin.retry(id(26), "boss")
     yield* admin.retry(id(28), "boss")
-    assert.deepEqual((yield* steps(pay)).map((x) => (Array.isArray(x) ? x : x.step)), ["pay", ["pay"]])
-    assert.deepEqual((yield* steps(admit)).map((x) => (Array.isArray(x) ? x : x.step)), ["admit", ["admit"]])
+    assert.deepEqual((yield* steps(pay)).map((x) => Array.isArray(x) ? x : x.step), ["pay", ["pay"]])
+    assert.deepEqual((yield* steps(admit)).map((x) => Array.isArray(x) ? x : x.step), ["admit", ["admit"]])
 
     // Where nobody knows what happened (an order on our own account), or a dump was restored: a human looks.
-    const unknown = yield* checkout("stuck", [[id(27), "stuck", "Bitrefill order outcome unknown; check the Bitrefill account"]])
+    const unknown = yield* checkout("stuck", [[
+      id(27),
+      "stuck",
+      "Bitrefill order outcome unknown; check the Bitrefill account"
+    ]])
     const restored = yield* checkout("stuck", [[id(29), "stuck", "Restored from a dump at pay: check by hand"]])
     for (const n of [27, 29]) {
       const refused = yield* admin.retry(id(n), "boss").pipe(Effect.flip)
@@ -178,7 +232,11 @@ test("Retry now moves the checkout the reconciler runs, with its cards, and only
     // The panel offers Retry now exactly where it works, and labels a payment as the checkout's.
     yield* checkout("stuck", [[id(30), "stuck", "Gave up after 12 attempts at pay: send: fetch failed"]])
     const attention = (yield* admin.overview).purchases.attention
-    assert.deepEqual(attention.filter((a) => [id(27), id(29), id(30)].includes(a.id)).map((a) => [a.id, a.retryable]), [[id(27), false], [id(29), false], [id(30), true]])
+    assert.deepEqual(attention.filter((a) => [id(27), id(29), id(30)].includes(a.id)).map((a) => [a.id, a.retryable]), [
+      [id(27), false],
+      [id(29), false],
+      [id(30), true]
+    ])
     const [listed] = yield* admin.purchases(undefined, id(22))
     assert.equal(listed!.checkoutId, gaveUp)
   })))
@@ -192,12 +250,23 @@ test("each card we paid for and Bitrefill didn't deliver is listed with its cust
       INSERT INTO checkouts (account_id, step, invoice_id, pay_tx, advance, ordered_at)
       VALUES (${alice}, 'done', 'inv-9', ${signed(1)}::jsonb, 7000000, now() - interval '1 hour') RETURNING id`
     // Unpaid ones aren't listed: nothing to claim from Bitrefill.
-    const [unpaid] = yield* sql<{ id: string }>`INSERT INTO checkouts (account_id, step) VALUES (${alice}, 'done') RETURNING id`
-    const card = (id: string, checkout: string, position: number, step: string, extra: { pending?: number; paid?: string; settle?: string } = {}) =>
-      sql`INSERT INTO purchases (checkout_id, position, id, account_id, idempotency_key, voucher_name, voucher_id, package_value, reference_price, step, invoice_id,
+    const [unpaid] = yield* sql<
+      { id: string }
+    >`INSERT INTO checkouts (account_id, step) VALUES (${alice}, 'done') RETURNING id`
+    const card = (
+      id: string,
+      checkout: string,
+      position: number,
+      step: string,
+      extra: { pending?: number; paid?: string; settle?: string } = {}
+    ) => sql`INSERT INTO purchases (checkout_id, position, id, account_id, idempotency_key, voucher_name, voucher_id, package_value, reference_price, step, invoice_id,
                                  refund_pending, refund_paid_at, refund_tx, settle_tx)
-          VALUES (${checkout}, ${position}, ${id}, ${alice}, ${id}, 'Card', 'amazon-us', '10', 10000000, ${step}, 'inv-9', ${extra.pending ?? null},
-                  ${extra.paid ? new Date() : null}, ${extra.paid ?? null}, ${extra.settle ? JSON.stringify({ signature: extra.settle }) : null}::jsonb)`
+          VALUES (${checkout}, ${position}, ${id}, ${alice}, ${id}, 'Card', 'amazon-us', '10', 10000000, ${step}, 'inv-9', ${
+            extra.pending ?? null
+          },
+                  ${extra.paid ? new Date() : null}, ${extra.paid ?? null}, ${
+                    extra.settle ? JSON.stringify({ signature: extra.settle }) : null
+                  }::jsonb)`
     yield* card("00000000-0000-4000-8000-0000000000a1", co!.id, 0, "settled")
     yield* card("00000000-0000-4000-8000-0000000000a2", co!.id, 1, "failed", { settle: sig(2) })
     yield* card("00000000-0000-4000-8000-0000000000a3", co!.id, 2, "failed", { pending: 7000000 })
@@ -208,25 +277,50 @@ test("each card we paid for and Bitrefill didn't deliver is listed with its cust
       ["a2", "paid", undefined, sig(2)],
       ["a3", "pending", 7 * USDC, undefined]
     ])
-    assert.deepEqual([listed[0]!.invoiceId, listed[0]!.payTx, listed[0]!.amount, listed[0]!.advance, listed[0]!.claimed, listed[0]!.overdue], ["inv-9", sig(1), 10 * USDC, 7 * USDC, undefined, false])
+    assert.deepEqual(
+      [
+        listed[0]!.invoiceId,
+        listed[0]!.payTx,
+        listed[0]!.amount,
+        listed[0]!.advance,
+        listed[0]!.claimed,
+        listed[0]!.overdue
+      ],
+      ["inv-9", sig(1), 10 * USDC, 7 * USDC, undefined, false]
+    )
     assert.ok(listed[0]!.paidAt)
-    assert.deepEqual([listed[0]!.bitrefillRefunded, listed[0]!.paymentSeen], ["unknown", undefined], "Bitrefill not read yet")
+    assert.deepEqual(
+      [listed[0]!.bitrefillRefunded, listed[0]!.paymentSeen],
+      ["unknown", undefined],
+      "Bitrefill not read yet"
+    )
 
     // Bitrefill's word, as Purchases and the Monitor keep it: it saw our payment, and refunded the failed orders.
     const detected = "2026-12-01T10:00:05.000Z"
     yield* sql`UPDATE checkouts SET bitrefill = ${
-      JSON.stringify({ status: "complete", detected, payment: { txIds: [sig(1)], partial: false }, orders: [{ status: "delivered" }, { status: "failed", refunded: true }, { status: "failed", refunded: true }] })
+      JSON.stringify({
+        status: "complete",
+        detected,
+        payment: { txIds: [sig(1)], partial: false },
+        orders: [{ status: "delivered" }, { status: "failed", refunded: true }, { status: "failed", refunded: true }]
+      })
     }::jsonb WHERE id = ${co!.id}`
     const word = (yield* admin.overview).undelivered[0]!
     assert.deepEqual([word.bitrefillRefunded, word.paymentSeen], ["yes", true])
     const [bought] = yield* admin.purchases(undefined, "00000000-0000-4000-8000-0000000000a1")
     assert.deepEqual([bought!.bitrefillTimes, !!bought!.paidAt], [{ detected }, true], "Bitrefill's times beside ours")
     // A refund the server took short: its shortfall shows until an admin's own mark replaces it.
-    yield* sql`UPDATE checkouts SET claimed_tx = ${sig(4)}, claimed_at = now(), claimed_by = 'server', claimed_from = NULL, refund_short = 500000 WHERE id = ${co!.id}`
+    yield* sql`UPDATE checkouts SET claimed_tx = ${
+      sig(4)
+    }, claimed_at = now(), claimed_by = 'server', claimed_from = NULL, refund_short = 500000 WHERE id = ${co!.id}`
     assert.equal((yield* admin.overview).undelivered[0]!.claimed?.short, 500_000)
 
     assert.equal((yield* admin.claimed(co!.id, "not a signature", "boss").pipe(Effect.flip))._tag, "AdminInvalid")
-    assert.equal((yield* admin.claimed(unpaid!.id, sig(3), "boss").pipe(Effect.flip))._tag, "NotFound", "nothing we paid for")
+    assert.equal(
+      (yield* admin.claimed(unpaid!.id, sig(3), "boss").pipe(Effect.flip))._tag,
+      "NotFound",
+      "nothing we paid for"
+    )
     yield* admin.claimed(co!.id, sig(3), "boss")
     const after = (yield* admin.overview).undelivered
     assert.deepEqual(after.map((u) => u.claimed?.tx), [sig(3), sig(3)])
@@ -240,29 +334,47 @@ test("a refund the server found can be cleared, and its transfer is never taken 
   w.give(w.payWalletUsdc, 100n * BigInt(USDC))
   w.warp(Math.floor(Date.now() / 1000))
   const stranger = usdcWallet(w, 100n * BigInt(USDC))
-  const r = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const admin = yield* Admin
-    const co = yield* paidCheckout(w, { invoice: "inv-7", payTo: usdcWallet(w), amount: 10n * BigInt(USDC), cards: [["failed", 10n * BigInt(USDC)]], hoursAgo: 80 })
-    const overdue = (yield* admin.overview).undelivered[0]!.overdue
-    const transfer = sendUsdc(w, stranger, w.payWalletUsdc, 10n * BigInt(USDC))
-    yield* refundWatch
-    const found = (yield* admin.overview).undelivered[0]!
-    yield* admin.unclaimed(co.id, "boss")
-    const cleared = (yield* admin.overview).undelivered[0]!
-    yield* refundWatch
-    const watchedAgain = (yield* admin.overview).undelivered[0]!.claimed
-    const refund = base58.encode(Buffer.alloc(64, 9))
-    yield* admin.claimed(co.id, refund, "boss")
-    const marked = (yield* admin.overview).undelivered[0]!
-    yield* admin.unclaimed(co.id, "boss")
-    const nothing = yield* admin.unclaimed(co.id, "boss").pipe(Effect.flip)
-    return { co, overdue, transfer, found, cleared, watchedAgain, refund, marked, nothing }
-  })).pipe(Effect.provide(layerFor(w))))
+  const r = await Effect.runPromise(
+    Effect.scoped(Effect.gen(function*() {
+      const admin = yield* Admin
+      const co = yield* paidCheckout(w, {
+        invoice: "inv-7",
+        payTo: usdcWallet(w),
+        amount: 10n * BigInt(USDC),
+        cards: [["failed", 10n * BigInt(USDC)]],
+        hoursAgo: 80
+      })
+      const overdue = (yield* admin.overview).undelivered[0]!.overdue
+      const transfer = sendUsdc(w, stranger, w.payWalletUsdc, 10n * BigInt(USDC))
+      yield* refundWatch
+      const found = (yield* admin.overview).undelivered[0]!
+      yield* admin.unclaimed(co.id, "boss")
+      const cleared = (yield* admin.overview).undelivered[0]!
+      yield* refundWatch
+      const watchedAgain = (yield* admin.overview).undelivered[0]!.claimed
+      const refund = base58.encode(Buffer.alloc(64, 9))
+      yield* admin.claimed(co.id, refund, "boss")
+      const marked = (yield* admin.overview).undelivered[0]!
+      yield* admin.unclaimed(co.id, "boss")
+      const nothing = yield* admin.unclaimed(co.id, "boss").pipe(Effect.flip)
+      return { co, overdue, transfer, found, cleared, watchedAgain, refund, marked, nothing }
+    })).pipe(Effect.provide(layerFor(w)))
+  )
   assert.equal(r.overdue, true, "80 hours without a refund")
-  assert.deepEqual(r.found.claimed && { ...r.found.claimed, at: "" }, { tx: r.transfer, at: "", by: "server", unsure: true }, "the right amount, from an address we didn't pay")
+  assert.deepEqual(r.found.claimed && { ...r.found.claimed, at: "" }, {
+    tx: r.transfer,
+    at: "",
+    by: "server",
+    unsure: true
+  }, "the right amount, from an address we didn't pay")
   assert.equal(r.found.overdue, false)
   assert.deepEqual([r.cleared.claimed, r.cleared.overdue], [undefined, true])
-  assert.match(alerts.find((a) => a.startsWith("boss cleared"))!, new RegExp(`^boss cleared the refund mark on invoice inv-7 \\(checkout ${r.co.id}\\): ${r.transfer} isn't Bitrefill's refund for it$`))
+  assert.match(
+    alerts.find((a) => a.startsWith("boss cleared"))!,
+    new RegExp(
+      `^boss cleared the refund mark on invoice inv-7 \\(checkout ${r.co.id}\\): ${r.transfer} isn't Bitrefill's refund for it$`
+    )
+  )
   assert.equal(r.watchedAgain, undefined, "the cleared transfer isn't taken again")
   assert.deepEqual(r.marked.claimed && { ...r.marked.claimed, at: "" }, { tx: r.refund, at: "", by: "boss" })
   assert.equal(r.nothing._tag, "NotFound", "no mark to clear")
@@ -292,8 +404,12 @@ test("the purchases and users lists show what each customer bought, paid and hol
     const lucky = "00000000-0000-4000-8000-000000000021"
     const bob = Keypair.generate().publicKey.toBase58()
     yield* purchase(lucky, "settled", null, 2)
-    yield* sql`UPDATE purchases SET admitted = ${JSON.stringify({ mode: { lucky: 2 }, max_price: "11000000", lucky_amount: "10000000" })}::jsonb,
-               draw = ${JSON.stringify({ game_version: 2, final_price: "8000000", cashback: "3000000" })}::jsonb WHERE id = ${lucky}`
+    yield* sql`UPDATE purchases SET admitted = ${
+      JSON.stringify({ mode: { lucky: 2 }, max_price: "11000000", lucky_amount: "10000000" })
+    }::jsonb,
+               draw = ${
+                 JSON.stringify({ game_version: 2, final_price: "8000000", cashback: "3000000" })
+               }::jsonb WHERE id = ${lucky}`
     yield* sql`INSERT INTO known_accounts (account_id) VALUES (${alice}), (${bob}) ON CONFLICT DO NOTHING`
     const [p] = yield* admin.purchases(alice)
     assert.deepEqual([p?.id, p?.paid, p?.cashback, p?.maxPrice], [lucky, 8_000_000, 3_000_000, 11_000_000])
@@ -311,8 +427,14 @@ test("the overview shows how near the busiest Checkout Email is to Bitrefill's l
     const sql = yield* SqlClient.SqlClient
     yield* sql`INSERT INTO checkout_emails (account_id, email, email_key) VALUES ('alice', 'sealed', 'k1'), ('bob', 'sealed', 'k2')`
     // Two cards for one email today, one for the other, one rejected (never reached Bitrefill) and one 2 days old.
-    const add = (id: string, key: string, step: string, price: number, hoursAgo: number, invoice: string | null) =>
-      sql`WITH co AS (INSERT INTO checkouts (account_id, step) VALUES ('test', 'done') RETURNING id) INSERT INTO purchases (checkout_id, id, account_id, idempotency_key, voucher_name, voucher_id, package_value, reference_price, step, email_key, invoice_id, created_at)
+    const add = (
+      id: string,
+      key: string,
+      step: string,
+      price: number,
+      hoursAgo: number,
+      invoice: string | null
+    ) => sql`WITH co AS (INSERT INTO checkouts (account_id, step) VALUES ('test', 'done') RETURNING id) INSERT INTO purchases (checkout_id, id, account_id, idempotency_key, voucher_name, voucher_id, package_value, reference_price, step, email_key, invoice_id, created_at)
           VALUES ((SELECT id FROM co), ${id}, 'alice', ${id}, 'Card', 'amazon-us', '10', ${price}, ${step}, ${key}, ${invoice}, now() - make_interval(hours => ${hoursAgo}))`
     yield* add("00000000-0000-0000-0000-0000000000c1", "k1", "settled", 10_000_000, 1, "i1")
     yield* add("00000000-0000-0000-0000-0000000000c2", "k1", "pay", 5_000_000, 2, "i2")
@@ -328,16 +450,21 @@ test("the overview shows how near the busiest Checkout Email is to Bitrefill's l
 
 test("Stop sales and the shop's status need only the database: they work while Solana doesn't answer, and the overview doesn't", async () => {
   const down = new SolanaUnavailable({ message: "accounts: fetch failed" })
-  const outage = layerFor(world, Chain.of({ ...world.chain, accounts: () => Effect.fail(down), balance: () => Effect.fail(down) }))
-  const r = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const admin = yield* Admin
-    const sales = yield* Sales
-    const overview = yield* Effect.exit(admin.overview)
-    const stopped = yield* admin.setSales(false, "boss")
-    const seen = yield* sales.status
-    const restarted = yield* admin.setSales(true, "boss")
-    return { overview, stopped, seen, restarted }
-  })).pipe(Effect.provide(outage)))
+  const outage = layerFor(
+    world,
+    Chain.of({ ...world.chain, accounts: () => Effect.fail(down), balance: () => Effect.fail(down) })
+  )
+  const r = await Effect.runPromise(
+    Effect.scoped(Effect.gen(function*() {
+      const admin = yield* Admin
+      const sales = yield* Sales
+      const overview = yield* Effect.exit(admin.overview)
+      const stopped = yield* admin.setSales(false, "boss")
+      const seen = yield* sales.status
+      const restarted = yield* admin.setSales(true, "boss")
+      return { overview, stopped, seen, restarted }
+    })).pipe(Effect.provide(outage))
+  )
   assert.ok(Exit.isFailure(r.overview), "the overview reads the program, so it fails without Solana")
   assert.deepEqual([r.stopped.open, r.stopped.reason], [false, "stopped"])
   assert.equal(r.seen.reason, "stopped", "what the panel shows when the overview can't load")
@@ -346,10 +473,19 @@ test("Stop sales and the shop's status need only the database: they work while S
 
 test("the program's pause closes the shop", async () => {
   const paused = funded().world
-  paused.send([paused.program.instruction("set_paused", { owner: paused.owner.publicKey, config: paused.program.config }, { paused: true })], [paused.owner])
-  const r = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    return [yield* (yield* Sales).status, (yield* (yield* Admin).overview).program.paused] as const
-  })).pipe(Effect.provide(layerFor(paused))))
+  paused.send(
+    [paused.program.instruction(
+      "set_paused",
+      { owner: paused.owner.publicKey, config: paused.program.config },
+      { paused: true }
+    )],
+    [paused.owner]
+  )
+  const r = await Effect.runPromise(
+    Effect.scoped(Effect.gen(function*() {
+      return [yield* (yield* Sales).status, (yield* (yield* Admin).overview).program.paused] as const
+    })).pipe(Effect.provide(layerFor(paused)))
+  )
   assert.deepEqual([r[0].open, r[0].reason, r[1]], [false, "paused", true])
 })
 
@@ -372,7 +508,12 @@ test("the attention list shows the oldest first, closest to the customer's Recla
   run(Effect.gen(function*() {
     // 25 stuck purchases, a minute apart.
     for (let i = 0; i < 25; i++) {
-      yield* purchase(`00000000-0000-4000-8000-0000000003${String(i).padStart(2, "0")}`, "stuck", "Bitrefill order outcome unknown", 60 + i)
+      yield* purchase(
+        `00000000-0000-4000-8000-0000000003${String(i).padStart(2, "0")}`,
+        "stuck",
+        "Bitrefill order outcome unknown",
+        60 + i
+      )
     }
     const o = yield* (yield* Admin).overview
     assert.equal(o.purchases.attentionTotal, 25)
@@ -406,15 +547,24 @@ const signAs = (wallet: Keypair, transaction: string) => {
 }
 
 /** Runs `f` on a fresh world, with `sign`: admin "boss" prepares the action and `key` (the owner by default) signs it. */
-const asOwner = <A, E>(f: (w: SolanaWorld, sign: (action: OwnerAction, key?: Keypair) => Effect.Effect<unknown, unknown>) => Effect.Effect<A, E, Admin | Solana>) => {
+const asOwner = <A, E>(
+  f: (
+    w: SolanaWorld,
+    sign: (action: OwnerAction, key?: Keypair) => Effect.Effect<unknown, unknown>
+  ) => Effect.Effect<A, E, Admin | Solana>
+) => {
   const w = solanaWorld()
-  return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const admin = yield* Admin
-    const solana = yield* Solana
-    const sign = (action: OwnerAction, key = w.owner) =>
-      admin.ownerTransaction("boss", action).pipe(Effect.flatMap((t) => admin.sendOwner("boss", signAs(key, t.transaction))))
-    return yield* f(w, sign)
-  })).pipe(Effect.provide(layerFor(w))))
+  return Effect.runPromise(
+    Effect.scoped(Effect.gen(function*() {
+      const admin = yield* Admin
+      const solana = yield* Solana
+      const sign = (action: OwnerAction, key = w.owner) =>
+        admin.ownerTransaction("boss", action).pipe(
+          Effect.flatMap((t) => admin.sendOwner("boss", signAs(key, t.transaction)))
+        )
+      return yield* f(w, sign)
+    })).pipe(Effect.provide(layerFor(w)))
+  )
 }
 
 test("the owner pauses and sets the caps from their own wallet; a non-admin can't prepare anything", () =>
@@ -437,8 +587,16 @@ test("the owner pauses and sets the caps from their own wallet; a non-admin can'
       assert.deepEqual([o.program.paused, o.reserve.maxCashback, o.repay.dailyCap], [true, 300 * USDC, 900 * USDC])
 
       const resume = yield* admin.ownerTransaction("boss", { _tag: "set_paused", paused: false })
-      assert.throws(() => signAs(Keypair.generate(), resume.transaction), /unknown signer/, "only the owner's key can sign it")
-      assert.match((yield* Effect.flip(admin.sendOwner("boss", resume.transaction))).message, /fully signed/, "nothing goes out unsigned")
+      assert.throws(
+        () => signAs(Keypair.generate(), resume.transaction),
+        /unknown signer/,
+        "only the owner's key can sign it"
+      )
+      assert.match(
+        (yield* Effect.flip(admin.sendOwner("boss", resume.transaction))).message,
+        /fully signed/,
+        "nothing goes out unsigned"
+      )
       assert.equal((yield* Effect.flip(admin.sendOwner(alice, resume.transaction)))._tag, "NotFound")
       // The owner's wallet may add its own checks before signing, as Phantom does: it signs alone, so it still lands.
       const theirs = Transaction.from(Buffer.from(resume.transaction, "base64"))
@@ -446,7 +604,8 @@ test("the owner pauses and sets the caps from their own wallet; a non-admin can'
       theirs.sign(w.owner)
       yield* admin.sendOwner("boss", theirs.serialize().toString("base64"))
       assert.equal((yield* solana.config).paused, false)
-    })))
+    })
+  ))
 
 test("the reserve leaves only for the owner's USDC account, opened at the owner's cost, and comes back from it", () =>
   asOwner((w, sign) =>
@@ -460,8 +619,13 @@ test("the reserve leaves only for the owner's USDC account, opened at the owner'
       assert.equal(w.tokens(ownerUsdc), 60n * BigInt(USDC))
       assert.equal((yield* solana.config).free_reserve, 940n * BigInt(USDC))
       const tooMuch = yield* Effect.flip(sign({ _tag: "withdraw_reserve", amount: 10_000 * USDC }))
-      assert.match(String((tooMuch as { message?: string }).message), /free reserve/i, "the program refuses more than is free")
-    })))
+      assert.match(
+        String((tooMuch as { message?: string }).message),
+        /free reserve/i,
+        "the program refuses more than is free"
+      )
+    })
+  ))
 
 test("the owner names a new operator and Pay Wallet, and hands over to a proposed owner who accepts in their own wallet", () =>
   asOwner((w, sign) =>
@@ -479,7 +643,10 @@ test("the owner names a new operator and Pay Wallet, and hands over to a propose
       yield* sign({ _tag: "propose_owner", newOwner: next.publicKey.toBase58() })
       const proposed = yield* solana.config
       assert.ok(proposed.operator.equals(operator.publicKey))
-      assert.ok(proposed.pay_wallet.equals(getAssociatedTokenAddressSync(w.mint, payWallet.publicKey)), "its USDC account, opened at the owner's cost")
+      assert.ok(
+        proposed.pay_wallet.equals(getAssociatedTokenAddressSync(w.mint, payWallet.publicKey)),
+        "its USDC account, opened at the owner's cost"
+      )
       assert.ok(proposed.pending_owner?.equals(next.publicKey))
 
       // The proposed owner's wallet pays its own fee too.
@@ -488,7 +655,8 @@ test("the owner names a new operator and Pay Wallet, and hands over to a propose
       const after = yield* solana.config
       assert.ok(after.owner.equals(next.publicKey))
       assert.equal(after.pending_owner, null)
-    })))
+    })
+  ))
 
 test("the owner names a guardian, who shows in the overview, and removes it", () =>
   asOwner((_, sign) =>
@@ -500,7 +668,8 @@ test("the owner names a guardian, who shows in the overview, and removes it", ()
       assert.equal((yield* admin.overview).program.guardian, guardian)
       yield* sign({ _tag: "set_guardian", guardian: null })
       assert.equal((yield* admin.overview).program.guardian, undefined)
-    })))
+    })
+  ))
 
 test("the owner names a verifier, who shows in the overview, and removes it", () =>
   asOwner((_, sign) =>
@@ -512,7 +681,8 @@ test("the owner names a verifier, who shows in the overview, and removes it", ()
       assert.equal((yield* admin.overview).program.verifier, verifier)
       yield* sign({ _tag: "set_verifier", verifier: null })
       assert.equal((yield* admin.overview).program.verifier, undefined)
-    })))
+    })
+  ))
 
 test("an upgrade shows the buffer's hash first, takes only one the upgrade authority holds, and returns its rent to it", () =>
   asOwner((w, sign) =>
@@ -537,16 +707,30 @@ test("an upgrade shows the buffer's hash first, takes only one the upgrade autho
       const checked = yield* admin.buffer("boss", ours)
       // As solana-verify hashes a build: without its trailing zeros (checked against a CI build's printed hash).
       const hash = createHash("sha256").update(so.subarray(0, so.findLastIndex((b) => b !== 0) + 1)).digest("hex")
-      assert.deepEqual([checked.hash, checked.size, checked.authority], [hash, so.length, w.owner.publicKey.toBase58()], "the hash CI prints for this build")
-      assert.deepEqual(checked.program, { hash, upgradeAuthority: w.owner.publicKey.toBase58(), room: checked.program.room })
+      assert.deepEqual(
+        [checked.hash, checked.size, checked.authority],
+        [hash, so.length, w.owner.publicKey.toBase58()],
+        "the hash CI prints for this build"
+      )
+      assert.deepEqual(checked.program, {
+        hash,
+        upgradeAuthority: w.owner.publicKey.toBase58(),
+        room: checked.program.room
+      })
       assert.ok(checked.program.room >= so.length)
 
       assert.equal((yield* Effect.flip(admin.buffer(alice, ours)))._tag, "NotFound")
       assert.match((yield* Effect.flip(admin.buffer("boss", w.mint.toBase58()))).message, /isn't a program buffer/)
       const theirs = buffer(Keypair.generate().publicKey)
-      assert.match((yield* Effect.flip(admin.ownerTransaction("boss", { _tag: "upgrade", buffer: theirs }))).message, /not the upgrade authority/)
+      assert.match(
+        (yield* Effect.flip(admin.ownerTransaction("boss", { _tag: "upgrade", buffer: theirs }))).message,
+        /not the upgrade authority/
+      )
       const big = buffer(w.owner.publicKey, Buffer.concat([so, Buffer.alloc(checked.program.room, 1)]))
-      assert.match((yield* Effect.flip(admin.ownerTransaction("boss", { _tag: "upgrade", buffer: big }))).message, /extend it first/)
+      assert.match(
+        (yield* Effect.flip(admin.ownerTransaction("boss", { _tag: "upgrade", buffer: big }))).message,
+        /extend it first/
+      )
 
       // The loader refuses an upgrade in the slot the program was deployed in, and LiteSVM deployed it in slot 0.
       w.svm.warpToSlot(w.svm.getClock().slot + 1n)
@@ -554,5 +738,9 @@ test("an upgrade shows the buffer's hash first, takes only one the upgrade autho
       yield* sign({ _tag: "upgrade", buffer: ours })
       assert.equal(w.svm.getAccount(address(ours)).exists, false, "the buffer is spent")
       const back = (w.svm.getBalance(owner) ?? 0n) - before
-      assert.ok(back > 4_999_000_000n && back < 5_000_000_000n, "its rent went back to the owner, less the fee its wallet paid")
-    })))
+      assert.ok(
+        back > 4_999_000_000n && back < 5_000_000_000n,
+        "its rent went back to the owner, less the fee its wallet paid"
+      )
+    })
+  ))

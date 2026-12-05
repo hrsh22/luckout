@@ -36,7 +36,10 @@ export const waysToPay = (sorted: ReadonlyArray<TopUpAsset>): Array<Way> => {
     const i = FEATURED.indexOf(`${w.symbol}:${w.chain}`)
     return i < 0 ? FEATURED.length : i
   }
-  return [USDC_ON_SOLANA, ...ways.map((w, i) => ({ w, i })).sort((a, b) => rank(a.w) - rank(b.w) || a.i - b.i).map(({ w }) => w)]
+  return [
+    USDC_ON_SOLANA,
+    ...ways.map((w, i) => ({ w, i })).sort((a, b) => rank(a.w) - rank(b.w) || a.i - b.i).map(({ w }) => w)
+  ]
 }
 
 // Shared with the bot, which writes the same lines (Agent.ts).
@@ -56,7 +59,10 @@ export interface Tap {
  * The swap-paid tokens at the Deposit Address that this server swaps now (an asset with `swap`), each with its worth
  * at the asset's price.
  */
-export const tapsFor = (held: ReadonlyArray<HeldToken>, assets: ReadonlyArray<Pick<TopUpAsset, "assetId" | "swap" | "price">>): Array<Tap> =>
+export const tapsFor = (
+  held: ReadonlyArray<HeldToken>,
+  assets: ReadonlyArray<Pick<TopUpAsset, "assetId" | "swap" | "price">>
+): Array<Tap> =>
   held.flatMap((h) => {
     const asset = assets.find((a) => a.assetId === h.assetId && a.swap)
     if (!asset) return []
@@ -66,7 +72,7 @@ export const tapsFor = (held: ReadonlyArray<HeldToken>, assets: ReadonlyArray<Pi
   })
 
 /** What a card still needs (at least the 1 USDC Top-Up minimum), rounded up to the cent; or nothing. */
-const needed = (need: number | undefined) => (need ? Math.ceil(Math.max(need, 1_000_000) / 10_000) * 10_000 : undefined)
+const needed = (need: number | undefined) => need ? Math.ceil(Math.max(need, 1_000_000) / 10_000) * 10_000 : undefined
 
 /** A Top-Up's starting amount, in micro-USDC: what a card needs, or $20. */
 export const topUpMicro = (need?: number) => needed(need) ?? 20_000_000

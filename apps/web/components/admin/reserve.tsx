@@ -22,11 +22,25 @@ export function FundReserveSheet({ open, onClose, owner }: { open: boolean; onCl
           label="Amount to add in USDC"
           value={amount}
           onChange={setAmount}
-          picks={[{ label: "$100", micro: 100_000_000 }, { label: "$500", micro: 500_000_000 }, { label: "$1,000", micro: 1_000_000_000 }]}
+          picks={[
+            { label: "$100", micro: 100_000_000 },
+            { label: "$500", micro: 500_000_000 },
+            { label: "$1,000", micro: 1_000_000_000 }
+          ]}
         />
-        <Button size="lg" disabled={!(micro > 0)} onClick={async () => {
-          if (await owner.sign({ _tag: "fund_reserve", amount: micro }, `Adding ${usd(micro)} to the reserve`, `${usd(micro)} added to the reserve`)) onClose()
-        }}>
+        <Button
+          size="lg"
+          disabled={!(micro > 0)}
+          onClick={async () => {
+            if (
+              await owner.sign(
+                { _tag: "fund_reserve", amount: micro },
+                `Adding ${usd(micro)} to the reserve`,
+                `${usd(micro)} added to the reserve`
+              )
+            ) onClose()
+          }}
+        >
           Add {micro > 0 ? usd(micro) : ""}
         </Button>
       </div>
@@ -66,19 +80,32 @@ export function WithdrawSheet<T extends string>({ open, onClose, title, availabl
           label="Amount to withdraw in USDC"
           value={amount}
           onChange={setAmount}
-          picks={[{ label: "Half", micro: Math.floor(available / 2) }, { label: `All ${usd(available)}`, micro: available }]}
+          picks={[
+            { label: "Half", micro: Math.floor(available / 2) },
+            { label: `All ${usd(available)}`, micro: available }
+          ]}
         />
         {to.length > 1 && (
           <div role="radiogroup" aria-label="Send it to" className="flex flex-wrap gap-2">
             {to.map((d) => (
-              <button key={d.id} type="button" role="radio" aria-checked={dest === d.id} onClick={() => setDest(d.id)}
-                className={`pill transition-colors ${dest === d.id ? "bg-ink! text-white" : "bg-soft! text-muted hover:text-ink"}`}>
+              <button
+                key={d.id}
+                type="button"
+                role="radio"
+                aria-checked={dest === d.id}
+                onClick={() => setDest(d.id)}
+                className={`pill transition-colors ${
+                  dest === d.id ? "bg-ink! text-white" : "bg-soft! text-muted hover:text-ink"
+                }`}
+              >
                 {d.label}
               </button>
             ))}
           </div>
         )}
-        {ok && <p className="rounded-[1.25rem] bg-soft p-4 text-sm text-ink-soft">It goes to {label}. {preview(micro)}</p>}
+        {ok && (
+          <p className="rounded-[1.25rem] bg-soft p-4 text-sm text-ink-soft">It goes to {label}. {preview(micro)}</p>
+        )}
         <Button size="lg" disabled={!ok} onClick={async () => (await onWithdraw(micro, dest)) && onClose()}>
           {micro > available ? `Only ${usd(available)} available` : `Withdraw ${micro > 0 ? usd(micro) : ""}`}
         </Button>

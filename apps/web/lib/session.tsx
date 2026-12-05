@@ -74,7 +74,9 @@ const forget = () => {
  */
 const endOnServer = (who: string | undefined) => {
   const saved = load()
-  return who && (!saved || saved.accountId === who) ? api((c) => c.session.signOut(), undefined, "5 seconds").catch(() => {}) : Promise.resolve()
+  return who && (!saved || saved.accountId === who)
+    ? api((c) => c.session.signOut(), undefined, "5 seconds").catch(() => {})
+    : Promise.resolve()
 }
 
 const readAccount = (token: string) => api((c) => c.deposits.account(), token)
@@ -137,11 +139,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
    * may not be in their identity token yet: the token is refreshed and asked again, for a few seconds.
    */
   const toServer = useCallback(async (): Promise<Saved> => {
-    for (let attempt = 0; ; attempt++) {
+    for (let attempt = 0;; attempt++) {
       const [accessToken, identityToken] = await Promise.all([privy.getAccessToken(), getIdentityToken()])
       if (!accessToken || !identityToken) throw new Error("Privy didn't finish signing you in. Try again.")
       try {
-        const s: ServerSession = await api((c) => c.auth.privy({ payload: new PrivySignIn({ accessToken, identityToken }) }))
+        const s: ServerSession = await api((c) =>
+          c.auth.privy({ payload: new PrivySignIn({ accessToken, identityToken }) })
+        )
         return { accountId: s.accountId, expiresAt: s.expiresAt }
       } catch (e) {
         if (!stillMaking(e) || attempt >= 5) throw e
@@ -201,7 +205,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       // Only a sign-in someone tapped gets an answer; Privy's quiet page-load check stays quiet.
       if (!pending.current) return
       const closed = code === "exited_auth_flow"
-      finish({ message: closed ? "Sign-in cancelled." : `Sign-in didn't finish (${code}). Try again.`, cancelled: closed })
+      finish({
+        message: closed ? "Sign-in cancelled." : `Sign-in didn't finish (${code}). Try again.`,
+        cancelled: closed
+      })
     }
   })
 

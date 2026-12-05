@@ -25,7 +25,8 @@ export const ATA_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
  */
 export const SLACK_BPS = 200n
 export const SLACK_MIN = 50_000n
-export const allowed = (paid: bigint) => paid + (paid * SLACK_BPS / 10_000n > SLACK_MIN ? paid * SLACK_BPS / 10_000n : SLACK_MIN)
+export const allowed = (paid: bigint) =>
+  paid + (paid * SLACK_BPS / 10_000n > SLACK_MIN ? paid * SLACK_BPS / 10_000n : SLACK_MIN)
 
 // ---------- base58 ----------
 
@@ -59,7 +60,11 @@ export const base58 = {
 
 // ---------- the transaction ----------
 
-export interface Ix { readonly program: string; readonly accounts: ReadonlyArray<string>; readonly data: Uint8Array }
+export interface Ix {
+  readonly program: string
+  readonly accounts: ReadonlyArray<string>
+  readonly data: Uint8Array
+}
 export interface Decoded {
   /** The bytes every signature signs. */
   readonly message: Uint8Array<ArrayBuffer>
@@ -86,7 +91,7 @@ export const decodeTransaction = (bytes: Uint8Array): Decoded => {
   }
   const take = (b: Uint8Array, n: number) => {
     if (at + n > b.length) refuse("the transaction is cut short")
-    return b.subarray(at, (at += n))
+    return b.subarray(at, at += n)
   }
   take(bytes, 64 * shortVec(bytes))
   const message = Uint8Array.from(bytes.subarray(at))
@@ -108,7 +113,8 @@ export const decodeTransaction = (bytes: Uint8Array): Decoded => {
 
 // ---------- the program's accounts and instructions, from its IDL ----------
 
-const same = (a: ArrayLike<number>, b: ArrayLike<number>) => a.length >= b.length && Array.from(b).every((x, i) => a[i] === x)
+const same = (a: ArrayLike<number>, b: ArrayLike<number>) =>
+  a.length >= b.length && Array.from(b).every((x, i) => a[i] === x)
 const instruction = (name: string) => idl.instructions.find((i) => i.name === name)!
 const slot = (ix: string, account: string) => instruction(ix).accounts.findIndex((a) => a.name === account)
 const discriminator = (name: string) => idl.accounts.find((a) => a.name === name)!.discriminator
@@ -121,7 +127,7 @@ class Reader {
   }
   take(n: number) {
     if (this.at + n > this.b.length) refuse("an account is shorter than its layout")
-    return this.b.subarray(this.at, (this.at += n))
+    return this.b.subarray(this.at, this.at += n)
   }
   u8 = () => this.take(1)[0]!
   u32 = () => {
@@ -193,7 +199,13 @@ const text = (s: string) => new TextEncoder().encode(s)
 
 /** The Checkout as checked: a settle lands only on it, so one check can't be spent twice. */
 export const settleBinding = (checkout: string, co: ReturnType<typeof readCheckout>) =>
-  sha256(text("luckout-settle"), base58.decode(checkout), Uint8Array.of(co.cards.filter((c) => c.status === "Delivered" || c.status === "Drawing").length), u64le(co.advanced), u64le(co.refundPending))
+  sha256(
+    text("luckout-settle"),
+    base58.decode(checkout),
+    Uint8Array.of(co.cards.filter((c) => c.status === "Delivered" || c.status === "Drawing").length),
+    u64le(co.advanced),
+    u64le(co.refundPending)
+  )
 /** The next verified advance: of advances signed together, only one lands. */
 export const advanceBinding = (verifiedAdvances: bigint) => sha256(text("luckout-advance"), u64le(verifiedAdvances))
 
@@ -209,20 +221,43 @@ export const usdc = (amount: string | undefined) => {
 export interface Invoice {
   readonly invoice_status?: string
   /** An unpaid invoice: pay exactly `altBasePrice` base units of the mint `contractAddress` to `address`. */
-  readonly payment_info?: { readonly address?: string; readonly contractAddress?: string; readonly altBasePrice?: number } | null
+  readonly payment_info?: {
+    readonly address?: string
+    readonly contractAddress?: string
+    readonly altBasePrice?: number
+  } | null
   /** A paid one: where it was paid, what it cost (USDC, "0.56"), and the transactions that paid it. */
-  readonly detected_payment_info?: { readonly address?: string; readonly price?: string; readonly incoming_tx_ids?: ReadonlyArray<string> } | null
-  readonly orders?: ReadonlyArray<{ readonly status?: string; readonly refunded?: boolean; readonly product?: { readonly id?: string; readonly value?: unknown } }>
+  readonly detected_payment_info?: {
+    readonly address?: string
+    readonly price?: string
+    readonly incoming_tx_ids?: ReadonlyArray<string>
+  } | null
+  readonly orders?: ReadonlyArray<
+    {
+      readonly status?: string
+      readonly refunded?: boolean
+      readonly product?: { readonly id?: string; readonly value?: unknown }
+    }
+  >
 }
 
 /** A landed transaction as the RPC's getTransaction answers in "json". */
 export interface RpcTransaction {
   readonly meta: {
     readonly err: unknown
-    readonly postTokenBalances?: ReadonlyArray<{ readonly accountIndex: number; readonly mint: string; readonly owner?: string }>
+    readonly postTokenBalances?: ReadonlyArray<
+      { readonly accountIndex: number; readonly mint: string; readonly owner?: string }
+    >
     readonly loadedAddresses?: { readonly writable: ReadonlyArray<string>; readonly readonly: ReadonlyArray<string> }
   } | null
-  readonly transaction: { readonly message: { readonly accountKeys: ReadonlyArray<string>; readonly instructions: ReadonlyArray<{ readonly programIdIndex: number; readonly accounts: ReadonlyArray<number>; readonly data: string }> } }
+  readonly transaction: {
+    readonly message: {
+      readonly accountKeys: ReadonlyArray<string>
+      readonly instructions: ReadonlyArray<
+        { readonly programIdIndex: number; readonly accounts: ReadonlyArray<number>; readonly data: string }
+      >
+    }
+  }
 }
 
 export interface Io {
@@ -243,8 +278,15 @@ const transferOf = (ix: Ix) => {
 
 // ---------- the checks ----------
 
-export interface Request { readonly transaction: string; readonly invoice: { readonly id: string; readonly token: string } }
-export interface Checked { readonly message: Uint8Array<ArrayBuffer>; readonly kind: "settle" | "advance"; readonly checkout: string }
+export interface Request {
+  readonly transaction: string
+  readonly invoice: { readonly id: string; readonly token: string }
+}
+export interface Checked {
+  readonly message: Uint8Array<ArrayBuffer>
+  readonly kind: "settle" | "advance"
+  readonly checkout: string
+}
 
 /** What a refusal was about, for the admins' alert. */
 export class Refused extends Refusal {
@@ -265,28 +307,43 @@ export const check = async (req: Request, program: string, me: string, io: Io): 
   const tx = decodeTransaction(Uint8Array.from(atob(req.transaction), (c) => c.charCodeAt(0)))
   const ours = tx.instructions.filter((ix) => ix.program === program)
   const main = ours[0]
-  const kind = main && same(main.data, instruction("settle").discriminator) ? "settle" : main && same(main.data, instruction("advance").discriminator) ? "advance" : undefined
+  const kind = main && same(main.data, instruction("settle").discriminator)
+    ? "settle"
+    : main && same(main.data, instruction("advance").discriminator)
+    ? "advance"
+    : undefined
   if (!main || !kind) return refuse("it is neither a settle nor an advance")
   const checkout = main.accounts[slot(kind, "checkout")] ?? refuse("it names no Checkout")
   try {
     // Our signature carries only into the program's own check of it: nowhere else, and it pays for nothing.
     const at = tx.keys.indexOf(me)
-    if (at <= 0 || at >= tx.required || at < tx.required - tx.readonlySigned) refuse("it doesn't ask for the verifier as a read-only signer, or makes it pay")
+    if (at <= 0 || at >= tx.required || at < tx.required - tx.readonlySigned) {
+      refuse("it doesn't ask for the verifier as a read-only signer, or makes it pay")
+    }
     const uses = tx.instructions.flatMap((ix) => [ix.program, ...ix.accounts]).filter((k) => k === me).length
-    if (uses !== 1 || main.accounts[slot(kind, "verifier_signer")] !== me) refuse("it names the verifier somewhere besides the program's check")
+    if (uses !== 1 || main.accounts[slot(kind, "verifier_signer")] !== me) {
+      refuse("it names the verifier somewhere besides the program's check")
+    }
     const rest = tx.instructions.filter((ix) => ix.program !== COMPUTE_BUDGET || (ix.data[0] !== 2 && ix.data[0] !== 3))
     if (rest[0] !== main) refuse("it does something before the program's instruction")
 
-    const [configAccount, checkoutAccount] = await Promise.all([io.account(main.accounts[slot(kind, "config")]!), io.account(checkout)])
+    const [configAccount, checkoutAccount] = await Promise.all([
+      io.account(main.accounts[slot(kind, "config")]!),
+      io.account(checkout)
+    ])
     if (configAccount?.owner !== program) refuse("its Config isn't the program's")
     if (checkoutAccount?.owner !== program) refuse("its Checkout isn't open")
     const config = readConfig(configAccount!.data)
     const co = readCheckout(checkoutAccount!.data)
     // The transaction names the state these checks run on, and the program lands it on nothing else (ADR-0018). Read a
     // moment apart, the two can differ: then it is built again, never signed.
-    const binding = kind === "settle" ? await settleBinding(checkout, co) : await advanceBinding(config.verifiedAdvances)
+    const binding = kind === "settle"
+      ? await settleBinding(checkout, co)
+      : await advanceBinding(config.verifiedAdvances)
     if (main.accounts[slot(kind, "verifier_binding")] !== binding) {
-      throw new Unavailable("it names another state of the Checkout than the one read now, or another advance went first: build it again")
+      throw new Unavailable(
+        "it names another state of the Checkout than the one read now, or another advance went first: build it again"
+      )
     }
     const invoice = await io.invoice(req.invoice.id, req.invoice.token)
     if (kind === "settle") await settle(main, rest.slice(1), checkout, config, co, invoice, req.invoice.id, io, program)
@@ -310,19 +367,32 @@ const settle = async (
 ) => {
   // Then at most the Pay Wallet paying a pending refund of this same Checkout into the Vault (ADR-0016).
   const refund = after[0]
-  if (after.length > 1 || (refund && (refund.program !== program || !same(refund.data, instruction("pay_refund").discriminator) || refund.accounts[slot("pay_refund", "checkout")] !== checkout))) {
+  if (
+    after.length > 1 ||
+    (refund &&
+      (refund.program !== program || !same(refund.data, instruction("pay_refund").discriminator) ||
+        refund.accounts[slot("pay_refund", "checkout")] !== checkout))
+  ) {
     refuse("it does more than settle")
   }
   const r = new Reader(ix.data.subarray(8))
   const delivered = Array.from(r.take(r.u32()))
   r.take(r.u32())
   if (delivered.length === 0) refuse("it confirms no card, so it needs no verifier")
-  const confirmed = delivered.map((i) => co.cards[i]?.status === "Pending" ? co.cards[i]!.referencePrice : refuse(`card ${i} isn't Pending`))
+  const confirmed = delivered.map((i) =>
+    co.cards[i]?.status === "Pending" ? co.cards[i]!.referencePrice : refuse(`card ${i} isn't Pending`)
+  )
   const before = co.cards.filter((c) => c.status === "Delivered" || c.status === "Drawing")
 
   // Bitrefill delivered at least as many cards as the Checkout will have delivered.
   const shipped = (invoice.orders ?? []).filter((o) => o.status === "delivered" && !o.refunded).length
-  if (shipped < before.length + delivered.length) refuse(`invoice ${invoiceId} has ${shipped} card(s) delivered, and the Checkout would have ${before.length + delivered.length}`)
+  if (shipped < before.length + delivered.length) {
+    refuse(
+      `invoice ${invoiceId} has ${shipped} card(s) delivered, and the Checkout would have ${
+        before.length + delivered.length
+      }`
+    )
+  }
 
   // What our Pay Wallet paid the invoice's address, by transfers naming this Checkout. One naming another, or none, means
   // the invoice was paid for something else, so it can't stand behind this one.
@@ -332,14 +402,24 @@ const settle = async (
     const landed = await io.transaction(signature)
     if (!landed) throw new Unavailable(`the RPC doesn't have ${signature} yet`)
     if (landed.meta?.err !== null) continue
-    const keys = [...landed.transaction.message.accountKeys, ...(landed.meta.loadedAddresses?.writable ?? []), ...(landed.meta.loadedAddresses?.readonly ?? [])]
+    const keys = [
+      ...landed.transaction.message.accountKeys,
+      ...(landed.meta.loadedAddresses?.writable ?? []),
+      ...(landed.meta.loadedAddresses?.readonly ?? [])
+    ]
     const owner = (k: string | undefined) => landed.meta!.postTokenBalances?.find((b) => keys[b.accountIndex] === k)
     for (const raw of landed.transaction.message.instructions) {
-      const t = transferOf({ program: keys[raw.programIdIndex]!, accounts: raw.accounts.map((i) => keys[i]!), data: base58.decode(raw.data) })
+      const t = transferOf({
+        program: keys[raw.programIdIndex]!,
+        accounts: raw.accounts.map((i) => keys[i]!),
+        data: base58.decode(raw.data)
+      })
       if (!t || t.source !== config.payWallet || t.mint !== config.usdcMint) continue
       const to = owner(t.destination)
       if (to?.owner !== paidTo || to.mint !== config.usdcMint) continue
-      if (t.names.length !== 1 || t.names[0] !== checkout) refuse(`our payment ${signature} of invoice ${invoiceId} doesn't name this Checkout`)
+      if (t.names.length !== 1 || t.names[0] !== checkout) {
+        refuse(`our payment ${signature} of invoice ${invoiceId} doesn't name this Checkout`)
+      }
       paid += t.amount
     }
   }
@@ -355,7 +435,8 @@ const settle = async (
     let worth = 0n
     for (const o of kept) {
       const [id, value] = [String(o.product?.id ?? ""), String(o.product?.value ?? "")]
-      worth += (await io.price(id, value)) ?? refuse(`Bitrefill doesn't sell ${id} ${value} now, so invoice ${invoiceId}'s delivered cards can't be priced`)
+      worth += (await io.price(id, value)) ??
+        refuse(`Bitrefill doesn't sell ${id} ${value} now, so invoice ${invoiceId}'s delivered cards can't be priced`)
     }
     if (worth < bound) bound = worth
   }
@@ -366,11 +447,23 @@ const settle = async (
   const taken = now < co.advanced ? now : co.advanced
   const owed = before.reduce((s, c) => s + c.referencePrice, 0n) + now + co.advanced + co.refundPending - taken
   if (owed > allowed(bound)) {
-    refuse(`the Vault would send the Pay Wallet ${usd(owed)} for this Checkout, more than the ${usd(bound)} ${kept.length < orders.length ? "the cards Bitrefill delivered cost on" : "it paid"} invoice ${invoiceId}`)
+    refuse(
+      `the Vault would send the Pay Wallet ${usd(owed)} for this Checkout, more than the ${usd(bound)} ${
+        kept.length < orders.length ? "the cards Bitrefill delivered cost on" : "it paid"
+      } invoice ${invoiceId}`
+    )
   }
 }
 
-const advance = async (ix: Ix, after: ReadonlyArray<Ix>, checkout: string, config: ReturnType<typeof readConfig>, invoice: Invoice, invoiceId: string, io: Io) => {
+const advance = async (
+  ix: Ix,
+  after: ReadonlyArray<Ix>,
+  checkout: string,
+  config: ReturnType<typeof readConfig>,
+  invoice: Invoice,
+  invoiceId: string,
+  io: Io
+) => {
   const amount = new Reader(ix.data.subarray(8)).u64()
   const pay = invoice.payment_info
   if (invoice.invoice_status !== "unpaid" || !pay?.address) refuse(`invoice ${invoiceId} isn't waiting for its payment`)
@@ -378,15 +471,25 @@ const advance = async (ix: Ix, after: ReadonlyArray<Ix>, checkout: string, confi
   // Opening the invoice address's USDC account (the ATA program checks it is that address's), then the payment into it.
   const [open, transfer] = after
   const t = transfer && transferOf(transfer)
-  if (after.length !== 2 || !open || open.program !== ATA_PROGRAM || open.data.length !== 1 || open.data[0] !== 1 || !t) refuse("it isn't an advance with one payment")
-  if (open!.accounts[2] !== pay!.address || open!.accounts[3] !== config.usdcMint || t!.destination !== open!.accounts[1]) refuse(`its payment doesn't go to invoice ${invoiceId}'s address`)
-  if (t!.source !== config.payWallet || t!.mint !== config.usdcMint || t!.decimals !== 6) refuse("its payment isn't USDC from the Pay Wallet")
-  if (t!.amount !== BigInt(pay!.altBasePrice ?? -1)) refuse(`its payment of ${usd(t!.amount)} isn't what invoice ${invoiceId} costs`)
+  if (
+    after.length !== 2 || !open || open.program !== ATA_PROGRAM || open.data.length !== 1 || open.data[0] !== 1 || !t
+  ) refuse("it isn't an advance with one payment")
+  if (
+    open!.accounts[2] !== pay!.address || open!.accounts[3] !== config.usdcMint || t!.destination !== open!.accounts[1]
+  ) refuse(`its payment doesn't go to invoice ${invoiceId}'s address`)
+  if (t!.source !== config.payWallet || t!.mint !== config.usdcMint || t!.decimals !== 6) {
+    refuse("its payment isn't USDC from the Pay Wallet")
+  }
+  if (t!.amount !== BigInt(pay!.altBasePrice ?? -1)) {
+    refuse(`its payment of ${usd(t!.amount)} isn't what invoice ${invoiceId} costs`)
+  }
   if (t!.names.length !== 1 || t!.names[0] !== checkout) refuse("its payment doesn't name the Checkout it advances")
   if (amount > t!.amount) refuse(`it advances ${usd(amount)}, more than the payment`)
   // Paid already, and Bitrefill hasn't seen it yet: never twice.
   const held = await io.account(t!.destination!)
-  if (held?.owner === TOKEN_PROGRAM && held.data.length >= 72 && new Reader(held.data.subarray(64)).u64() > 0n) refuse(`invoice ${invoiceId}'s address already holds USDC`)
+  if (held?.owner === TOKEN_PROGRAM && held.data.length >= 72 && new Reader(held.data.subarray(64)).u64() > 0n) {
+    refuse(`invoice ${invoiceId}'s address already holds USDC`)
+  }
 }
 
 const usd = (micro: bigint) => `$${(Number(micro) / 1e6).toFixed(2)}`

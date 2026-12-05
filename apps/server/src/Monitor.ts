@@ -95,7 +95,7 @@ export const receiptOf = (
   if (usdc.some((t) => t.account.equals(accounts.vault) && t.change < 0n)) return undefined
   const amount = usdc.find((t) => t.account.equals(accounts.payWallet))?.change ?? 0n
   if (amount <= 0n) return undefined
-  const from = usdc.filter((t) => t.change < 0n).sort((a, b) => (a.change < b.change ? -1 : 1))[0]
+  const from = usdc.filter((t) => t.change < 0n).sort((a, b) => a.change < b.change ? -1 : 1)[0]
   return { amount, sender: from?.owner?.toBase58(), time: ran.time }
 }
 
@@ -113,14 +113,19 @@ export const invoiceWord = Effect.gen(function*() {
   for (const c of yield* owedRefunds) {
     const { invoice_id: invoiceId, invoice_token: sealed } = c
     if (!invoiceId || !sealed) continue
-    yield* Effect.suspend(() => bitrefill.invoice(invoiceId, String(unsealWith(key.value, `invoice:${c.id}`, sealed)))).pipe(
-      Effect.flatMap(({ recipients: _, ...kept }) =>
-        sql`UPDATE checkouts SET bitrefill = ${JSON.stringify(kept)}::jsonb,
-              bitrefill_refunded_at = ${refundWord(kept) === "yes" ? sql`COALESCE(bitrefill_refunded_at, now())` : sql`bitrefill_refunded_at`}
-            WHERE id = ${c.id}`
-      ),
-      Effect.catchCause((cause) => Effect.logWarning(`monitor: couldn't read Bitrefill's invoice ${invoiceId}`, cause))
-    )
+    yield* Effect.suspend(() => bitrefill.invoice(invoiceId, String(unsealWith(key.value, `invoice:${c.id}`, sealed))))
+      .pipe(
+        Effect.flatMap((
+          { recipients: _, ...kept }
+        ) => sql`UPDATE checkouts SET bitrefill = ${JSON.stringify(kept)}::jsonb,
+              bitrefill_refunded_at = ${
+                refundWord(kept) === "yes" ? sql`COALESCE(bitrefill_refunded_at, now())` : sql`bitrefill_refunded_at`
+              }
+            WHERE id = ${c.id}`),
+        Effect.catchCause((cause) =>
+          Effect.logWarning(`monitor: couldn't read Bitrefill's invoice ${invoiceId}`, cause)
+        )
+      )
   }
 })
 
@@ -148,17 +153,24 @@ export const refundWatch = Effect.gen(function*() {
   // Look: from where the last look stopped, if it started early enough, else from the oldest payment still owed a refund.
   const config = yield* solana.config
   const last = yield* readSetting("refund_watch", Scanned, null)
-  const from = last && last.since <= time(oldest.ordered_at) ? last : { signature: oldest.pay_sig, since: time(oldest.ordered_at) }
+  const from = last && last.since <= time(oldest.ordered_at)
+    ? last
+    : { signature: oldest.pay_sig, since: time(oldest.ordered_at) }
   const fresh = (yield* solana.signatures(config.pay_wallet, SCAN_LIMIT, from.signature)).reverse()
   let seen = from.signature
   for (const signature of fresh) {
     const ran = yield* solana.landed(signature)
     // Listed but not readable yet: the next pass starts here.
     if (!ran) break
-    const r = receiptOf(ran, { payWallet: config.pay_wallet, vault: config.vault, mint: config.usdc_mint }, [config.owner, ...(solana.payWallet ? [solana.payWallet] : [])])
+    const r = receiptOf(ran, { payWallet: config.pay_wallet, vault: config.vault, mint: config.usdc_mint }, [
+      config.owner,
+      ...(solana.payWallet ? [solana.payWallet] : [])
+    ])
     if (r) {
       yield* sql`INSERT INTO pay_wallet_receipts (signature, amount, sender, landed_at)
-                 VALUES (${signature}, ${Number(r.amount)}, ${r.sender ?? null}, ${new Date(r.time * 1000)}) ON CONFLICT DO NOTHING`.pipe(Effect.orDie)
+                 VALUES (${signature}, ${Number(r.amount)}, ${r.sender ?? null}, ${new Date(
+                   r.time * 1000
+                 )}) ON CONFLICT DO NOTHING`.pipe(Effect.orDie)
     }
     seen = signature
   }
@@ -167,7 +179,9 @@ export const refundWatch = Effect.gen(function*() {
   // Match: each transfer no checkout has taken yet, oldest first.
   const receipts = yield* sql<{ signature: string; amount: string; sender: string | null; landed_at: Date | string }>`
     SELECT signature, amount::text AS amount, sender, landed_at FROM pay_wallet_receipts r
-    WHERE landed_at >= ${new Date(time(oldest.ordered_at))} AND NOT EXISTS (SELECT 1 FROM checkouts WHERE claimed_tx = r.signature)
+    WHERE landed_at >= ${new Date(
+      time(oldest.ordered_at)
+    )} AND NOT EXISTS (SELECT 1 FROM checkouts WHERE claimed_tx = r.signature)
     ORDER BY landed_at, signature`.pipe(Effect.orDie)
   const open = [...owed]
   for (const r of receipts) {
@@ -176,7 +190,9 @@ export const refundWatch = Effect.gen(function*() {
       open.filter((c) => {
         if (time(c.ordered_at) > time(r.landed_at) || c.not_refunds.includes(r.signature)) return false
         const owes = BigInt(c.owed)
-        return short ? c.bitrefill_refunded_at !== null && got < owes && got * 100n >= owes * SHORT_REFUND_PERCENT : got === owes
+        return short
+          ? c.bitrefill_refunded_at !== null && got < owes && got * 100n >= owes * SHORT_REFUND_PERCENT
+          : got === owes
       })
     const exact = fits(false)
     const pool = exact.length > 0 ? exact : fits(true)
@@ -191,11 +207,18 @@ export const refundWatch = Effect.gen(function*() {
       WHERE id = ${c.id} AND claimed_tx IS NULL RETURNING id`.pipe(Effect.orDie)
     if (!taken) continue
     const what = `Bitrefill's refund for invoice ${c.invoice_id ?? "?"} (checkout ${c.id})`
-    const amount = usd(got) + (short > 0n ? ` (${usd(short)} short of the ${usd(BigInt(c.owed))} owed: Bitrefill says it refunded, so the rest is taken as its fee)` : "")
+    const amount = usd(got) +
+      (short > 0n
+        ? ` (${usd(short)} short of the ${
+          usd(BigInt(c.owed))
+        } owed: Bitrefill says it refunded, so the rest is taken as its fee)`
+        : "")
     yield* alerts.admin(
       c.pay_to !== null && c.pay_to === r.sender
         ? `${what} reached the Pay Wallet: ${amount} from the address we paid, in ${r.signature}. Recorded; nothing to do.`
-        : `${what} looks like it reached the Pay Wallet: ${amount} in ${r.signature}, but from ${r.sender ?? "an address we can't tell"}, not the address we paid. Recorded; check it, and clear the mark in the admin panel if it isn't the refund.`
+        : `${what} looks like it reached the Pay Wallet: ${amount} in ${r.signature}, but from ${
+          r.sender ?? "an address we can't tell"
+        }, not the address we paid. Recorded; check it, and clear the mark in the admin panel if it isn't the refund.`
     )
   }
 })
@@ -222,7 +245,9 @@ export const refundReminders = Effect.gen(function*() {
     const invoice = `invoice ${c.invoice_id ?? "?"} (checkout ${c.id})`
     yield* alerts.admin(
       due.elsewhere
-        ? `Bitrefill says it refunded ${invoice}, but nothing matching has reached the Pay Wallet in a day: ${usd(Number(c.owed))} owed, our payment ${c.pay_sig}. ` +
+        ? `Bitrefill says it refunded ${invoice}, but nothing matching has reached the Pay Wallet in a day: ${
+          usd(Number(c.owed))
+        } owed, our payment ${c.pay_sig}. ` +
           `The refund went somewhere else: ask Bitrefill support where, naming the invoice (deploy/RUNBOOK.md). Said again in a week if it still hasn't come.`
         : `Bitrefill's refund for ${invoice} hasn't reached the Pay Wallet ${REFUND_DUE_DAYS} days after we paid: ${
           usd(Number(c.owed))
@@ -246,13 +271,19 @@ export const Monitor = Layer.effectDiscard(
     const purchases = Effect.gen(function*() {
       const [r] = yield* sql<{ stuck: number; late: number; owed: number }>`
         SELECT count(*) FILTER (WHERE step = 'stuck')::int AS stuck,
-               count(*) FILTER (WHERE step IN ${sql.in(OPEN_STEPS)} AND created_at < now() - interval '15 minutes')::int AS late,
+               count(*) FILTER (WHERE step IN ${
+                 sql.in(OPEN_STEPS)
+               } AND created_at < now() - interval '15 minutes')::int AS late,
                count(*) FILTER (WHERE refund_pending > 0 AND refund_paid_at IS NULL AND updated_at < now() - interval '1 hour')::int AS owed
         FROM purchases`
       if (r && r.stuck > 0) yield* alerts.admin(`${r.stuck} purchase(s) stuck; see deploy/RUNBOOK.md`)
       if (r && r.late > 0) yield* alerts.admin(`${r.late} purchase(s) still unfinished after 15 minutes`)
       // A customer's money (ADR-0016): the Pay Wallet pays it as soon as it holds it, so an hour means it's short.
-      if (r && r.owed > 0) yield* alerts.admin(`${r.owed} failed card(s) still wait over an hour for their refund from the Pay Wallet; top it up, or get Bitrefill's refund in (deploy/RUNBOOK.md)`)
+      if (r && r.owed > 0) {
+        yield* alerts.admin(
+          `${r.owed} failed card(s) still wait over an hour for their refund from the Pay Wallet; top it up, or get Bitrefill's refund in (deploy/RUNBOOK.md)`
+        )
+      }
     })
 
     /** Says `text` on the drop under the line, then once a day while it lasts (LOW_REPEAT_MS). */
@@ -275,7 +306,9 @@ export const Monitor = Layer.effectDiscard(
         yield* low(
           "feePayer",
           (yield* solana.balance(solana.feePayer)) < LOW_LINES.feePayer,
-          `the fee payer ${solana.feePayer.toBase58()} has under ${solText(LOW_LINES.feePayer)} left; every purchase, deposit and Draw stops when it runs out`
+          `the fee payer ${solana.feePayer.toBase58()} has under ${
+            solText(LOW_LINES.feePayer)
+          } left; every purchase, deposit and Draw stops when it runs out`
         )
       }
       const config = yield* solana.config
@@ -284,7 +317,9 @@ export const Monitor = Layer.effectDiscard(
       yield* low(
         "float",
         usdc < LOW_LINES.float,
-        `the Pay Wallet's float is down to ${Number(usdc) / 1e6} USDC; checkouts advance what it lacks from their own money until the repay cap fills, then wait`
+        `the Pay Wallet's float is down to ${
+          Number(usdc) / 1e6
+        } USDC; checkouts advance what it lacks from their own money until the repay cap fills, then wait`
       )
       // `settle` repays the float, and advances top it up, only up to the owner's daily cap: past it, the float runs down
       // while Proceeds grow, and checkouts the float can't cover wait.
@@ -293,14 +328,16 @@ export const Monitor = Layer.effectDiscard(
       yield* low(
         "repayCap",
         config.repay_daily_cap > 0n && repaid * 5n >= config.repay_daily_cap * 4n,
-        `today's repayments and advances to the Pay Wallet reached ${Number(repaid) / 1e6} of the ${Number(config.repay_daily_cap) / 1e6} USDC daily cap; raise it in the admin panel`
+        `today's repayments and advances to the Pay Wallet reached ${Number(repaid) / 1e6} of the ${
+          Number(config.repay_daily_cap) / 1e6
+        } USDC daily cap; raise it in the admin panel`
       )
     })
 
     const cosigns = Effect.gen(function*() {
       const today = yield* solana.cosignsToday
       const total = today.reduce((sum, [, n]) => sum + n, 0)
-      const [busiest, most] = today.reduce<readonly [string, number]>((a, b) => (b[1] > a[1] ? b : a), ["", 0])
+      const [busiest, most] = today.reduce<readonly [string, number]>((a, b) => b[1] > a[1] ? b : a, ["", 0])
       yield* low(
         "cosigns",
         total >= COSIGN_ALERT,
@@ -318,7 +355,11 @@ export const Monitor = Layer.effectDiscard(
       const config = yield* solana.config
       const [known, open] = yield* Effect.all([
         sql<{ account_id: string }>`SELECT account_id FROM known_accounts`.pipe(Effect.orDie),
-        sql<{ address: string }>`SELECT address FROM checkouts WHERE address IS NOT NULL AND step NOT IN ('done', 'rejected')`.pipe(Effect.orDie)
+        sql<
+          { address: string }
+        >`SELECT address FROM checkouts WHERE address IS NOT NULL AND step NOT IN ('done', 'rejected')`.pipe(
+          Effect.orDie
+        )
       ])
       const wallets = known.flatMap((r) => {
         try {
@@ -334,14 +375,25 @@ export const Monitor = Layer.effectDiscard(
       ])
       const held = vault ? vault.data.readBigUInt64LE(64) : 0n
       const balances = customers.reduce((sum, c) => sum + (c?.balance ?? 0n), 0n)
-      const inFlight = checkouts.reduce((sum, co) =>
-        sum + (co?.cards ?? []).reduce((s, card) =>
-          s + (card.status.kind === "Pending" ? card.max_price : card.status.kind === "Drawing" ? card.max_price - card.reference_price : 0n), 0n), 0n)
+      const inFlight = checkouts.reduce(
+        (sum, co) =>
+          sum + (co?.cards ?? []).reduce((s, card) =>
+            s + (card.status.kind === "Pending"
+              ? card.max_price
+              : card.status.kind === "Drawing"
+              ? card.max_price - card.reference_price
+              : 0n), 0n),
+        0n
+      )
       const owed = balances + config.free_reserve + config.locked_reserve + config.proceeds + inFlight - config.advanced
       if (held < owed) {
         yield* alerts.admin(
-          `the Vault holds ${Number(held) / 1e6} USDC, less than the program owes: ${Number(owed) / 1e6} (Balances ${Number(balances) / 1e6}, ` +
-            `reserve and Proceeds ${Number(config.free_reserve + config.locked_reserve + config.proceeds) / 1e6}, open Checkouts ${Number(inFlight) / 1e6} ` +
+          `the Vault holds ${Number(held) / 1e6} USDC, less than the program owes: ${Number(owed) / 1e6} (Balances ${
+            Number(balances) / 1e6
+          }, ` +
+            `reserve and Proceeds ${
+              Number(config.free_reserve + config.locked_reserve + config.proceeds) / 1e6
+            }, open Checkouts ${Number(inFlight) / 1e6} ` +
             `less ${Number(config.advanced) / 1e6} advanced). Pause the program and investigate now.`
         )
       }
@@ -350,16 +402,24 @@ export const Monitor = Layer.effectDiscard(
     // A Draw waits only for MagicBlock (about a second, or a new request after two minutes); one still unfinished after
     // ten minutes needs a look.
     const draws = Effect.gen(function*() {
-      const [r] = yield* sql<{ n: number }>`SELECT count(*)::int AS n FROM checkouts WHERE step = 'draw' AND updated_at < now() - interval '10 minutes'`.pipe(Effect.orDie)
+      const [r] = yield* sql<
+        { n: number }
+      >`SELECT count(*)::int AS n FROM checkouts WHERE step = 'draw' AND updated_at < now() - interval '10 minutes'`
+        .pipe(Effect.orDie)
       if (r && r.n > 0) yield* alerts.admin(`${r.n} checkout(s) have a Draw still unfinished after 10 minutes`)
     })
 
     // A settlement waits only for the chain and, while the owner has named one, the verifier (ADR-0018). Ten minutes means
     // one of them is down: codes still show, but the Pay Wallet isn't repaid.
     const settles = Effect.gen(function*() {
-      const [r] = yield* sql<{ n: number }>`SELECT count(*)::int AS n FROM checkouts WHERE step = 'settle' AND updated_at < now() - interval '10 minutes'`.pipe(Effect.orDie)
+      const [r] = yield* sql<
+        { n: number }
+      >`SELECT count(*)::int AS n FROM checkouts WHERE step = 'settle' AND updated_at < now() - interval '10 minutes'`
+        .pipe(Effect.orDie)
       if (r && r.n > 0) {
-        yield* alerts.admin(`${r.n} checkout(s) have waited over 10 minutes to settle, so the Pay Wallet isn't repaid; if the verifier is down, fix it, or remove it in the Admin panel`)
+        yield* alerts.admin(
+          `${r.n} checkout(s) have waited over 10 minutes to settle, so the Pay Wallet isn't repaid; if the verifier is down, fix it, or remove it in the Admin panel`
+        )
       }
     })
 

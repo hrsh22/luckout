@@ -4,14 +4,15 @@
 
 export type RedemptionField = { readonly label: string; readonly value: string }
 
-const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined)
+const text = (v: unknown) => typeof v === "string" && v.trim() ? v.trim() : undefined
 
 export const redemptionFields = (r: Readonly<Record<string, unknown>> | undefined) => {
   const extra = r?.extraFields
-  const extras: Array<RedemptionField> = Object.entries(extra !== null && typeof extra === "object" ? extra : {}).flatMap(([label, v]) => {
-    const value = text(v)
-    return value ? [{ label, value }] : []
-  })
+  const extras: Array<RedemptionField> = Object.entries(extra !== null && typeof extra === "object" ? extra : {})
+    .flatMap(([label, v]) => {
+      const value = text(v)
+      return value ? [{ label, value }] : []
+    })
   const code = text(r?.code)
   const pin = text(r?.pin)
   const pinIsCode = !code && extras.some((e) => /\bpin\b/i.test(e.label))

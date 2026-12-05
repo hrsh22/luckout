@@ -5,15 +5,15 @@ Every Lucky Buy, whatever its size and whichever Game Version the customer picks
 A Lucky Buy debits its Maximum Price up front, and the Draw pays Cashback as a share of what the customer paid, in 10% slabs. Small Cashback is common and big Cashback is rare. Every slab leaves the customer below the Reference Price, so Cashback always means they paid less than a Standard Purchase would cost; no table may pay Cashback that still leaves the price above normal. The Game Versions differ only in how much extra is paid up front and in how often and how big the Cashback is:
 
 | Cashback, as a share of what was paid | Lite (+10%) | Classic (+20%) | Jackpot (+50%) |
-| --- | ---: | ---: | ---: |
-| 100% (free) | 1% | 2% | 10% |
-| 50% | 1% | 3% | 12% |
-| 40% | — | 4% | 34% |
-| 30% | 1% | 7% | — |
-| 20% | 2% | 24% | — |
-| 10% | 18% | — | — |
-| None | 77% | 60% | 44% |
-| **Any Cashback** | **23%** | **40%** | **56%** |
+| ------------------------------------- | ----------: | -------------: | -------------: |
+| 100% (free)                           |          1% |             2% |            10% |
+| 50%                                   |          1% |             3% |            12% |
+| 40%                                   |           — |             4% |            34% |
+| 30%                                   |          1% |             7% |              — |
+| 20%                                   |          2% |            24% |              — |
+| 10%                                   |         18% |              — |              — |
+| None                                  |         77% |            60% |            44% |
+| **Any Cashback**                      |     **23%** |        **40%** |        **56%** |
 
 On a ₹500 voucher, Classic costs ₹600 up front, and 20% back means paying ₹480. Each version's smallest slab is the smallest that still leaves the customer below the Reference Price: 10% for Lite, 20% for Classic, 40% for Jackpot. The contract stores each table as Final Price shares of the Lucky Amount; Classic is 0, 6,000, 7,200, 8,400, 9,600 and 12,000 basis points.
 

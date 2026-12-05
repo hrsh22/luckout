@@ -63,11 +63,17 @@ export function TelegramLink() {
   const s = dataOf(status)
   return (
     <div className="card relative flex flex-col gap-4 overflow-hidden p-6 sm:flex-row sm:items-center">
-      <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-sky-soft text-[#2B7CC4]"><Send /></span>
+      <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-sky-soft text-[#2B7CC4]">
+        <Send />
+      </span>
       <div className="min-w-0 flex-1">
-        <p className="font-display text-xl font-extrabold">{s?.linked ? `Connected to ${s.telegramName}` : "Buy from Telegram"}</p>
+        <p className="font-display text-xl font-extrabold">
+          {s?.linked ? `Connected to ${s.telegramName}` : "Buy from Telegram"}
+        </p>
         <p className="text-[15px] text-ink-soft">
-          {s?.linked ? "Buys only when you tap Buy, within your limits." : "Ask the bot for a card. Nothing's bought until you tap Buy."}
+          {s?.linked
+            ? "Buys only when you tap Buy, within your limits."
+            : "Ask the bot for a card. Nothing's bought until you tap Buy."}
         </p>
       </div>
       {!s
@@ -76,10 +82,23 @@ export function TelegramLink() {
         ? (
           <div className="flex shrink-0 items-center gap-1">
             <Button variant="ghost" loading={busy} onClick={disconnect}>Disconnect</Button>
-            {s.botUrl && <a href={s.botUrl} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: "light" })}>Open the bot</a>}
+            {s.botUrl && (
+              <a
+                href={s.botUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={buttonVariants({ variant: "light" })}
+              >
+                Open the bot
+              </a>
+            )}
           </div>
         )
-        : <Button loading={busy} onClick={connect} disabled={!s.botUrl}>{s.botUrl ? "Connect Telegram" : "Bot offline"}</Button>}
+        : (
+          <Button loading={busy} onClick={connect} disabled={!s.botUrl}>
+            {s.botUrl ? "Connect Telegram" : "Bot offline"}
+          </Button>
+        )}
     </div>
   )
 }
