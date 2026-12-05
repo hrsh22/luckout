@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next"
 import localFont from "next/font/local"
 import { preconnect } from "react-dom"
 import { VercelInsights } from "@/components/vercel-insights"
+import { signedInHint } from "@/lib/session-hint"
 import { siteUrl } from "@/lib/site"
 import "./globals.css"
 
@@ -39,7 +40,16 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   // crossOrigin, as the calls carry the session cookie.
   if (process.env.NEXT_PUBLIC_API_URL) preconnect(process.env.NEXT_PUBLIC_API_URL)
   return (
-    <html lang="en" data-scroll-behavior="smooth" className={`${general.variable} ${cabinet.variable}`}>
+    // suppressHydrationWarning: the hint below may add data-signed-in before React reads <html>.
+    <html
+      lang="en"
+      data-scroll-behavior="smooth"
+      className={`${general.variable} ${cabinet.variable}`}
+      suppressHydrationWarning
+    >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: signedInHint }} />
+      </head>
       <body className="min-h-dvh overflow-x-clip">
         {children}
         <VercelInsights />

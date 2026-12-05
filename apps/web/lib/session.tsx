@@ -8,6 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { api, errorMessage, UNAUTHORIZED } from "./api"
 import { claimCart, releaseCart } from "./cart"
 import { nameOf, onPrivy, privyWallet, type Saved, stillMaking } from "./session-rules.ts"
+import { markSignedIn, STORAGE } from "./session-hint.ts"
 
 /** The customer's Customer account in the program (amounts are micro-USDC strings). */
 export type ContractAccount = CustomerAccount
@@ -44,8 +45,6 @@ interface Session {
   resync(): Promise<void>
 }
 
-const STORAGE = "luckout.session"
-
 const SessionContext = createContext<Session | null>(null)
 
 const load = (): Saved | undefined => {
@@ -59,11 +58,13 @@ const load = (): Saved | undefined => {
 const save = (s: Saved) => {
   try {
     localStorage.setItem(STORAGE, JSON.stringify(s))
+    markSignedIn(true)
   } catch {}
 }
 const forget = () => {
   try {
     localStorage.removeItem(STORAGE)
+    markSignedIn(false)
   } catch {}
 }
 /**

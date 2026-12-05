@@ -82,10 +82,37 @@ export function AppNav() {
                 <AccountMenu id={accountId} />
               </>
             )
-            : ready && <SignInButton size="sm" />}
+            : ready
+            ? <SignInButton size="sm" />
+            : <Pending />}
         </>
       }
     />
+  )
+}
+
+/**
+ * While Privy loads: the balance and account's shapes if this browser was signed in last time (the hint set before
+ * the first paint), else the Sign in button, still off. Either way nothing pops in or moves once it's known.
+ */
+function Pending() {
+  return (
+    <>
+      <span className="hidden items-center gap-2 signed-in:flex" aria-hidden="true">
+        <span className="flex h-10 items-center gap-2 rounded-full bg-gold-soft px-4 text-gold-ink">
+          <Wallet size={16} />
+          <span className="skeleton h-4 w-12 rounded-full" />
+        </span>
+        <span className="flex h-10 items-center gap-2 rounded-full bg-soft py-1 pr-3 pl-1">
+          <span className="skeleton size-8 rounded-full" />
+          <span className="skeleton hidden h-4 w-20 rounded-full lg:block" />
+          <ChevronDown size={16} className="text-muted" />
+        </span>
+      </span>
+      <span className="contents signed-in:hidden">
+        <SignInButton size="sm" />
+      </span>
+    </>
   )
 }
 
