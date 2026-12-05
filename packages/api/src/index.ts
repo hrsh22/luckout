@@ -1057,14 +1057,14 @@ export const LookupSettings = Schema.Struct({
 ))
 export type LookupSettings = typeof LookupSettings.Type
 
-/** What the lookups did lately, for the admin panel. */
-export class LookupStats extends Schema.Class<LookupStats>("LookupStats")({
-  /** Visitors' logins kept now. */
+/** What a pool of guest logins did lately (price lookups or orders), for the admin panel. */
+export class LoginStats extends Schema.Class<LoginStats>("LoginStats")({
+  /** Logins kept now. */
   active: Schema.Int,
   /** New logins in the last minute and the last hour. */
   newLastMinute: Schema.Int,
   newLastHour: Schema.Int,
-  /** Lookups in the last hour on visitors' own logins, and on the shared allowance instead (no login: off, capped or paused). */
+  /** Calls in the last hour on visitors' or customers' own logins, and on the shared one instead (no login: off, capped or paused). */
   ownLastHour: Schema.Int,
   sharedLastHour: Schema.Int,
   /** Logins Bitrefill refused or didn't answer in the last hour. */
@@ -1076,7 +1076,37 @@ export class LookupStats extends Schema.Class<LookupStats>("LookupStats")({
 export class AdminLookups extends Schema.Class<AdminLookups>("AdminLookups")({
   settings: LookupSettings,
   defaults: LookupSettings,
-  stats: LookupStats
+  stats: LoginStats
+}) {}
+
+/**
+ * How guest orders reach Bitrefill (OrderLogins.ts): each customer's orders and delivery checks on a guest login of
+ * their own, which Bitrefill allows 30 calls a minute, and behind it the one shared guest login, as before.
+ */
+export const OrderLoginSettings = Schema.Struct({
+  /** Off: every order and delivery check uses the shared guest login. */
+  enabled: Schema.Boolean,
+  /** Calls a minute on one customer's login (an order is 1, a card on its way about 12), under Bitrefill's 30. */
+  perCustomer: whole(1, 28),
+  /** New logins one customer may get in an hour. */
+  newPerCustomerHour: whole(1, 60),
+  /** New logins a minute for everyone together. */
+  newPerMinute: whole(1, 600),
+  /** A login unused this many minutes is dropped. */
+  idleMinutes: whole(5, 360),
+  /** The most logins kept at once: past it, the one unused longest goes. */
+  maxKept: whole(100, 100_000),
+  /** After 3 failed logins in a row, no new one for this many minutes. */
+  pauseMinutes: whole(1, 240),
+  /** Delivery checks a minute on the shared guest login, for everyone without a login of their own; the rest of its 30 place orders. */
+  sharedPolls: whole(1, 25)
+})
+export type OrderLoginSettings = typeof OrderLoginSettings.Type
+
+export class AdminOrderLogins extends Schema.Class<AdminOrderLogins>("AdminOrderLogins")({
+  settings: OrderLoginSettings,
+  defaults: OrderLoginSettings,
+  stats: LoginStats
 }) {}
 
 // Left out of /openapi.json: to anyone but an admin, these endpoints don't exist.
@@ -1102,6 +1132,13 @@ export class AdminApi extends HttpApiGroup.make("admin").add(
   HttpApiEndpoint.post("setLookups", "/admin/lookups", {
     payload: LookupSettings,
     success: AdminLookups,
+    error: NotFound
+  }),
+  /** How guest orders reach Bitrefill (OrderLoginSettings), and what those logins did lately. */
+  HttpApiEndpoint.get("orderLogins", "/admin/order-logins", { success: AdminOrderLogins, error: NotFound }),
+  HttpApiEndpoint.post("setOrderLogins", "/admin/order-logins", {
+    payload: OrderLoginSettings,
+    success: AdminOrderLogins,
     error: NotFound
   }),
   HttpApiEndpoint.post("retry", "/admin/purchases/:id/retry", {

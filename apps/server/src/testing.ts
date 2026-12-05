@@ -18,6 +18,7 @@ import { Alerts } from "./Alerts.ts"
 import { Bitrefill } from "./Bitrefill.ts"
 import { type Client, GuestClient, PriceClient } from "./GuestClient.ts"
 import { Lookups } from "./Lookups.ts"
+import { OrderLogins } from "./OrderLogins.ts"
 import {
   base58,
   IDL_PROGRAM_ID,
@@ -54,13 +55,23 @@ export const fakeBitrefill = (overrides: Partial<Bitrefill["Service"]> = {}) =>
  * One past its `expiresAt` is gone, as in GuestClient.ts. Nothing is registered.
  */
 export const fakeGuestClient = (
-  clients: Array<Client> = [{ id: "luckout-client", secret: "client-secret", expiresAt: 0 }]
-) =>
-  GuestClient.of({
+  clients: Array<Client> = [{ id: "luckout-client", secret: "client-secret", expiresAt: 0 }],
+  o: { fail?: () => boolean } = {}
+) => {
+  let made = 0
+  return GuestClient.of({
     newest: () => clients.at(-1),
     byId: (id) => clients.find((c) => c.id === id && !(c.expiresAt && c.expiresAt * 1000 <= Date.now())),
-    token: () => Effect.succeed("guest-login")
+    token: () => Effect.succeed("guest-login"),
+    // Each customer's own login (OrderLogins.ts): "customer-login-1", "customer-login-2"..., lasting 6 hours.
+    mint: () =>
+      Effect.suspend(() =>
+        o.fail?.()
+          ? Effect.fail(new BitrefillUnavailable({ message: "Bitrefill guest login failed: HTTP 503" }))
+          : Effect.succeed({ token: `customer-login-${++made}`, expiresIn: 21_600 })
+      )
   })
+}
 
 /**
  * Bitrefill's price client, faked: each login is "visitor-login-1", "visitor-login-2"... lasting 6 hours. `made` counts
@@ -89,6 +100,10 @@ export const fakePriceClient = (o: { fail?: () => boolean; slow?: boolean } = {}
 /** The real Lookups on a faked price client (fakePriceClient) and Alerts into `said`; needs a database. */
 export const lookupsWith = (price = fakePriceClient(), said: Array<string> = []) =>
   Lookups.layer.pipe(Layer.provide(price.layer), Layer.provide(alertsInto(said)))
+
+/** The real OrderLogins on a faked order client (fakeGuestClient) and Alerts into `said`; needs a database. */
+export const orderLoginsWith = (guest = fakeGuestClient(), said: Array<string> = []) =>
+  OrderLogins.layer.pipe(Layer.provide(Layer.succeed(GuestClient, guest)), Layer.provide(alertsInto(said)))
 
 /** Alerts that only keep what the admins would hear, in `said`. */
 export const alertsInto = (said: Array<string> = []) =>

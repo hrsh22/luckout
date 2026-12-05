@@ -7,7 +7,7 @@ import { test } from "node:test"
 import {
   Bitrefill,
   flag,
-  GUEST_POLL_GAP_MS,
+  guestPollGap,
   isTestMerchant,
   matchOrders,
   nextGuestPoll,
@@ -24,30 +24,31 @@ import {
 } from "./Bitrefill.ts"
 import { DbMemory } from "./Db.ts"
 import { GuestClient } from "./GuestClient.ts"
+import { DEFAULT_ORDER_LOGINS, OrderLogins } from "./OrderLogins.ts"
 import { CurrentVisitor, DEFAULT_LOOKUPS, Lookups, type Visitor } from "./Lookups.ts"
-import { alertsInto, fakeGuestClient, fakePriceClient, lookupsWith } from "./testing.ts"
+import { alertsInto, fakeGuestClient, fakePriceClient, lookupsWith, orderLoginsWith } from "./testing.ts"
 
 /**
  * Bitrefill's layer, with a guest client exactly when the env names one; its login is faked, so nothing real is
  * registered. Visitors' logins come from a faked price client: with no visitor in hand, every lookup is the shared one.
+ * Customers' own logins are the faked client's "customer-login-N"; with no customer named, orders use "guest-login".
  */
 const bitrefillLayer = Layer.unwrap(
   Effect.map(
     Config.option(Config.String("BITREFILL_CLIENT_ID")),
-    (id) =>
-      Bitrefill.layer.pipe(
-        Layer.provide(
-          Layer.succeed(
-            GuestClient,
-            fakeGuestClient(Option.isSome(id) ? [{ id: id.value, secret: "secret", expiresAt: 0 }] : [])
-          )
-        ),
-        Layer.provide(lookupsWith())
+    (id) => {
+      const guest = fakeGuestClient(Option.isSome(id) ? [{ id: id.value, secret: "secret", expiresAt: 0 }] : [])
+      return Bitrefill.layer.pipe(
+        Layer.provide(Layer.succeed(GuestClient, guest)),
+        Layer.provide(lookupsWith()),
+        Layer.provide(orderLoginsWith(guest))
       )
+    }
   )
 )
 /** Bitrefill's layer on our real GuestClient, for a test of its login: the env must keep it from renewing (an expiry of 0). */
 const withRealLogin = Bitrefill.layer.pipe(
+  Layer.provide(OrderLogins.layer.pipe(Layer.provide(alertsInto()))),
   Layer.provide(GuestClient.layer.pipe(Layer.provide(alertsInto()))),
   Layer.provide(lookupsWith())
 )
@@ -309,6 +310,7 @@ test("a visitor's lookups go on their own login, never the shared allowance; vis
         Effect.provide(
           Bitrefill.layer.pipe(
             Layer.provideMerge(lookupsWith()),
+            Layer.provide(orderLoginsWith()),
             Layer.provide(Layer.succeed(GuestClient, fakeGuestClient()))
           )
         ),
@@ -665,7 +667,7 @@ const guestEnv = {
   BITREFILL_CLIENT_SECRET: "secret"
 }
 const withGuestBitrefill = async <A>(
-  tool: (name: string, args: Record<string, unknown>) => Response,
+  tool: (name: string, args: Record<string, unknown>, login: string) => Response,
   body: () => Promise<A>
 ) => {
   const realFetch = globalThis.fetch
@@ -675,7 +677,7 @@ const withGuestBitrefill = async <A>(
     }
     const sent = typeof init?.body === "string" ? init.body : new TextDecoder().decode(init?.body as Uint8Array)
     const { name, arguments: args } = JSON.parse(sent).params
-    return tool(name, args)
+    return tool(name, args, new Headers(init?.headers).get("authorization")?.replace(/^Bearer /, "") ?? "")
   }) as typeof fetch
   try {
     return await body()
@@ -696,19 +698,79 @@ test("a guest order Bitrefill rate-limits is an unknown to try again, never a re
     () =>
       run((b) =>
         Effect.gen(function*() {
-          const limited = yield* b.order([{ id: "amazon-us", value: "10" }], { email: "alice@example.com" }).pipe(
+          const limited = yield* b.order([{ id: "amazon-us", value: "10" }], {
+            email: "alice@example.com",
+            account: "alice"
+          }).pipe(
             Effect.flip
           )
           status = 400
           return {
             limited,
-            refused: yield* b.order([{ id: "amazon-us", value: "10" }], { email: "alice@example.com" })
+            refused: yield* b.order([{ id: "amazon-us", value: "10" }], {
+              email: "alice@example.com",
+              account: "alice"
+            })
           }
         }), guestEnv)
   )
   assert.equal(r.limited._tag, "BitrefillUnavailable")
   assert.match(r.limited.message, /rate limiting/)
   assert.equal(r.refused._tag, "Refused")
+})
+
+test("a customer's guest order goes on their own login; past their minute, or turned off, on the shared guest login", async () => {
+  const sentOn: Array<string> = []
+  const guest = fakeGuestClient()
+  const r = await withGuestBitrefill(
+    (name, _args, login) => {
+      assert.equal(name, "buy-products")
+      sentOn.push(login)
+      return toolResult({
+        response: {
+          invoice_id: `inv-${sentOn.length}`,
+          invoice_access_token: "t",
+          payment_info: {
+            address: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
+            altBasePrice: 1,
+            contractAddress: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+          }
+        }
+      })
+    },
+    () =>
+      Effect.runPromise(
+        Effect.gen(function*() {
+          const b = yield* Bitrefill
+          const logins = yield* OrderLogins
+          const card = [{ id: "amazon-us", value: "10" }]
+          const alice = { email: "alice@example.com", account: "alice" }
+          yield* b.order(card, alice)
+          yield* b.order(card, { email: "bob@example.com", account: "bob" })
+          yield* logins.save({ ...DEFAULT_ORDER_LOGINS, perCustomer: 2 }, "admin")
+          yield* b.order(card, alice)
+          const third = yield* b.order(card, alice)
+          yield* logins.save({ ...DEFAULT_ORDER_LOGINS, enabled: false }, "admin")
+          yield* b.order(card, { email: "bob@example.com", account: "bob" })
+          return { third, stats: (yield* logins.view).stats }
+        }).pipe(
+          Effect.provide(
+            Bitrefill.layer.pipe(
+              Layer.provideMerge(orderLoginsWith(guest)),
+              Layer.provide(lookupsWith()),
+              Layer.provide(Layer.succeed(GuestClient, guest))
+            )
+          ),
+          Effect.provide(DbMemory),
+          Effect.provideService(FetchHttpClient.Fetch, (input, init) => globalThis.fetch(input, init)),
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: guestEnv })))
+        )
+      )
+  )
+  assert.equal(r.third._tag, "Invoiced", "the shared guest login places it just the same")
+  assert.deepEqual(sentOn, ["customer-login-1", "customer-login-2", "customer-login-1", "guest-login", "guest-login"])
+  assert.equal(r.stats.ownLastHour, 3)
+  assert.equal(r.stats.sharedLastHour, 2)
 })
 
 test("Bitrefill's HTML keeps its shape as lines: titles, numbered steps, nested items; links name their site", () => {
@@ -1065,7 +1127,8 @@ test("a guest's cart is one order, every card also emailed to their Checkout Ema
       run(
         (b) =>
           b.order([{ id: "amazon-us", value: "10" }, { id: "swiggy-money-india", value: "50" }], {
-            email: "alice+cards@example.com"
+            email: "alice+cards@example.com",
+            account: "alice"
           }),
         guestEnv
       )
@@ -1247,7 +1310,11 @@ test("a guest invoice is refused unless it asks for USDC on Solana, to a well-fo
   const order = (payment: Record<string, unknown>) =>
     withGuestBitrefill(
       invoice(payment),
-      () => run((b) => b.order([{ id: "amazon-us", value: "10" }], { email: "alice@example.com" }), guestEnv)
+      () =>
+        run(
+          (b) => b.order([{ id: "amazon-us", value: "10" }], { email: "alice@example.com", account: "alice" }),
+          guestEnv
+        )
     )
   assert.deepEqual(await order({}), {
     _tag: "Invoiced",
@@ -1272,7 +1339,7 @@ test("a guest invoice is refused unless it asks for USDC on Solana, to a well-fo
   await refused({ altBasePrice: 2 ** 53 }, /no usable amount/)
 })
 
-test("a guest login Bitrefill stops taking (401) is renewed once and the call made again; a second 401 is a refusal", async () => {
+test("a login Bitrefill stops taking (401) is replaced once and the call made again: the customer's, then the shared one; never in a loop", async () => {
   const logins: Array<string> = []
   const used: Array<string> = []
   let refuseAll = false
@@ -1304,36 +1371,51 @@ test("a guest login Bitrefill stops taking (401) is renewed once and the call ma
     const r = await run(
       (b) =>
         Effect.gen(function*() {
-          const renewed = yield* b.order([{ id: "amazon-us", value: "10" }], { email: "alice@example.com" })
+          const renewed = yield* b.order([{ id: "amazon-us", value: "10" }], {
+            email: "alice@example.com",
+            account: "alice"
+          })
           const usedBefore = used.length
           refuseAll = true
-          const refused = yield* b.order([{ id: "amazon-us", value: "10" }], { email: "alice@example.com" })
+          const refused = yield* b.order([{ id: "amazon-us", value: "10" }], {
+            email: "alice@example.com",
+            account: "alice"
+          })
           return { renewed, refused, triesAfter: used.length - usedBefore }
         }),
       { ...guestEnv, BITREFILL_CLIENT_SECRET_EXPIRES_AT: "0" },
       withRealLogin
     )
     assert.equal(r.renewed._tag, "Invoiced")
-    assert.deepEqual(used.slice(0, 2), ["login-1", "login-2"], "the same call, once more, on a fresh login")
+    assert.deepEqual(
+      used.slice(0, 2),
+      ["login-1", "login-2"],
+      "the same call, once more, on a fresh login of the customer's"
+    )
     assert.equal(r.refused._tag, "Refused")
-    assert.equal(r.triesAfter, 2, "renewed once, never in a loop")
-    assert.deepEqual(logins, ["login-1", "login-2", "login-3"])
+    // The customer's login, one new one of theirs, then the shared guest login and its one renewal.
+    assert.deepEqual(used.slice(2), ["login-2", "login-3", "login-4", "login-5"])
+    assert.equal(r.triesAfter, 4, "each login replaced once, never in a loop")
+    assert.deepEqual(logins, ["login-1", "login-2", "login-3", "login-4", "login-5"])
   } finally {
     globalThis.fetch = realFetch
   }
 })
 
-test("delivery polls from every guest purchase share one pace, leaving the login's other calls for orders", async () => {
+test("delivery polls on the shared guest login share one pace, leaving its other calls for orders; customers' own don't wait", async () => {
   // The rule itself: never sooner than the gap after the last poll allowed, and at once when it has been quiet.
-  assert.equal(nextGuestPoll(0, 1_000_000), 1_000_000)
-  assert.equal(nextGuestPoll(1_000_000, 1_000_500), 1_000_000 + GUEST_POLL_GAP_MS)
-  assert.ok(60_000 / GUEST_POLL_GAP_MS <= 20, "at most 20 of Bitrefill's 30 calls a minute")
-  // Two cards on their way at once: the second is asked about one gap after the first.
-  const polled: Array<number> = []
+  const gap = guestPollGap(DEFAULT_ORDER_LOGINS.sharedPolls)
+  assert.equal(gap, 3_000, "20 a minute by default")
+  assert.equal(nextGuestPoll(0, 1_000_000, gap), 1_000_000)
+  assert.equal(nextGuestPoll(1_000_000, 1_000_500, gap), 1_000_000 + gap)
+  assert.equal(guestPollGap(25), 2_400, "the most an admin may set leaves 5 of Bitrefill's 30 for orders")
+  // Two cards on their way at once, for no customer in particular: the second is asked about one gap after the first.
+  // Then two customers' cards at once: each on their own login, neither waiting.
+  const polled: Array<{ at: number; login: string }> = []
   const delivered = await withGuestBitrefill(
-    (name) => {
+    (name, _args, login) => {
       assert.equal(name, "get-invoice-by-id")
-      polled.push(Date.now())
+      polled.push({ at: Date.now(), login })
       return toolResult({
         invoice_status: "complete",
         orders: [{ order_id: "o-1", status: "delivered", redemption_info: { code: "ABC-123" } }]
@@ -1342,14 +1424,25 @@ test("delivery polls from every guest purchase share one pace, leaving the login
     () =>
       run(
         (b) =>
-          Effect.all([
-            b.delivery("inv-1", "token-1", [{ id: "amazon-us", value: "10" }]),
-            b.delivery("inv-2", "token-2", [{ id: "amazon-us", value: "10" }])
-          ], { concurrency: 2 }),
+          Effect.gen(function*() {
+            const card = [{ id: "amazon-us", value: "10" }]
+            const shared = yield* Effect.all([
+              b.delivery("inv-1", "token-1", card),
+              b.delivery("inv-2", "token-2", card)
+            ], {
+              concurrency: 2
+            })
+            const own = yield* Effect.all([
+              b.delivery("inv-3", "token-3", card, "alice"),
+              b.delivery("inv-4", "token-4", card, "bob")
+            ], { concurrency: 2 })
+            return [...shared, ...own]
+          }),
         guestEnv
       )
   )
-  assert.deepEqual(delivered.map((d) => d.cards[0]!._tag), ["Delivered", "Delivered"])
-  assert.equal(polled.length, 2)
-  assert.ok(polled[1]! - polled[0]! >= GUEST_POLL_GAP_MS - 100, `polled ${polled[1]! - polled[0]!} ms apart`)
+  assert.deepEqual(delivered.map((d) => d.cards[0]!._tag), ["Delivered", "Delivered", "Delivered", "Delivered"])
+  assert.deepEqual(polled.map((p) => p.login), ["guest-login", "guest-login", "customer-login-1", "customer-login-2"])
+  assert.ok(polled[1]!.at - polled[0]!.at >= gap - 100, `polled ${polled[1]!.at - polled[0]!.at} ms apart`)
+  assert.ok(polled[3]!.at - polled[2]!.at < 1_000, "customers' own logins don't queue behind each other")
 })

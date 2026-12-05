@@ -1111,7 +1111,7 @@ export class Purchases extends Context.Service<Purchases, {
                     return {
                       buyer: "guest" as const,
                       email_key: email.key,
-                      order: yield* bitrefill.order(cardsOf(shared), { email: email.email })
+                      order: yield* bitrefill.order(cardsOf(shared), { email: email.email, account: co.account_id })
                     }
                   })
                 let placed = yield* place(false)
@@ -1343,7 +1343,12 @@ export class Purchases extends Context.Service<Purchases, {
               // ordered for keep its id), so each is matched to its own order. Asked about alone, a card still on its
               // way would be matched to the first order for the same card and amount: another copy's, already delivered.
               const invoiced = all.filter((c) => c.invoice_id === co.invoice_id)
-              const { cards: found, invoice } = yield* bitrefill.delivery(co.invoice_id!, token, cardsOf(invoiced))
+              const { cards: found, invoice } = yield* bitrefill.delivery(
+                co.invoice_id!,
+                token,
+                cardsOf(invoiced),
+                co.account_id
+              )
               if (invoice) yield* heard(co, invoice)
               const each: Array<readonly [Row, Record<string, unknown> & { step: Step }]> = []
               const undelivered: Array<string> = []

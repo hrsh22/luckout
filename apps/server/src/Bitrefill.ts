@@ -19,6 +19,7 @@ import {
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { GuestClient } from "./GuestClient.ts"
 import { CurrentVisitor, Lookups } from "./Lookups.ts"
+import { OrderLogins } from "./OrderLogins.ts"
 import { readSetting, writeSetting } from "./Settings.ts"
 import { Cluster } from "./Solana.ts"
 
@@ -417,7 +418,8 @@ export type Order =
   | { readonly _tag: "Refused"; readonly reason: string }
 
 /** Who an order is placed for: a guest with their Checkout Email, or the customer's own Bitrefill login (Connect.ts). */
-export type Buyer = { readonly email: string } | { readonly token: string }
+/** A guest with the customer's Checkout Email (their orders on their own guest login, OrderLogins.ts), or their own Bitrefill login. */
+export type Buyer = { readonly email: string; readonly account: string } | { readonly token: string }
 
 /** Bitrefill's words for a balance that can't cover an order. */
 const NO_CREDIT = /balance|insufficient|not enough|top ?up/i
@@ -459,8 +461,8 @@ const refusal = (e: unknown) =>
 // A visitor's lookup goes on their own guest login when they can have one (Lookups.ts), counted against it alone.
 // Otherwise it takes the shared allowance below, on our API key: MCP allows 30 calls a minute per key. A mainnet server
 // needs a guest client to start (main.ts), so there the key makes only these price lookups (drop that check and the key
-// buys too, and these numbers need another look): orders and delivery polls use the guest login or the customer's own
-// Bitrefill login, each with its own limit. The catalog copy is read over REST twice a day (COPY_PAGE_GAP), which isn't
+// buys too, and these numbers need another look): orders and delivery polls use the customer's own guest login
+// (OrderLogins.ts), the shared guest login, or the customer's own Bitrefill account, each with its own limit. The catalog copy is read over REST twice a day (COPY_PAGE_GAP), which isn't
 // counted here: the documented 30 is MCP's. The numbers are the admins' (LookupSettings.shared; the defaults in
 // DEFAULT_LOOKUPS), never past 27 together, leaving 3 spare.
 // A purchase's price check may use 24, browsing (catalog pages, quotes) at most 16, so browsing can never starve a
@@ -491,10 +493,10 @@ const UNKNOWN_BUSY =
   "Prices are busy right now, so we couldn't check this card. If you typed its link, check it; otherwise try again in a minute."
 /** Bitrefill's answer for a card it doesn't have: "Product 'x' was not found.", or a tool error coded so. */
 const NO_SUCH_PRODUCT = /was not found|NOT_FOUND/
-/** The least time between two delivery polls on the guest login, across all purchases: 20 a minute. */
-export const GUEST_POLL_GAP_MS = 3_000
-/** When the next guest delivery poll may go out, given when the last one was allowed to. */
-export const nextGuestPoll = (lastAt: number, now: number) => Math.max(now, lastAt + GUEST_POLL_GAP_MS)
+/** The least time between two delivery polls on the shared guest login, for `perMinute` a minute across all purchases. */
+export const guestPollGap = (perMinute: number) => Math.ceil(60_000 / perMinute)
+/** When the next shared guest delivery poll may go out, given when the last one was allowed to and the gap. */
+export const nextGuestPoll = (lastAt: number, now: number, gap: number) => Math.max(now, lastAt + gap)
 /** What a customer chose to filter the catalog by; nothing chosen lists everything. */
 export interface BrowseOptions {
   readonly q?: string | undefined
@@ -725,12 +727,13 @@ export class Bitrefill extends Context.Service<Bitrefill, {
   /**
    * Polls an invoice for up to ~1 minute, until every card is delivered or failed, and says where each of `cards` is,
    * with what else Bitrefill said about it (a guest invoice only: one on our own account has no payment of ours).
-   * A guest invoice needs its access token.
+   * A guest invoice needs its access token; `account`'s own guest login polls it when it can (OrderLogins.ts).
    */
   delivery(
     invoiceId: string,
     accessToken: string | undefined,
-    cards: ReadonlyArray<Card>
+    cards: ReadonlyArray<Card>,
+    account?: string
   ): Effect.Effect<
     { readonly cards: ReadonlyArray<CardDelivery>; readonly invoice?: InvoiceFacts | undefined },
     BitrefillUnavailable
@@ -753,6 +756,7 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       const guest = !testnet && guestLogin.newest() !== undefined
       const lookups = yield* Lookups
       const allowance = () => lookups.settings().shared
+      const orderLogins = yield* OrderLogins
 
       const http = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk)
       const base = http.pipe(
@@ -838,6 +842,47 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         return once(false).pipe(
           Effect.catchTag("Rejected", (e) => e.reason.startsWith("HTTP 401") ? once(true) : Effect.fail(e))
         )
+      }
+
+      // Every delivery polled on the shared guest login, which Bitrefill allows 30 calls a minute, is spaced from the
+      // others (OrderLoginSettings.sharedPolls, 20 a minute by default), so however many cards are on their way they
+      // leave the rest free for placing orders. A customer's own login is counted by OrderLogins instead.
+      // ponytail: one process, in memory (ADR-0006); a shared limiter if the server ever scales out.
+      let pollAt = 0
+      const pollSlot = Effect.suspend(() => {
+        const now = Date.now()
+        pollAt = nextGuestPoll(pollAt, now, guestPollGap(orderLogins.settings().sharedPolls))
+        return Effect.sleep(pollAt - now)
+      })
+
+      // A customer's guest order or delivery check goes on their own guest login when they can have one, so it never
+      // waits behind anyone else's. Without one it goes on the shared guest login, a delivery check in its turn (`poll`).
+      // A 401 means the tool didn't run: the login is dropped and the call made once more, on a new login or the shared one.
+      const asCustomer = <A, I>(
+        account: string | undefined,
+        poll: boolean,
+        name: string,
+        args: object,
+        schema: Schema.Codec<A, I>
+      ) => {
+        const shared = Effect.suspend(() => {
+          if (account !== undefined) orderLogins.shared()
+          return poll ? Effect.andThen(pollSlot, asGuest(name, args, schema)) : asGuest(name, args, schema)
+        })
+        if (account === undefined) return shared
+        const once = (again: boolean): Effect.Effect<A, Rejected | BitrefillUnavailable> =>
+          Effect.flatMap(
+            orderLogins.login(account),
+            (token) =>
+              token === undefined ? shared : mcp(name, args, schema, token).pipe(
+                Effect.catchTag("Rejected", (e) => {
+                  if (!e.reason.startsWith("HTTP 401")) return Effect.fail(e)
+                  orderLogins.drop(account)
+                  return again ? shared : once(true)
+                })
+              )
+          )
+        return once(false)
       }
 
       const images = (p: { image?: string | undefined; logo_background?: string | undefined }) => ({
@@ -1234,7 +1279,7 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         const items = cards.map((c) => ({ product_id: c.id, package_value: c.value }))
         const args = { payment_method: "usdc_solana", return_payment_link: false }
         return ("email" in buyer
-          ? asGuest("buy-products", {
+          ? asCustomer(buyer.account, false, "buy-products", {
             ...args,
             cart_items: items.map((item) => ({
               ...item,
@@ -1305,16 +1350,6 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         )
       })
 
-      // Every guest's delivery is polled on the one guest login, which Bitrefill allows 30 calls a minute. Polls
-      // from all deliveries are spaced GUEST_POLL_GAP_MS apart, so however many cards are on their way they use
-      // at most 20 of those calls, and the rest stay free for placing orders.
-      // ponytail: one process, in memory (ADR-0006); a shared limiter if the server ever scales out.
-      let pollAt = 0
-      const pollSlot = Effect.suspend(() => {
-        const now = Date.now()
-        pollAt = nextGuestPoll(pollAt, now)
-        return Effect.sleep(pollAt - now)
-      })
       /**
        * Where each card is, from the invoice's orders: delivered with its code, failed (the order or the whole invoice
        * ended without one), or still pending. Nothing settled at all is an unknown, tried again later.
@@ -1351,10 +1386,13 @@ export class Bitrefill extends Context.Service<Bitrefill, {
 
       // What an order's `refunded` says when it isn't false: never seen yet, so the first one is logged (not sensitive).
       let refundedShown = false
-      const readGuest = (invoiceId: string, accessToken: string) =>
-        Effect.andThen(
-          pollSlot,
-          asGuest("get-invoice-by-id", { invoice_id: invoiceId, invoice_access_token: accessToken }, GuestInvoice)
+      const readGuest = (invoiceId: string, accessToken: string, account?: string) =>
+        asCustomer(
+          account,
+          true,
+          "get-invoice-by-id",
+          { invoice_id: invoiceId, invoice_access_token: accessToken },
+          GuestInvoice
         ).pipe(
           Effect.mapError((e) => e instanceof BitrefillUnavailable ? e : unavailable(e.reason)),
           retry,
@@ -1371,8 +1409,13 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         )
 
       // A guest invoice is delivered once Bitrefill sees the Pay Wallet's payment, usually within a minute.
-      const guestDelivery = (invoiceId: string, accessToken: string, cards: ReadonlyArray<Card>) =>
-        readGuest(invoiceId, accessToken).pipe(
+      const guestDelivery = (
+        invoiceId: string,
+        accessToken: string,
+        cards: ReadonlyArray<Card>,
+        account: string | undefined
+      ) =>
+        readGuest(invoiceId, accessToken, account).pipe(
           Effect.repeat({
             schedule: Schedule.spaced("5 seconds"),
             until: (i) => settled(cards, i.orders, GUEST_FAILED.test(i.invoice_status)),
@@ -1393,8 +1436,8 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         )
 
       const delivery = Effect.fn("Bitrefill.delivery")(
-        function*(invoiceId: string, accessToken: string | undefined, cards: ReadonlyArray<Card>) {
-          if (accessToken !== undefined) return yield* guestDelivery(invoiceId, accessToken, cards)
+        function*(invoiceId: string, accessToken: string | undefined, cards: ReadonlyArray<Card>, account?: string) {
+          if (accessToken !== undefined) return yield* guestDelivery(invoiceId, accessToken, cards, account)
           // Delivery normally takes well under a second; poll for up to ~1 minute.
           const invoice = yield* get(`/invoices/${invoiceId}`, Invoice).pipe(
             Effect.repeat({
