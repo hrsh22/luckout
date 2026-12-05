@@ -287,7 +287,8 @@ test("the session token reaches the browser only as an HttpOnly cookie, which ev
     assert.equal(signedIn.status, 200)
     const body = await signedIn.json()
     assert.deepEqual(Object.keys(body).sort(), ["accountId", "expiresAt"], "no token in the body")
-    const setCookie = signedIn.headers.get("set-cookie") ?? ""
+    // The browser's visitor cookie (Edge.ts) may come along; this is the session's.
+    const setCookie = signedIn.headers.getSetCookie().find((c) => c.startsWith("__Host-luckout_session=")) ?? ""
     assert.match(setCookie, /^__Host-luckout_session=[\w-]+\.[\w-]+;/)
     for (const part of [
       "HttpOnly",
@@ -328,6 +329,9 @@ test("the session token reaches the browser only as an HttpOnly cookie, which ev
     // Signing out ends the session on the server and tells the browser to drop the cookie.
     const out = await post("/session/sign-out", { cookie })
     assert.equal(out.status, 204)
-    assert.match(out.headers.get("set-cookie") ?? "", /^__Host-luckout_session=; Max-Age=0;/)
+    assert.ok(
+      out.headers.getSetCookie().some((c) => /^__Host-luckout_session=; Max-Age=0;/.test(c)),
+      "sign-out removes the session cookie"
+    )
     assert.equal((await post("/session/sign-out", { cookie })).status, 401, "the old cookie is worth nothing")
   }))

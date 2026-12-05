@@ -176,18 +176,13 @@ test("settings are kept in the database: a restart starts with the admins' numbe
   assert.equal(r.perVisitor, 7)
 })
 
-test("a browser getting its cookie keeps the login it used under it, and its requests at once share one new login", async () => {
+test("a visitor's lookups at once share one new login", async () => {
   const price = fakePriceClient({ slow: true })
-  const r = await run((l) =>
-    Effect.gen(function*() {
-      const first: Visitor = { key: "ip:198.51.100.7", ip: "198.51.100.7", newId: "Xb9" }
-      const together = yield* Effect.all([l.login(first, false), l.login(first, false)], { concurrency: "unbounded" })
-      const withCookie = yield* l.login(browser("Xb9"), false)
-      return { together, used: first.used, withCookie }
-    }), price)
-  assert.deepEqual(r.together, ["visitor-login-1", "visitor-login-1"])
-  assert.equal(r.used, true, "the answer gives the browser its cookie")
-  assert.equal(r.withCookie, "visitor-login-1", "no second login for the same browser")
+  const r = await run(
+    (l) => Effect.all([l.login(browser("Xb9"), false), l.login(browser("Xb9"), false)], { concurrency: "unbounded" }),
+    price
+  )
+  assert.deepEqual(r, ["visitor-login-1", "visitor-login-1"])
   assert.equal(price.made.count, 1)
 })
 
