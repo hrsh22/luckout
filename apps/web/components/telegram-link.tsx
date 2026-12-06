@@ -5,7 +5,7 @@ import { api, errorMessage, invalidate } from "@/lib/api"
 import { dataOf, useTelegram } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { signsInWithout } from "@/lib/sign-ins"
-import { rememberReturn } from "@/lib/sign-in-return"
+import { rememberLinking, rememberReturn, takeLinking } from "@/lib/sign-in-return"
 import { useLinkAccount, usePrivy, useUnlinkTelegram } from "@privy-io/react-auth"
 import { Send } from "lucide-react"
 import { useRef, useState } from "react"
@@ -48,11 +48,13 @@ export function TelegramLink() {
     onSuccess: () => {
       if (!mine.current) return
       mine.current = false
+      takeLinking()
       void reread()
     },
     onError: (code) => {
       if (!mine.current) return
       mine.current = false
+      takeLinking()
       // Privy holds one Telegram per account, and this one has it already.
       if (code === "cannot_link_more_of_type") return void reread()
       setBusy(false)
@@ -67,6 +69,7 @@ export function TelegramLink() {
     else {
       // Telegram leaves the page and comes back to /sign-in, which sends the customer back here.
       rememberReturn()
+      rememberLinking("telegram")
       mine.current = true
       linkTelegram()
     }

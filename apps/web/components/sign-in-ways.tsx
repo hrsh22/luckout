@@ -7,10 +7,10 @@ import { api, errorMessage, invalidate } from "@/lib/api"
 import { signedInWith } from "@/lib/onboarding"
 import { useSession } from "@/lib/session"
 import { canAdd, currentWay, type Kind, type Linked, wayName, wayNote, waysIn } from "@/lib/sign-ins"
-import { rememberReturn } from "@/lib/sign-in-return"
+import { rememberLinking, rememberReturn, takeLinking } from "@/lib/sign-in-return"
 import { useLinkAccount, usePrivy, useUnlinkTelegram } from "@privy-io/react-auth"
 import { KeyRound, Mail, Plus, Send, Wallet } from "lucide-react"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 /** One of the customer's Privy linked accounts. */
@@ -84,6 +84,26 @@ const LINKING: Record<string, string> = {
 }
 
 /**
+ * Back from Google or Telegram with a way added: Privy finished the link on /sign-in, where nothing that started it is
+ * left to hear. Once the way shows up, the server is told (it reads them at sign-in: a Telegram connects the bot) and
+ * so is the customer. Mounted once for the app (providers.tsx).
+ */
+export function LinkLanded() {
+  const { accountId, resync } = useSession()
+  const { ways } = useSignInWays()
+  // Read as the app loads, which a return from Google or Telegram always is.
+  const [kind] = useState(takeLinking)
+  const done = useRef(false)
+  useEffect(() => {
+    if (!kind || done.current || !accountId || !ways?.some((a) => a.type === kind)) return
+    done.current = true
+    toast.success(`${ADD[kind as Kind] ?? "Sign-in"} added`)
+    void resync().then(() => invalidate({ telegram: [] })).catch(() => {})
+  }, [kind, accountId, ways, resync])
+  return null
+}
+
+/**
  * Settings → Ways to sign in: every way into this account, the one in use, and adding or removing one (in Privy, which
  * keeps them, ADR-0015). Two ways in means forgetting which one was used, or losing one, doesn't lock anyone out.
  */
@@ -105,6 +125,7 @@ export function SignInWays() {
     onSuccess: ({ linkedAccount }) => {
       if (!mine.current) return
       mine.current = false
+      takeLinking()
       setAdding(false)
       toast.success(`${wayName(linkedAccount).kind} added`)
       void synced()
@@ -112,6 +133,7 @@ export function SignInWays() {
     onError: (code, details) => {
       if (!mine.current) return
       mine.current = false
+      takeLinking()
       setAdding(false)
       const what = LINKING[details?.linkMethod ?? ""] ?? "account"
       if (code === "linked_to_another_user") toast.error(`That ${what} already opens another Luckout account.`)
@@ -123,8 +145,11 @@ export function SignInWays() {
   const add = (k: Kind) => {
     mine.current = true
     setAdding(true)
-    // Google and Telegram leave the page and come back to /sign-in, which sends the customer back here.
-    if (k === "google_oauth" || k === "telegram") rememberReturn()
+    // Google and Telegram leave the page and come back to /sign-in, which sends the customer back here (LinkLanded).
+    if (k === "google_oauth" || k === "telegram") {
+      rememberReturn()
+      rememberLinking(k)
+    }
     if (k === "email") linkEmail()
     else if (k === "google_oauth") linkGoogle()
     else if (k === "telegram") linkTelegram()
