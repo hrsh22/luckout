@@ -50,7 +50,7 @@ The VM's keys are made on the VM, so their secrets never travel: an ed25519 key 
 
 Once per environment. Needs the Solana CLI (Agave 4.4.1) and `solana-verify` on the machine with the owner's key.
 
-1. **The build.** CI's `program-build` job builds each environment reproducibly and uploads `luckout-so-<environment>-<commit>`; its summary shows each build's executable hash. The job runs on every push to `main`, in any run whose PR or push changed `programs/` or the workflow, and in a manual run (Actions, CI, Run workflow) on any commit. Download it from a green run of the commit being released and check the hash:
+1. **The build.** CI's `program-build` job builds each environment reproducibly and uploads `luckout-so-<environment>-<commit>`; its summary shows each build's executable hash. The job runs on every push to `main`, in any run whose PR or push changed `programs/`, and in a manual run (Actions, CI, Run workflow) on any commit. Download it from a green run of the commit being released and check the hash:
    ```sh
    gh run download <run id> -n luckout-so-staging-<commit> -D ~/luckout-so/staging-<commit>
    solana-verify get-executable-hash ~/luckout-so/staging-<commit>/luckout.so   # = the hash in the run's summary
