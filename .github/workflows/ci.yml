@@ -303,7 +303,9 @@ jobs:
           # Live: the site's web was built from this commit, from a later one of this branch, or from one with the same
           # web sources (those vercel.json's ignoreCommand compares: Vercel builds nothing when they're unchanged).
           live() {
-            served=$(curl -fsS -m 10 "$site/version" | jq -r '.commit // empty' 2>/dev/null)
+            code=$(curl -sS -m 10 -o "$RUNNER_TEMP/version.json" -w '%{http_code}' "$site/version") || code="no answer"
+            [ "$code" = 200 ] || return 1
+            served=$(jq -r '.commit // empty' "$RUNNER_TEMP/version.json" 2>/dev/null)
             [ -n "$served" ] || return 1
             git cat-file -e "$served^{commit}" 2>/dev/null || git fetch -q origin "$served" 2>/dev/null || return 1
             git merge-base --is-ancestor HEAD "$served" ||
@@ -316,14 +318,17 @@ jobs:
           # --retry retries transient errors, timeouts included; a second build of the same commit is harmless.
           curl -fsS -m 30 --retry 3 -X POST -o /dev/null "$hook"
           echo "Vercel is building the web for $GITHUB_REF_NAME; waiting until $site serves it"
-          for _ in $(seq 60); do
-            sleep 10
+          # Asked sparingly, since Vercel's bot checkpoint has answered repeated requests with 403: a build takes about
+          # two minutes, so the first look is after one, then every 20 seconds, for 10 minutes in all.
+          sleep 60
+          for _ in $(seq 27); do
             if live; then
               echo "$site serves it ($served)"
               exit 0
             fi
+            sleep 20
           done
-          echo "::error::$site didn't serve this commit's web within 10 minutes: see the deployment in Vercel"
+          echo "::error::$site didn't serve this commit's web within 10 minutes; /version last answered $code (403 is Vercel's bot checkpoint: look at the site itself). See the deployment in Vercel."
           exit 1
 
   # Releases. Each production deploy is a GitHub release, tagged with the day it went live (v2026.12.06, then
