@@ -9,7 +9,7 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
-import { Admin } from "./Admin.ts"
+import { Admin, FEE_PAYER_KEEPS } from "./Admin.ts"
 import { Alerts } from "./Alerts.ts"
 import { Bitrefill } from "./Bitrefill.ts"
 import { DbMemory } from "./Db.ts"
@@ -624,6 +624,74 @@ test("the reserve leaves only for the owner's USDC account, opened at the owner'
         /free reserve/i,
         "the program refuses more than is free"
       )
+    })
+  ))
+
+test("the owner funds our fee payer and the Pay Wallet from their own wallet, only to ours; the fee payer's SOL comes back only to the owner", () =>
+  asOwner((w, sign) =>
+    Effect.gen(function*() {
+      const admin = yield* Admin
+      const [owner, feePayer] = [w.owner.publicKey, w.feePayer.publicKey]
+      const sol = (k: PublicKey) => w.svm.getBalance(address(k.toBase58())) ?? 0n
+      const ownerUsdc = getAssociatedTokenAddressSync(w.mint, owner)
+      yield* sign({ _tag: "withdraw_reserve", amount: 100 * USDC })
+
+      yield* sign({ _tag: "fund_pay_wallet", amount: 30 * USDC, to: w.payWalletUsdc.toBase58() })
+      assert.deepEqual([w.tokens(ownerUsdc), w.tokens(w.payWalletUsdc)], [70n * BigInt(USDC), 30n * BigInt(USDC)])
+      const fees = sol(feePayer)
+      yield* sign({ _tag: "fund_fee_payer", lamports: 2_000_000_000, to: feePayer.toBase58() })
+      assert.equal(sol(feePayer) - fees, 2_000_000_000n, "the owner's wallet paid its own fee")
+
+      // Only to the addresses the panel shows: never another wallet, nor the Pay Wallet's own address for its USDC.
+      const wrong = (action: OwnerAction) => Effect.flip(admin.ownerTransaction("boss", action))
+      assert.match(
+        (yield* wrong({ _tag: "fund_fee_payer", lamports: 1, to: alice })).message,
+        /isn't our fee payer/
+      )
+      assert.match(
+        (yield* wrong({ _tag: "fund_pay_wallet", amount: 1, to: w.payWallet.publicKey.toBase58() })).message,
+        /isn't the Pay Wallet's USDC account/
+      )
+
+      const o = yield* admin.overview
+      const keys = Object.fromEntries(o.keys.map((k) => [k.role, k.withdrawable]))
+      assert.deepEqual(keys, {
+        feePayer: String(sol(feePayer) - FEE_PAYER_KEEPS),
+        payWallet: String(30 * USDC)
+      }, "the fee payer keeps enough for its fees; the Pay Wallet owes no refunds")
+
+      assert.equal((yield* Effect.flip(admin.withdrawFees(alice, 1)))._tag, "NotFound")
+      const before = [sol(owner), sol(feePayer)] as const
+      yield* admin.withdrawFees("boss", 1_500_000_000)
+      assert.equal(sol(owner) - before[0], 1_500_000_000n, "to the owner's wallet")
+      assert.ok(before[1] - sol(feePayer) > 1_500_000_000n, "the fee payer paid its own fee")
+      assert.match(alerts.at(-1) ?? "", /boss withdrew 1\.5 SOL from the fee payer to the owner/)
+      const all = Number(sol(feePayer))
+      assert.match(
+        (yield* Effect.flip(admin.withdrawFees("boss", all))).message,
+        /keeps 0\.01 SOL for its own fees: up to/
+      )
+      assert.equal(sol(feePayer), BigInt(all), "nothing moved")
+    })
+  ))
+
+test("an admin moves where the fee payer and the Pay Wallet count as low, the cards show it, and the admins hear who did", () =>
+  asOwner(() =>
+    Effect.gen(function*() {
+      const admin = yield* Admin
+      const lines = () => Effect.map(admin.overview, (o) => o.keys.map((k) => [k.role, k.alertBelow]))
+      assert.deepEqual(
+        yield* lines(),
+        [["feePayer", String(500_000_000)], ["payWallet", String(100 * USDC)]],
+        "0.5 SOL and $100 until one is set"
+      )
+      yield* admin.setAlertLine("boss", "feePayer", 250_000_000)
+      yield* admin.setAlertLine("boss", "payWallet", 40 * USDC)
+      assert.deepEqual(yield* lines(), [["feePayer", "250000000"], ["payWallet", String(40 * USDC)]])
+      assert.deepEqual(alerts.slice(-2), [
+        "boss set the fee payer's alert line to 0.25 SOL",
+        "boss set the Pay Wallet's alert line to $40.00"
+      ])
     })
   ))
 

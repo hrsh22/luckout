@@ -179,6 +179,17 @@
     background-size: 300% 100%;
     animation: var(--animate-shimmer);
   }
+  /* The same on a white card or sheet, where the white shimmer above doesn't show. */
+  .skeleton-card {
+    background: linear-gradient(
+      90deg,
+      rgb(22 18 43 / 0.05) 30%,
+      rgb(22 18 43 / 0.1) 50%,
+      rgb(22 18 43 / 0.05) 70%
+    );
+    background-size: 300% 100%;
+    animation: var(--animate-shimmer);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

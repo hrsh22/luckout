@@ -369,6 +369,26 @@ test("a refund the Pay Wallet can't pay yet waits onchain and the customer sees 
   assert.match(w.notices.join("\n"), /The \$7\.00 still owed for your Card 10 is back in your Luckout balance/)
 })
 
+test("an admin takes the float back to the owner's USDC account, never the refunds it owes", async () => {
+  const w = world({ real: true, guest: true, price: 12 * USDC, float: 5 * USDC, deliveries: [["Failed"]] })
+  const r = await w.run(Effect.gen(function*() {
+    yield* withEmail("alice@example.com", w.alice.id)
+    yield* w.buy()
+    w.sw.give(w.sw.payWalletUsdc, 10n * BigInt(USDC))
+    const purchases = yield* Purchases
+    const tooMuch = yield* Effect.flip(purchases.withdrawFloat("boss", 4 * USDC))
+    yield* purchases.withdrawFloat("boss", 3 * USDC)
+    return tooMuch.message
+  }))
+  assert.equal(r, "The Pay Wallet holds $10.00: $7.00 is owed in refunds, so up to $3.00 can come back now")
+  assert.equal(w.usdcOf(w.sw.owner.publicKey), 3_000_000n)
+  assert.deepEqual([w.float(), w.config().refunds_pending], [7_000_000n, 7_000_000n], "the refund's money stays")
+  assert.match(
+    w.alerts.join("\n"),
+    /boss withdrew \$3\.00 of the Pay Wallet's float to the owner's USDC account \w+: \w+/
+  )
+})
+
 test("a refund paid outside the server is found on its Checkout account and recorded, with its transaction", async () => {
   const w = world({ real: true, guest: true, price: 12 * USDC, float: 5 * USDC, deliveries: [["Failed"]] })
   const r = await w.run(Effect.gen(function*() {

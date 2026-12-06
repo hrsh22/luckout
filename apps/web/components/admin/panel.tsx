@@ -2,11 +2,12 @@
 
 import { CashbackCapSheet } from "@/components/admin/cashback-cap"
 import { ShopControls, ValueSheet } from "@/components/admin/controls"
+import { KeyTile } from "@/components/admin/keys"
 import { LoginsCards } from "@/components/admin/logins"
 import { OwnerBanner, useOwner } from "@/components/admin/owner"
 import { PurchasesCard } from "@/components/admin/purchases"
 import { FundReserveSheet, WithdrawSheet } from "@/components/admin/reserve"
-import { AddressLink, AdminTabs, Bar, LastFigures, sol } from "@/components/admin/shared"
+import { AddressLink, AdminTabs, Bar, LastFigures } from "@/components/admin/shared"
 import { UndeliveredList } from "@/components/admin/undelivered"
 import { UpgradeSheet } from "@/components/admin/upgrade"
 import { shortAccount } from "@/components/avatar"
@@ -23,13 +24,14 @@ import { dataOf, orIdle, readFamily, useIsAdmin, useShopStatus } from "@/lib/que
 import { useSession } from "@/lib/session"
 import type { AdminOverview, ShopStatus } from "@luckout/api"
 import { useAtomValue } from "@effect/atom-react"
-import { Fuel, Pause, Plus, ShieldCheck, Wallet } from "lucide-react"
+import { Pause, Plus, ShieldCheck, Wallet } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import { toast } from "sonner"
 
 // The admin panel (/admin). The server only answers whitelisted accounts, and everyone else sees the ordinary
-// "No page here". Money never moves through the server: the reserve, Proceeds, the pause and the program's settings
-// are transactions the owner's own wallet signs (components/admin/owner.tsx). Stop sales and Retry are the server's.
+// "No page here". The reserve, Proceeds, the pause, the program's settings and funding our keys are transactions the
+// owner's own wallet signs (components/admin/owner.tsx). Stop sales, Retry and withdrawing from our keys, only ever
+// to the owner (components/admin/keys.tsx), are the server's.
 
 const overview = readFamily((_token: string) => (c) => c.admin.overview(), { every: () => 15_000, keys: { admin: [] } })
 
@@ -225,7 +227,7 @@ function Dashboard({ o }: { o: AdminOverview }) {
         <h2 className="font-display text-3xl font-extrabold">Paying Bitrefill</h2>
         <div className="grid gap-4 md:grid-cols-3">
           <RepayCard r={o.repay} onChange={show("repay")} />
-          {o.keys.map((k) => <KeyTile key={k.role} k={k} />)}
+          {o.keys.map((k) => <KeyTile key={k.role} k={k} owner={owner} ownerAddress={o.program.owner} />)}
         </div>
         <LimitsCard o={o} />
         <UndeliveredList cards={o.undelivered} />
@@ -473,48 +475,6 @@ function RepayCard({ r, onChange }: { r: AdminOverview["repay"]; onChange: () =>
       <Button size="sm" variant={used >= 0.8 ? "primary" : "soft"} className="mt-5 self-start" onClick={onChange}>
         Change the cap
       </Button>
-    </div>
-  )
-}
-
-const KEY_COPY = {
-  feePayer: { label: "Fee payer", purpose: "Pays all fees and rent. SOL only." },
-  payWallet: { label: "Pay Wallet float", purpose: "Pays Bitrefill invoices. Refunds owed come out first." }
-} as const
-
-function KeyTile({ k }: { k: AdminOverview["keys"][number] }) {
-  const [balance, line] = [BigInt(k.balance), BigInt(k.alertBelow)]
-  const low = balance < line
-  // The bar is full at four times the alert line, so the line sits at a quarter.
-  const fill = line > 0n ? Number((balance * 1000n) / (line * 4n)) / 1000 : 1
-  const show = (v: string) => k.role === "feePayer" ? `${sol(v)} SOL` : usd(v)
-  return (
-    <div className="card flex flex-col p-6">
-      <div className="flex items-center justify-between gap-3">
-        <p className="flex items-center gap-2 font-semibold">
-          <Fuel size={18} className="text-muted" aria-hidden="true" />
-          {KEY_COPY[k.role].label}
-        </p>
-        <span className={`pill ${low ? "bg-warn-soft! text-warn" : "bg-good-soft! text-good"}`}>
-          {low ? "Low" : "OK"}
-        </span>
-      </div>
-      <p className="mt-1 text-sm text-muted">{KEY_COPY[k.role].purpose}</p>
-      <p className="font-display mt-5 text-4xl font-extrabold tracking-[-0.02em]">{show(k.balance)}</p>
-      <div className="relative mt-3">
-        <Bar value={fill} tone={low ? "warn" : "good"} />
-        <span className="absolute top-[-3px] left-1/4 h-3.5 w-0.5 rounded-full bg-ink/30" aria-hidden="true" />
-      </div>
-      <p className="mt-2 text-xs text-muted">Alert under {show(k.alertBelow)}</p>
-      <p className="mt-1 text-xs text-muted">
-        Send {k.role === "feePayer" ? "SOL" : "USDC on Solana"} to <AddressLink address={k.address} full />
-      </p>
-      {/* USDC sent to the token account's own address can be stranded: an exchange would make it a USDC account of its own. */}
-      {k.usdcAccount && (
-        <p className="mt-1 text-xs text-muted">
-          USDC account (never send here): <AddressLink address={k.usdcAccount} />
-        </p>
-      )}
     </div>
   )
 }

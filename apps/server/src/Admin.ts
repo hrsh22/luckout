@@ -15,14 +15,24 @@ import {
   type ShopStatus,
   UndeliveredCard
 } from "@luckout/api"
-import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token"
-import { PublicKey, SYSVAR_CLOCK_PUBKEY, SYSVAR_RENT_PUBKEY, TransactionInstruction } from "@solana/web3.js"
+import {
+  createAssociatedTokenAccountIdempotentInstruction,
+  createTransferCheckedInstruction,
+  getAssociatedTokenAddressSync
+} from "@solana/spl-token"
+import {
+  PublicKey,
+  SystemProgram,
+  SYSVAR_CLOCK_PUBKEY,
+  SYSVAR_RENT_PUBKEY,
+  TransactionInstruction
+} from "@solana/web3.js"
 import { Config, Context, Effect, Layer, Option } from "effect"
 import { createHash } from "node:crypto"
 import { SqlClient } from "effect/sql"
 import { Alerts } from "./Alerts.ts"
 import { Bitrefill, type InvoiceFacts, paymentSeen, refundWord } from "./Bitrefill.ts"
-import { LOW_LINES } from "./Monitor.ts"
+import { alertLines, setAlertLine } from "./Monitor.ts"
 import { GUEST_COUNTED_AT, OPEN_STEPS, PAYING_LIMITS, payingUse, retryPurchase, retryStep } from "./Purchases.ts"
 import { Sales } from "./Sales.ts"
 import { SealKey, unsealWith } from "./Seal.ts"
@@ -30,9 +40,9 @@ import { isSignature, maxCashback } from "./Program.ts"
 import { type RawAccount, Solana } from "./Solana.ts"
 
 // The admin panel's server side. Only accounts in ADMIN_ACCOUNTS get anything; everyone else is
-// told the page doesn't exist. Nothing here moves money: the reserve, Proceeds, pausing and caps are
-// transactions prepared here for the owner to sign in their own wallet (ADR-0015), and the program checks
-// the owner itself.
+// told the page doesn't exist. The reserve, Proceeds, pausing, caps and funding our keys are transactions prepared
+// here for the owner to sign in their own wallet (ADR-0015), and the program checks the owner itself. The one move
+// signed here is a withdrawal from our own keys, and it only ever goes to the owner.
 
 /** Customers on the users list: each costs one account read per load. */
 const USERS_SHOWN = ADMIN_LIST_LIMIT
@@ -42,6 +52,13 @@ const ATTENTION_SHOWN = 20
 const UNDELIVERED_SHOWN = 50
 
 const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111")
+/** USDC's decimals, which a checked transfer states. */
+const USDC_DECIMALS = 6
+/** What a withdrawal leaves the fee payer: above rent, and its own fees for a while (0.01 SOL). */
+export const FEE_PAYER_KEEPS = 10_000_000n
+const solText = (lamports: bigint | number) => `${Number(lamports) / 1e9} SOL`
+const usdText = (micro: bigint | number) => `$${(Number(micro) / 1e6).toFixed(2)}`
+const most = (a: bigint) => String(a > 0n ? a : 0n)
 
 /** An upgradeable loader account: a buffer (tag 1) or a program's data (tag 3), with its authority and the build it holds. */
 const loaderAccount = (a: RawAccount | undefined, tag: 1 | 3) => {
@@ -104,6 +121,13 @@ export class Admin extends Context.Service<Admin, {
   ): Effect.Effect<{ readonly transaction: string; readonly token: string }, NotFound | AdminInvalid>
   /** Sends an owner transaction as the owner's wallet signed it (it pays its own fee), and waits until it lands. */
   sendOwner(by: string, transaction: string): Effect.Effect<{ readonly signature: string }, NotFound | AdminInvalid>
+  /**
+   * Sends `lamports` from our fee payer to the owner's wallet, leaving it FEE_PAYER_KEEPS, and waits until it lands. The
+   * Pay Wallet's float comes back through Purchases, under its lock.
+   */
+  withdrawFees(by: string, lamports: number): Effect.Effect<{ readonly signature: string }, NotFound | AdminInvalid>
+  /** Admin `by` moves where the admins hear the fee payer (lamports) or the Pay Wallet (micro-USDC) is low. */
+  setAlertLine(by: string, role: "feePayer" | "payWallet", below: number): Effect.Effect<void>
   /** A buffer holding a build for an upgrade: its hash, to check against CI's, and whether the program can take it. */
   buffer(by: string, address: string): Effect.Effect<AdminBuffer, NotFound | AdminInvalid>
   /** Admin `by` saw Bitrefill's refund for checkout `id`'s undelivered cards reach the Pay Wallet, in transaction `tx`. */
@@ -138,18 +162,30 @@ export class Admin extends Context.Service<Admin, {
       const counted = sql.literal(GUEST_COUNTED_AT)
       const overview = Effect.gen(function*() {
         const config = yield* solana.config
-        const [verifier, vault, payWallet, feePayerSol, purchases, attention, shop, checkout, paying, undelivered] =
-          yield* Effect.all([
-            solana.verifier,
-            solana.account(config.vault),
-            solana.account(config.pay_wallet),
-            solana.feePayer ? solana.balance(solana.feePayer) : Effect.succeed(undefined),
-            sql<{ today: number; delivered: number }>`
+        const [
+          verifier,
+          vault,
+          payWallet,
+          feePayerSol,
+          lines,
+          purchases,
+          attention,
+          shop,
+          checkout,
+          paying,
+          undelivered
+        ] = yield* Effect.all([
+          solana.verifier,
+          solana.account(config.vault),
+          solana.account(config.pay_wallet),
+          solana.feePayer ? solana.balance(solana.feePayer) : Effect.succeed(undefined),
+          alertLines.pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+          sql<{ today: number; delivered: number }>`
             SELECT count(*)::int AS today, count(*) FILTER (WHERE step = 'settled')::int AS delivered
             FROM purchases WHERE created_at > now() - interval '1 day'`,
-            // Oldest first: they are the closest to the customer's Reclaim at 24 hours. `total` counts them all,
-            // before the limit, so the panel can say how many it isn't showing.
-            sql<Row & { checkout_step: string; total: number }>`
+          // Oldest first: they are the closest to the customer's Reclaim at 24 hours. `total` counts them all,
+          // before the limit, so the panel can say how many it isn't showing.
+          sql<Row & { checkout_step: string; total: number }>`
             SELECT p.id, p.account_id, p.voucher_name, p.package_value, p.step, p.error, c.attempts, p.created_at, c.step AS checkout_step,
                    count(*) OVER ()::int AS total
             FROM purchases p JOIN checkouts c ON c.id = p.checkout_id
@@ -157,9 +193,9 @@ export class Admin extends Context.Service<Admin, {
               sql.in(OPEN_STEPS)
             } AND p.created_at < now() - interval '15 minutes')
             ORDER BY p.created_at LIMIT ${ATTENTION_SHOWN}`,
-            sales.status,
-            // Per Checkout Email, counted the way Purchases checks Bitrefill's limits; the busiest on each figure.
-            sql<{ emails: number; connected: number; orders: number; daily: string; monthly: string }>`
+          sales.status,
+          // Per Checkout Email, counted the way Purchases checks Bitrefill's limits; the busiest on each figure.
+          sql<{ emails: number; connected: number; orders: number; daily: string; monthly: string }>`
             SELECT (SELECT count(*)::int FROM checkout_emails) AS emails, (SELECT count(*)::int FROM bitrefill_connections) AS connected,
                    COALESCE(max(orders), 0)::int AS orders, COALESCE(max(daily), 0)::text AS daily, COALESCE(max(monthly), 0)::text AS monthly
             FROM (
@@ -170,31 +206,31 @@ export class Admin extends Context.Service<Admin, {
               WHERE email_key IS NOT NULL AND created_at > now() - interval '32 days'
                 AND step <> 'rejected' AND NOT (step = 'failed' AND invoice_id IS NULL)
               GROUP BY email_key) per_email`,
-            payingUse(sql),
-            // Each card we paid Bitrefill for and it didn't deliver: a failed card of a checkout whose payment landed.
-            sql<{
-              id: string
-              checkout_id: string
-              account_id: string
-              voucher_name: string
-              package_value: string
-              invoice_id: string | null
-              pay_tx: { signature: string }
-              ordered_at: Date | string | null
-              reference_price: string | number
-              advance: string | number | null
-              refund_pending: string | number | null
-              refund_paid_at: Date | string | null
-              refund_tx: string | null
-              settle_tx: { signature: string } | null
-              claimed_tx: string | null
-              claimed_at: Date | string | null
-              claimed_by: string | null
-              refund_short: string | number | null
-              bitrefill: Kept | null
-              unsure: boolean
-              overdue: boolean
-            }>`
+          payingUse(sql),
+          // Each card we paid Bitrefill for and it didn't deliver: a failed card of a checkout whose payment landed.
+          sql<{
+            id: string
+            checkout_id: string
+            account_id: string
+            voucher_name: string
+            package_value: string
+            invoice_id: string | null
+            pay_tx: { signature: string }
+            ordered_at: Date | string | null
+            reference_price: string | number
+            advance: string | number | null
+            refund_pending: string | number | null
+            refund_paid_at: Date | string | null
+            refund_tx: string | null
+            settle_tx: { signature: string } | null
+            claimed_tx: string | null
+            claimed_at: Date | string | null
+            claimed_by: string | null
+            refund_short: string | number | null
+            bitrefill: Kept | null
+            unsure: boolean
+            overdue: boolean
+          }>`
             SELECT p.id, p.checkout_id, p.account_id, p.voucher_name, p.package_value, COALESCE(p.invoice_id, c.invoice_id) AS invoice_id, c.pay_tx,
                    c.ordered_at, p.reference_price, c.advance, p.refund_pending, p.refund_paid_at, p.refund_tx, p.settle_tx, c.claimed_tx, c.claimed_at, c.claimed_by,
                    c.refund_short, c.bitrefill,
@@ -203,7 +239,7 @@ export class Admin extends Context.Service<Admin, {
             FROM purchases p JOIN checkouts c ON c.id = p.checkout_id
             WHERE p.step = 'failed' AND c.pay_tx IS NOT NULL
             ORDER BY c.claimed_at IS NOT NULL, c.ordered_at DESC NULLS LAST, c.id, p.position LIMIT ${UNDELIVERED_SHOWN}`
-          ], { concurrency: "unbounded" })
+        ], { concurrency: "unbounded" })
         const p = purchases[0] ?? { today: 0, delivered: 0 }
         const held = vault ? Number(vault.data.readBigUInt64LE(64)) : 0
         const free = Number(config.free_reserve)
@@ -251,7 +287,8 @@ export class Admin extends Context.Service<Admin, {
                 role: "feePayer" as const,
                 address: solana.feePayer.toBase58(),
                 balance: String(feePayerSol),
-                alertBelow: String(LOW_LINES.feePayer)
+                alertBelow: String(lines.feePayer),
+                withdrawable: most(feePayerSol - FEE_PAYER_KEEPS)
               }]
               : []),
             {
@@ -262,7 +299,8 @@ export class Admin extends Context.Service<Admin, {
                   .toBase58(),
               usdcAccount: config.pay_wallet.toBase58(),
               balance: String(payWallet ? payWallet.data.readBigUInt64LE(64) : 0n),
-              alertBelow: String(LOW_LINES.float)
+              alertBelow: String(lines.float),
+              withdrawable: most((payWallet ? payWallet.data.readBigUInt64LE(64) : 0n) - config.refunds_pending)
             }
           ],
           purchases: {
@@ -555,6 +593,34 @@ export class Admin extends Context.Service<Admin, {
                 ? [payout(config.pay_wallet, action.amount)]
                 : [open(owner), payout(usdc(owner), action.amount)]
               break
+            // Only to what the panel showed, and only if it's ours: the owner's wallet checks the same before signing.
+            case "fund_fee_payer":
+              if (!solana.feePayer || action.to !== solana.feePayer.toBase58()) {
+                return yield* new AdminInvalid({ message: `${action.to} isn't our fee payer` })
+              }
+              ixs = [
+                SystemProgram.transfer({
+                  fromPubkey: owner,
+                  toPubkey: solana.feePayer,
+                  lamports: BigInt(action.lamports)
+                })
+              ]
+              break
+            case "fund_pay_wallet":
+              if (action.to !== config.pay_wallet.toBase58()) {
+                return yield* new AdminInvalid({ message: `${action.to} isn't the Pay Wallet's USDC account` })
+              }
+              ixs = [
+                createTransferCheckedInstruction(
+                  usdc(owner),
+                  config.usdc_mint,
+                  config.pay_wallet,
+                  owner,
+                  BigInt(action.amount),
+                  USDC_DECIMALS
+                )
+              ]
+              break
             case "set_operator":
               ixs = [ix({}, { operator: yield* key(action.operator) })]
               break
@@ -631,6 +697,48 @@ export class Admin extends Context.Service<Admin, {
           )
           : Effect.fail(new NotFound())
 
+      const withdrawFees = (by: string, lamports: number) =>
+        Effect.gen(function*() {
+          if (!admins.has(by)) return yield* new NotFound()
+          const payer = solana.feePayer
+          if (!payer) return yield* new AdminInvalid({ message: "SOLANA_FEE_PAYER_SECRET_KEY isn't set" })
+          const [config, balance] = yield* Effect.all([solana.config, solana.balance(payer)])
+          const room = balance - FEE_PAYER_KEEPS
+          if (BigInt(lamports) > room) {
+            return yield* new AdminInvalid({
+              message: `The fee payer keeps ${solText(FEE_PAYER_KEEPS)} for its own fees: ${
+                room > 0n ? `up to ${solText(room)}` : "nothing to withdraw"
+              }`
+            })
+          }
+          const out = yield* solana.send(
+            [SystemProgram.transfer({ fromPubkey: payer, toPubkey: config.owner, lamports: BigInt(lamports) })],
+            [],
+            () => Effect.void
+          )
+          yield* alerts.admin(
+            `${by} withdrew ${
+              solText(lamports)
+            } from the fee payer to the owner ${config.owner.toBase58()}: ${out.signature}`
+          )
+          return { signature: out.signature }
+        }).pipe(
+          Effect.catchTags({
+            SolanaUnavailable: (e) => Effect.fail(new AdminInvalid({ message: e.message })),
+            ProgramRejected: (e) => Effect.fail(new AdminInvalid({ message: e.message }))
+          })
+        )
+
+      const alertLine = (by: string, role: "feePayer" | "payWallet", below: number) =>
+        setAlertLine(role === "feePayer" ? "feePayer" : "float", below, by).pipe(
+          Effect.andThen(alerts.admin(
+            role === "feePayer"
+              ? `${by} set the fee payer's alert line to ${solText(below)}`
+              : `${by} set the Pay Wallet's alert line to ${usdText(below)}`
+          )),
+          Effect.provideService(SqlClient.SqlClient, sql)
+        )
+
       // Only a checkout whose payment landed and whose card Bitrefill didn't deliver; marking it again replaces the record.
       const claimed = (id: string, tx: string, by: string) =>
         Effect.gen(function*() {
@@ -673,6 +781,8 @@ export class Admin extends Context.Service<Admin, {
         retry,
         ownerTransaction,
         sendOwner,
+        withdrawFees,
+        setAlertLine: alertLine,
         buffer: (by, address) => admins.has(by) ? upgradable(address) : Effect.fail(new NotFound())
       })
     })

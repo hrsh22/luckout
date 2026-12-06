@@ -11,8 +11,8 @@ import { readSetting, writeSetting } from "./Settings.ts"
 
 const SOL = 1_000_000_000n
 /**
- * Below these the owner hears of it (the admin panel shows the same lines). Production keeps the full lines; staging
- * runs on a fraction, so it sets GAS_ALERT_PERCENT.
+ * Below these the owner hears of it (the admin panel shows the same lines), until an admin sets lines of their own
+ * (`alertLines`). Production keeps the full lines; staging runs on a fraction, so it sets GAS_ALERT_PERCENT.
  */
 const PERCENT = BigInt(process.env.GAS_ALERT_PERCENT || 100)
 export const LOW_LINES = {
@@ -21,6 +21,18 @@ export const LOW_LINES = {
   /** The Pay Wallet's float pays Bitrefill until `settle` repays it, and advances cover what it lacks: about a busy hour of cards. */
   float: 100_000_000n * PERCENT / 100n
 } as const
+const AlertLines = Schema.Struct({ feePayer: Schema.optional(Schema.Int), float: Schema.optional(Schema.Int) })
+/** The alert lines in use: those an admin set in the panel, else LOW_LINES. */
+export const alertLines = Effect.map(readSetting("alert_lines", AlertLines, {}), (s) => ({
+  feePayer: s.feePayer === undefined ? LOW_LINES.feePayer : BigInt(s.feePayer),
+  float: s.float === undefined ? LOW_LINES.float : BigInt(s.float)
+}))
+/** Admin `by` moves one alert line: lamports for the fee payer, micro-USDC for the float. */
+export const setAlertLine = (key: keyof typeof LOW_LINES, below: number, by: string) =>
+  Effect.flatMap(
+    readSetting("alert_lines", AlertLines, {}),
+    (saved) => writeSetting("alert_lines", AlertLines, { ...saved, [key]: below }, by)
+  )
 /**
  * Customer transactions the fee payer pays for in a UTC day, across every account, before the owner hears of it: far
  * above real use. Each account has its own limit (SOLANA_DAILY_COSIGNS); many new accounts at once can still add up.
@@ -302,12 +314,13 @@ export const Monitor = Layer.effectDiscard(
       }).pipe(Effect.provideService(SqlClient.SqlClient, sql))
 
     const gas = Effect.gen(function*() {
+      const lines = yield* alertLines.pipe(Effect.provideService(SqlClient.SqlClient, sql))
       if (solana.feePayer) {
         yield* low(
           "feePayer",
-          (yield* solana.balance(solana.feePayer)) < LOW_LINES.feePayer,
+          (yield* solana.balance(solana.feePayer)) < lines.feePayer,
           `the fee payer ${solana.feePayer.toBase58()} has under ${
-            solText(LOW_LINES.feePayer)
+            solText(lines.feePayer)
           } left; every purchase, deposit and Draw stops when it runs out`
         )
       }
@@ -316,7 +329,7 @@ export const Monitor = Layer.effectDiscard(
       const usdc = float ? float.data.readBigUInt64LE(64) : 0n
       yield* low(
         "float",
-        usdc < LOW_LINES.float,
+        usdc < lines.float,
         `the Pay Wallet's float is down to ${
           Number(usdc) / 1e6
         } USDC; checkouts advance what it lacks from their own money until the repay cap fills, then wait`

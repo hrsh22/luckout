@@ -10,7 +10,9 @@ import {
   receivedAmount,
   safeLink,
   shownOutcomes,
+  solField,
   tokenAmount,
+  toLamports,
   toMicro,
   typedAmount,
   usd,
@@ -55,7 +57,12 @@ test("toMicro(dollars(m)) === m for every safe integer", () => {
   for (let i = 0; i < 20_000; i++) {
     values.push(Math.floor(Math.random() * Number.MAX_SAFE_INTEGER), Math.floor(Math.random() * 1e9))
   }
-  for (const m of values) assert.equal(toMicro(dollars(m)), m, String(m))
+  for (const m of values) {
+    assert.equal(toMicro(dollars(m)), m, String(m))
+    assert.equal(toLamports(solField(m)), m, `${m} lamports`)
+  }
+  assert.deepEqual([solField(1_500_000_000), solField(5), toLamports("0.25")], ["1.5", "0.000000005", 250_000_000])
+  assert.ok(Number.isNaN(toLamports("1.0000000001")), "SOL has 9 decimals")
 })
 
 test("toMicro refuses what it can't hold exactly", () => {

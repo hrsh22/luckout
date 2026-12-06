@@ -744,12 +744,14 @@ export class AdminInvalid extends Schema.TaggedError<AdminInvalid>()(
 const Address = Schema.String.check(Schema.isMaxLength(64))
 const Amount = MicroUsdc.check(Schema.isGreaterThan(0))
 const Setting = MicroUsdc.check(Schema.isGreaterThanOrEqualTo(0))
+const Lamports = Schema.Int.check(Schema.isGreaterThan(0))
 
 /**
  * One owner transaction for the Admin panel (ADR-0015). Each `_tag` is the program instruction it becomes: the server
  * builds it with our fee payer, the owner's own wallet signs it (the proposed owner's, for `accept_owner`), and
  * `/transactions/submit` sends it. Proceeds go to the owner's USDC account or the Pay Wallet's; the reserve only to
- * the owner's, as the program allows.
+ * the owner's, as the program allows. The two `fund_` actions aren't the program's: plain transfers from the owner's
+ * wallet to our fee payer or the Pay Wallet, to `to` as the panel shows it, which the server checks is ours.
  */
 export const OwnerAction = Schema.Union([
   Schema.TaggedStruct("set_paused", { paused: Schema.Boolean }),
@@ -763,6 +765,10 @@ export const OwnerAction = Schema.Union([
   Schema.TaggedStruct("fund_reserve", { amount: Amount }),
   Schema.TaggedStruct("withdraw_reserve", { amount: Amount }),
   Schema.TaggedStruct("withdraw_proceeds", { amount: Amount, to: Schema.Literals(["owner", "payWallet"]) }),
+  /** SOL from the owner's wallet to our fee payer, `to`. */
+  Schema.TaggedStruct("fund_fee_payer", { lamports: Lamports, to: Address }),
+  /** USDC from the owner's USDC account to the Pay Wallet's, `to` (`Config.pay_wallet`). */
+  Schema.TaggedStruct("fund_pay_wallet", { amount: Amount, to: Address }),
   Schema.TaggedStruct("set_operator", { operator: Address }),
   /** The new Pay Wallet's own address: its USDC account is what the program keeps. */
   Schema.TaggedStruct("set_pay_wallet", { payWallet: Address }),
@@ -777,6 +783,25 @@ export const OwnerAction = Schema.Union([
   Schema.TaggedStruct("upgrade", { buffer: Address })
 ])
 export type OwnerAction = typeof OwnerAction.Type
+
+/**
+ * Money back from our fee payer (SOL) or the Pay Wallet (USDC), signed by the server: it only ever goes to the program's
+ * owner, the owner's wallet or USDC account, never anywhere the request names.
+ */
+export const AdminWithdraw = Schema.Union([
+  Schema.TaggedStruct("feePayer", { lamports: Lamports }),
+  Schema.TaggedStruct("payWallet", { amount: Amount })
+])
+export type AdminWithdraw = typeof AdminWithdraw.Type
+
+/**
+ * Where the admins hear our fee payer's SOL (lamports) or the Pay Wallet's USDC (micro-USDC) is low, and its card says
+ * Low: up to a million of either unit's whole (1,000 SOL, $1,000,000).
+ */
+export const AlertLine = Schema.Struct({
+  role: Schema.Literals(["feePayer", "payWallet"]),
+  below: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1_000_000_000_000 }))
+})
 
 /** Rows the admin's Purchases and Users pages get at most, newest first. */
 export const ADMIN_LIST_LIMIT = 300
@@ -888,7 +913,10 @@ export class AdminOverview extends Schema.Class<AdminOverview>("AdminOverview")(
     /** The Pay Wallet's USDC account, which the program pays and repays: a detail, never where to send (an exchange can strand USDC sent to it). */
     usdcAccount: Schema.optional(Schema.String),
     balance: Schema.String,
-    alertBelow: Schema.String
+    /** The admins hear when it drops under this (`alertLine` changes it). */
+    alertBelow: Schema.String,
+    /** What Withdraw can take: the fee payer keeps enough for its own fees, the Pay Wallet the refunds it owes. */
+    withdrawable: Schema.String
   })),
   purchases: Schema.Struct({
     today: Schema.Int,
@@ -1161,6 +1189,18 @@ export class AdminApi extends HttpApiGroup.make("admin").add(
   /** Sends an owner transaction as the owner's wallet signed it, and waits until it lands. */
   HttpApiEndpoint.post("ownerSend", "/admin/owner/send", {
     payload: Schema.Struct({ transaction: Schema.String.check(Schema.isMaxLength(4096)) }),
+    success: Submitted,
+    error: [NotFound, AdminInvalid]
+  }),
+  /** Changes where the admins hear our fee payer or the Pay Wallet is low. */
+  HttpApiEndpoint.post("alertLine", "/admin/alert-line", {
+    payload: AlertLine,
+    success: HttpApiSchema.NoContent,
+    error: [NotFound]
+  }),
+  /** Money back to the owner from our fee payer or the Pay Wallet; waits until it lands. */
+  HttpApiEndpoint.post("withdraw", "/admin/withdraw", {
+    payload: AdminWithdraw,
     success: Submitted,
     error: [NotFound, AdminInvalid]
   }),

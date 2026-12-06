@@ -74,7 +74,14 @@ function Unread({ deposit }: { deposit: ReturnType<typeof useDepositAddress> }) 
         </Button>
       </div>
     )
-    : <span className="skeleton h-40 rounded-[1.5rem]" />
+    : (
+      // Add funds sits on a white card or sheet: the amount field, the ways to pay and the button, in outline.
+      <div className="flex flex-col gap-5" aria-busy="true" aria-label="Loading">
+        <span className="skeleton-card h-14 rounded-[1.25rem]" />
+        <span className="skeleton-card h-[132px] rounded-[1.25rem]" />
+        <span className="skeleton-card h-12 rounded-full" />
+      </div>
+    )
 }
 
 /**
@@ -115,6 +122,9 @@ export function AddFundsPanel({ need, onDone, onContinue }: {
 
   if (!accountId) return null
   const d = dataOf(deposit)
+  // No account yet means no approval yet (the approval opens it): set-up shows at once, without waiting for the
+  // address to read, and says what's waiting there once it has.
+  if (account === null && !d?.approved) return <SetUp d={d} />
   if (!d) return <Unread deposit={deposit} />
   if (!d.approved) return <SetUp d={d} />
   if (arrived) {
@@ -227,7 +237,9 @@ function Ways(
           )
         })}
         {loading &&
-          Array.from({ length: SHOWN - 1 }, (_, i) => <span key={i} className="skeleton h-[60px] rounded-[1.25rem]" />)}
+          Array.from({ length: SHOWN - 1 }, (_, i) => (
+            <span key={i} className="skeleton-card h-[60px] rounded-[1.25rem]" />
+          ))}
       </div>
     </>
   )
@@ -369,7 +381,7 @@ function Arrived(
 }
 
 /** The one-time approval that opens the Deposit Address, or approves it again after another app replaced it. */
-function SetUp({ d }: { d: DepositAddress }) {
+function SetUp({ d }: { d: DepositAddress | undefined }) {
   const { accountId, account } = useSession()
   const actions = useWalletActions()
   const [busy, setBusy] = useState(false)
@@ -395,7 +407,7 @@ function SetUp({ d }: { d: DepositAddress }) {
     await invalidate({ depositAddress: [] })
     if (!ok) setBusy(false)
   }
-  const waiting = d.waiting > 0 && (
+  const waiting = !!d && d.waiting > 0 && (
     <p className="text-[15px] font-medium">{usd(d.waiting)} USDC is waiting there. It moves in once you approve.</p>
   )
 
