@@ -1,7 +1,8 @@
 import type { Mode } from "@luckout/api"
 
 // Per-account browser notes: whether welcome was finished or skipped, a mode chosen before the one-time approval
-// (the program can only save it once the account exists), the refund address last given for each chain, and the way they last paid in Add funds.
+// (the program can only save it once the account exists), the refund address last given for each chain, the way they last paid in Add funds,
+// and how they last signed in.
 
 const key = (kind: string, accountId: string) => `luckout.${kind}.${accountId}`
 
@@ -40,3 +41,10 @@ export const setRefundAddress = (accountId: string, chain: string, address: stri
 /** The way to pay this customer last chose in Add funds (a Way's id), so it's picked for them next time. */
 export const payWith = (accountId: string) => read(key("payWith", accountId)) ?? undefined
 export const setPayWith = (accountId: string, id: string) => write(key("payWith", accountId), id)
+
+/**
+ * How this Privy user (their DID) last signed in on this browser: a wayNote from lib/sign-ins.ts, never an email. It
+ * stays after signing out, so the next sign-in here overwrites it.
+ */
+export const signedInWith = (privyId: string) => read(key("signedInWith", privyId)) ?? undefined
+export const setSignedInWith = (privyId: string, note: string) => write(key("signedInWith", privyId), note)

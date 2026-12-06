@@ -5,6 +5,7 @@ import { api, errorMessage, invalidate } from "@/lib/api"
 import { dataOf, useTelegram } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { signsInWithout } from "@/lib/sign-ins"
+import { rememberReturn } from "@/lib/sign-in-return"
 import { useLinkAccount, usePrivy, useUnlinkTelegram } from "@privy-io/react-auth"
 import { Send } from "lucide-react"
 import { useState } from "react"
@@ -54,7 +55,11 @@ export function TelegramLink() {
   const connect = () => {
     setBusy(true)
     if (user?.telegram) void reread()
-    else linkTelegram()
+    else {
+      // Telegram leaves the page and comes back to /sign-in, which sends the customer back here.
+      rememberReturn()
+      linkTelegram()
+    }
   }
   const disconnect = async () => {
     setBusy(true)

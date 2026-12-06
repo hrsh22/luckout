@@ -1,16 +1,14 @@
 "use client"
 
+import { useSignInWays } from "@/components/sign-in-ways"
 import { Button } from "@/components/ui/button"
 import { useSession } from "@/lib/session"
 import { useMfaEnrollment, usePrivy } from "@privy-io/react-auth"
-import { ShieldCheck, X } from "lucide-react"
+import { KeyRound, ShieldCheck, X } from "lucide-react"
 import Link from "next/link"
 import { useEffect, useState } from "react"
 
 const NAMES: Record<string, string> = { passkey: "a passkey", totp: "an authenticator app", sms: "text messages" }
-
-/** Over this Balance (micro-USDC) the Wallet suggests the two-step check. */
-const NUDGE_AT = 50_000_000
 
 /**
  * The two-step check: a passkey or an authenticator code before the customer's wallet signs anything (Privy's wallet
@@ -54,35 +52,65 @@ export function TwoStep() {
   )
 }
 
-/** On the Wallet, once the Balance is worth protecting and the check is off; dismissed for good on this device. */
-export function TwoStepNudge({ balance }: { balance: number }) {
+/** A Balance over this (micro-USDC) is worth the two-step check. */
+const TWO_STEP_AT = 50_000_000
+
+/**
+ * One note on the Wallet at a time, each hidden for good on this device: a second way to sign in once there's money in
+ * the Balance, then the two-step check once it's worth protecting.
+ */
+export function SafetyNudge({ balance }: { balance: number }) {
   const { user } = usePrivy()
+  const { ways } = useSignInWays()
   const { accountId } = useSession()
-  const key = `luckout.twoStepNudge.${accountId}`
-  const [hidden, setHidden] = useState(true)
+  const keys = { ways: `luckout.waysNudge.${accountId}`, twoStep: `luckout.twoStepNudge.${accountId}` }
+  const [hidden, setHidden] = useState({ ways: true, twoStep: true })
   useEffect(() => {
-    try {
-      setHidden(localStorage.getItem(key) === "1")
-    } catch {
-      setHidden(false)
+    const seen = (k: string) => {
+      try {
+        return localStorage.getItem(k) === "1"
+      } catch {
+        return false
+      }
     }
-  }, [key])
-  if (hidden || !user || user.mfaMethods.length || balance < NUDGE_AT) return null
+    setHidden({ ways: seen(keys.ways), twoStep: seen(keys.twoStep) })
+  }, [keys.ways, keys.twoStep])
+  const note = !user || !ways
+    ? undefined
+    : ways.length < 2 && balance > 0 && !hidden.ways
+    ? "ways"
+    : !user.mfaMethods.length && balance >= TWO_STEP_AT && !hidden.twoStep
+    ? "twoStep"
+    : undefined
+  if (!note) return null
   return (
     <p role="note" className="card flex items-center gap-3 p-4 text-[15px]">
-      <ShieldCheck className="size-5 shrink-0 text-good" aria-hidden="true" />
+      {note === "ways"
+        ? <KeyRound className="size-5 shrink-0 text-good" aria-hidden="true" />
+        : <ShieldCheck className="size-5 shrink-0 text-good" aria-hidden="true" />}
       <span className="flex-1">
-        Protect your Balance:{" "}
-        <Link href="/settings#security" className="font-semibold underline">turn on the two-step check</Link>.
+        {note === "ways"
+          ? (
+            <>
+              Keep your Balance in reach:{" "}
+              <Link href="/settings#sign-in" className="font-semibold underline">add a second way to sign in</Link>.
+            </>
+          )
+          : (
+            <>
+              Protect your Balance:{" "}
+              <Link href="/settings#security" className="font-semibold underline">turn on the two-step check</Link>.
+            </>
+          )}
       </span>
       <button
         type="button"
         aria-label="Hide"
         className="grid size-9 place-items-center rounded-full text-muted hover:bg-soft"
         onClick={() => {
-          setHidden(true)
+          setHidden((h) => ({ ...h, [note]: true }))
           try {
-            localStorage.setItem(key, "1")
+            localStorage.setItem(keys[note], "1")
           } catch {}
         }}
       >
