@@ -19,7 +19,7 @@ import { test } from "node:test"
 // The server's own builders, over the real program on LiteSVM: what the wallet signs must be what the server builds.
 import { Alerts } from "../../server/src/Alerts.ts"
 import { DbMemory } from "../../server/src/Db.ts"
-import { Deposits } from "../../server/src/Deposits.ts"
+import { Deposits, Watchlist } from "../../server/src/Deposits.ts"
 import { Solana } from "../../server/src/Solana.ts"
 import { JUPITER_PROGRAM, Swap, swapInstructions } from "../../server/src/Swap.ts"
 import { solanaLayer, solanaWorld } from "../../server/src/testing.ts"
@@ -44,8 +44,10 @@ const setup = () => {
       solPrice: Effect.succeed(150)
     })
   )
+  // No deposit webhook here: the sweep's webhook list doesn't touch what a customer signs.
+  const watchlist = Layer.succeed(Watchlist, Watchlist.of({ add: () => Effect.void }))
   const runtime = ManagedRuntime.make(
-    Deposits.layer.pipe(Layer.provideMerge(Layer.mergeAll(solanaLayer(world), DbMemory, alerts, swap)))
+    Deposits.layer.pipe(Layer.provideMerge(Layer.mergeAll(solanaLayer(world), DbMemory, alerts, swap, watchlist)))
   )
   /** A prepared transaction's base64, from the server's Deposits or Solana. */
   const build = (
