@@ -68,8 +68,9 @@ export const wayName = (a: Linked): { kind: string; who: string } => {
         who: a.username ? `@${a.username}` : [a.firstName, a.lastName].filter(Boolean).join(" ")
       }
     case "wallet": {
-      // Privy's id for the wallet app: "phantom", or a detected wallet's name like "jupiter" or "luckout_test_wallet".
-      const app = (a.walletClientType ?? "").replace(/[_-]+/g, " ").trim()
+      // Privy's id for the wallet app: "phantom", or a detected wallet's own name ("Jupiter Wallet"), shown without
+      // "Wallet" so it fits the account menu.
+      const app = (a.walletClientType ?? "").replace(/[_-]+/g, " ").trim().replace(/(.)\s+wallet$/i, "$1")
       return {
         kind: WALLETS[app] ?? (app && !/unknown/i.test(app) ? app.charAt(0).toUpperCase() + app.slice(1) : "Wallet"),
         who: a.address ?? ""

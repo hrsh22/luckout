@@ -10,7 +10,7 @@ import { canAdd, currentWay, type Kind, type Linked, wayName, wayNote, waysIn } 
 import { rememberReturn } from "@/lib/sign-in-return"
 import { useLinkAccount, usePrivy, useUnlinkTelegram } from "@privy-io/react-auth"
 import { KeyRound, Mail, Plus, Send, Wallet } from "lucide-react"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { toast } from "sonner"
 
 /** One of the customer's Privy linked accounts. */
@@ -99,13 +99,19 @@ export function SignInWays() {
   // The server reads them at sign-in (a Telegram for the bot, the admin's view): sign in to it again after a change.
   const synced = () => resync().then(() => invalidate({ telegram: [] })).catch(() => {})
 
+  // Privy tells every link handler on the page about every link: answer only for ones started here.
+  const mine = useRef(false)
   const { linkEmail, linkGoogle, linkTelegram, linkWallet } = useLinkAccount({
     onSuccess: ({ linkedAccount }) => {
+      if (!mine.current) return
+      mine.current = false
       setAdding(false)
       toast.success(`${wayName(linkedAccount).kind} added`)
       void synced()
     },
     onError: (code, details) => {
+      if (!mine.current) return
+      mine.current = false
       setAdding(false)
       const what = LINKING[details?.linkMethod ?? ""] ?? "account"
       if (code === "linked_to_another_user") toast.error(`That ${what} already opens another Luckout account.`)
@@ -115,6 +121,7 @@ export function SignInWays() {
   })
 
   const add = (k: Kind) => {
+    mine.current = true
     setAdding(true)
     // Google and Telegram leave the page and come back to /sign-in, which sends the customer back here.
     if (k === "google_oauth" || k === "telegram") rememberReturn()

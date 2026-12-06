@@ -8,7 +8,7 @@ import { signsInWithout } from "@/lib/sign-ins"
 import { rememberReturn } from "@/lib/sign-in-return"
 import { useLinkAccount, usePrivy, useUnlinkTelegram } from "@privy-io/react-auth"
 import { Send } from "lucide-react"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { toast } from "sonner"
 
 /**
@@ -41,9 +41,18 @@ export function TelegramLink() {
           : void toast.error("Telegram didn't connect. Try again."),
       (e) => void toast.error(errorMessage(e))
     ).finally(() => setBusy(false))
+  // Privy tells every link handler on the page about every link (an email added under Ways to sign in too): answer
+  // only for the one started here.
+  const mine = useRef(false)
   const { linkTelegram } = useLinkAccount({
-    onSuccess: () => void reread(),
+    onSuccess: () => {
+      if (!mine.current) return
+      mine.current = false
+      void reread()
+    },
     onError: (code) => {
+      if (!mine.current) return
+      mine.current = false
       // Privy holds one Telegram per account, and this one has it already.
       if (code === "cannot_link_more_of_type") return void reread()
       setBusy(false)
@@ -58,6 +67,7 @@ export function TelegramLink() {
     else {
       // Telegram leaves the page and comes back to /sign-in, which sends the customer back here.
       rememberReturn()
+      mine.current = true
       linkTelegram()
     }
   }

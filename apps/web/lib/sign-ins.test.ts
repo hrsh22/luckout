@@ -61,7 +61,8 @@ test("each way is named by its kind and whose it is", () => {
   assert.deepEqual(wayName(phantom), { kind: "Phantom", who: phantom.address })
   assert.equal(wayName({ type: "wallet", walletClientType: "jupiter" }).kind, "Jupiter")
   assert.equal(wayName({ type: "wallet", walletClientType: "unknown" }).kind, "Wallet")
-  assert.equal(wayName({ type: "wallet", walletClientType: "luckout_test_wallet" }).kind, "Luckout test wallet")
+  assert.equal(wayName({ type: "wallet", walletClientType: "Luckout Test Wallet" }).kind, "Luckout Test")
+  assert.equal(wayName({ type: "wallet", walletClientType: "jupiter_wallet" }).kind, "Jupiter")
   assert.equal(wayName({ type: "wallet" }).kind, "Wallet")
 })
 
