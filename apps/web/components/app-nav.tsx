@@ -105,10 +105,10 @@ function Pending() {
           <Wallet size={16} />
           <span className="skeleton h-4 w-12 rounded-full" />
         </span>
-        <span className="flex h-10 items-center gap-2 rounded-full bg-soft py-1 pr-3 pl-1">
+        <span className="flex h-10 items-center gap-2 rounded-full bg-soft p-1 lg:pr-3">
           <span className="skeleton size-8 rounded-full" />
           <span className="skeleton hidden h-4 w-20 rounded-full lg:block" />
-          <ChevronDown size={16} className="text-muted" />
+          <ChevronDown size={16} className="hidden text-muted lg:block" />
         </span>
       </span>
       <span className="contents signed-in:hidden">
@@ -188,13 +188,14 @@ function AccountMenu({ id }: { id: string }) {
     <>
       <Menu.Root>
         <Menu.Trigger
-          className="flex h-10 min-w-0 items-center gap-2 rounded-full bg-soft py-1 pr-3 pl-1 font-semibold transition-colors hover:bg-[#ebe9f3] data-[popup-open]:bg-[#ebe9f3]"
+          className="flex h-10 min-w-0 items-center gap-2 rounded-full bg-soft p-1 font-semibold transition-colors hover:bg-[#ebe9f3] data-[popup-open]:bg-[#ebe9f3] lg:pr-3"
           aria-label={`Account ${accountName(current, id)}`}
           title={current ? wayName(current).who : id}
         >
           <Avatar id={id} size={32} />
           <span className="hidden max-w-[11rem] truncate text-sm lg:block">{accountName(current, id)}</span>
-          <ChevronDown size={16} className="text-muted" aria-hidden="true" />
+          {/* Below lg it's the avatar alone, a round button like the cart beside it. */}
+          <ChevronDown size={16} className="hidden text-muted lg:block" aria-hidden="true" />
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Positioner sideOffset={10} align="end" className="z-40">
