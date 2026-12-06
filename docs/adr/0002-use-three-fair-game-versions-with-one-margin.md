@@ -5,15 +5,15 @@ Every Lucky Buy, whatever its size and whichever Game Version the customer picks
 A Lucky Buy debits its Maximum Price up front, and the Draw pays Cashback as a share of what the customer paid, in 10% slabs. Small Cashback is common and big Cashback is rare. Every slab leaves the customer below the Reference Price, so Cashback always means they paid less than a Standard Purchase would cost; no table may pay Cashback that still leaves the price above normal. The Game Versions differ only in how much extra is paid up front and in how often and how big the Cashback is:
 
 | Cashback, as a share of what was paid | Lite (+10%) | Classic (+20%) | Jackpot (+50%) |
-| --- | ---: | ---: | ---: |
-| 100% (free) | 1% | 2% | 10% |
-| 50% | 1% | 3% | 12% |
-| 40% | — | 4% | 34% |
-| 30% | 1% | 7% | — |
-| 20% | 2% | 24% | — |
-| 10% | 18% | — | — |
-| None | 77% | 60% | 44% |
-| **Any Cashback** | **23%** | **40%** | **56%** |
+| ------------------------------------- | ----------: | -------------: | -------------: |
+| 100% (free)                           |          1% |             2% |            10% |
+| 50%                                   |          1% |             3% |            12% |
+| 40%                                   |           — |             4% |            34% |
+| 30%                                   |          1% |             7% |              — |
+| 20%                                   |          2% |            24% |              — |
+| 10%                                   |         18% |              — |              — |
+| None                                  |         77% |            60% |            44% |
+| **Any Cashback**                      |     **23%** |        **40%** |        **56%** |
 
 On a ₹500 voucher, Classic costs ₹600 up front, and 20% back means paying ₹480. Each version's smallest slab is the smallest that still leaves the customer below the Reference Price: 10% for Lite, 20% for Classic, 40% for Jackpot. The contract stores each table as Final Price shares of the Lucky Amount; Classic is 0, 6,000, 7,200, 8,400, 9,600 and 12,000 basis points.
 
@@ -30,3 +30,9 @@ At admission the contract debits the Maximum Price from the customer's Balance a
 **Amended 2026-11-09.** The original tables (Classic +10%, Bold +25%, Jackpot +50%, each averaging 106%) described outcomes as a Final Price, such as "best case ₹250" on a ₹550 Classic purchase, which even the team misread as ₹250 coming back. They were replaced by the Cashback tables above, the margin moved from 6% to 5.6% so every table is exact, and the Cashback Cap was added.
 
 **Amended 2026-11-13.** The Cashback Cap was a contract constant of 50 USDC, and a separate Discount Cap limited the largest Reference Discount to 20% of Free Reserve. Raising either needed a redeploy, and because the two measured different things, the most a customer could get back was hard to state. They became one owner-set Cashback Cap, measured in Cashback, starting at the same 50 USDC and 20%. Measuring the share in Cashback rather than Reference Discount is slightly stricter on the reserve, since part of each Cashback is the buyer's own Risk Premium coming back.
+
+**Amended 2026-11-17 (how long locks last).** Reserve locks no longer last only seconds. A Lucky Buy's lock is taken when the contract admits it and released only when its Draw runs, or when it is failed or reclaimed. Under guest checkout (ADR-0012) the card arrives once Bitrefill sees our Base payment, usually within a minute; a purchase admitted while the Base Float is being refilled can wait, charged and locked, until an hour before its customer could Reclaim it; and a stuck purchase holds its lock until it is failed by hand or reclaimed after 24 hours. So a lock lasts from about a minute to most of a day. One account may have three purchases in progress at once (the server's limit). A lock is the Lucky Amount's largest Reference Discount, which is the largest Cashback less the purchase's own Risk Premium, so with the Cashback Cap at its share alone, 20% of Free Reserve, one large Lucky Buy locks at most 18.2% of Free Reserve on Lite, 16.7% on Classic and 13.3% on Jackpot. Three of them from one customer lock about 45% of Free Reserve on Lite (42% on Classic, 35% on Jackpot) while they are in progress, and for that time every other customer's Lucky Amount on a purchase large enough to be capped shrinks in proportion; purchases small enough to play in full are unaffected. With the fixed amount on (50 USDC to start) and more than 250 USDC of Free Reserve, the fixed amount binds first and each lock is at most about 45 USDC. This is accepted: the lock is what guarantees every Cashback is paid. If it ever matters, the owner has two levers, recorded here as options and not taken: a lower share in the Cashback Cap (a signed transaction, no redeploy), or fewer purchases in progress per account in the server.
+
+**Amended 2026-11-18 (carts, ADR-0013).** A customer can buy up to 15 cards in one checkout, any of them Lucky. The limit of three purchases in progress per account goes away, because it limited by count what is really limited by reserve money. Each card is still capped on its own, by the Cashback Cap on the Free Reserve the cards before it left, so a few big Lucky cards in one cart can lock most of the Free Reserve until their Draws, usually about a minute. This is accepted for now. The lever is still the Cashback Cap's share.
+
+**Amended 2026-11-25 (cards in progress).** The server still bounds what one account has in progress, by cards rather than Lucky Buys: at most 15 unfinished cards at once, one full Cart (`MAX_OPEN_PER_ACCOUNT` in `Purchases.ts`).

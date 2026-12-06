@@ -1,7 +1,7 @@
 import type { Mode } from "@luckout/api"
 
-// Per-account browser notes: whether welcome was finished or skipped, and a mode chosen before
-// the first deposit (the contract can only save it once the account exists).
+// Per-account browser notes: whether welcome was finished or skipped, a mode chosen before the one-time approval
+// (the program can only save it once the account exists), the refund address last given for each chain, and the way they last paid in Add funds.
 
 const key = (kind: string, accountId: string) => `luckout.${kind}.${accountId}`
 
@@ -31,3 +31,12 @@ export const pendingMode = (accountId: string): Mode | undefined => {
 }
 export const setPendingMode = (accountId: string, mode: Mode | undefined) =>
   write(key("mode", accountId), mode === undefined ? null : JSON.stringify(mode))
+
+/** The refund address this customer last gave for 1Click Top-Ups from `chain`, so they needn't type it again. */
+export const refundAddress = (accountId: string, chain: string) => read(key(`refund.${chain}`, accountId)) ?? ""
+export const setRefundAddress = (accountId: string, chain: string, address: string) =>
+  write(key(`refund.${chain}`, accountId), address)
+
+/** The way to pay this customer last chose in Add funds (a Way's id), so it's picked for them next time. */
+export const payWith = (accountId: string) => read(key("payWith", accountId)) ?? undefined
+export const setPayWith = (accountId: string, id: string) => write(key("payWith", accountId), id)

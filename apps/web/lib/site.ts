@@ -1,4 +1,4 @@
-import { network } from "./chain"
+import { cluster } from "./chain.ts"
 
 /**
  * Our public URL: shared Draw Proof links and Win Cards point here, not at *.vercel.app. Each Vercel
@@ -12,12 +12,12 @@ export const siteUrl = process.env.NEXT_PUBLIC_SITE_URL
   ? `https://${process.env.VERCEL_URL}`
   : "http://localhost:3000"
 
-export const testnet = network === "testnet"
+/** Off mainnet only Bitrefill's test cards are sold. */
+export const testnet = cluster !== "mainnet"
 
-/** The free testnet demo, linked from the mainnet site. */
-export const TESTNET_SITE = "https://testnet.luckout.wtf"
-
-/** A Classic Draw from testnet: 40% back, so $7.20 for a $10 card ($4.80 of $12 back), linked from the landing page. */
-export const EXAMPLE_DRAW = "9ggLQCJyXjk4ThsDGMNwRmMDuFKvw79Uk6pNbFmedKdU"
-/** Its Draw Proof page. The transaction is on testnet, so the mainnet site links to the testnet site's page. */
-export const EXAMPLE_DRAW_HREF = testnet ? `/draw/${EXAMPLE_DRAW}` : `${TESTNET_SITE}/draw/${EXAMPLE_DRAW}`
+/**
+ * A Draw Proof to show, linked from the landing page, Fairness and the footer, where this build's program has one. The
+ * Draws drawn from ORAO no longer read as Draws (ADR-0017), so the links stay hidden until the first one drawn from
+ * MagicBlock; then put it here, as `/draw/<finish_draw signature>?checkout=<address>&card=<n>`, for its cluster.
+ */
+export const EXAMPLE_DRAW_HREF: string | undefined = undefined

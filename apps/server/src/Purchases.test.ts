@@ -1,495 +1,552 @@
-import { CreditSettings, type Mode, NewPurchase, ShopStatus, Voucher } from "@luckout/api"
-import { ConfigProvider, Effect, Fiber, Layer } from "effect"
+import { Keypair, PublicKey } from "@solana/web3.js"
+import { Effect, Fiber } from "effect"
 import { SqlClient } from "effect/sql"
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { Alerts } from "./Alerts.ts"
-import { Bitrefill, type Order } from "./Bitrefill.ts"
-import { Credit, CREDIT_DEFAULTS } from "./Credit.ts"
-import { DbMemory } from "./Db.ts"
-import { ContractRejected, Near, NearUnavailable, type Outcome } from "./Near.ts"
+import { decodeEvents, type DrawEvent } from "./Program.ts"
 import { Purchases } from "./Purchases.ts"
-import { Refill } from "./Refill.ts"
-import { Sales } from "./Sales.ts"
-import { fakeBitrefill, fakeNear } from "./testing.ts"
+import {
+  USDC,
+  OUTPUT,
+  setOperator,
+  world,
+  type World,
+  balanceOf,
+  keys,
+  hex,
+  rowOf,
+  checkoutOf,
+  settled,
+  until,
+  stepIs,
+  reconcilePass,
+  promote,
+  get,
+  withEmail
+} from "./PurchasesTesting.ts"
 
-// The purchase workflow end to end on an in-memory database, with NEAR and Bitrefill faked.
-process.env.NEAR_NETWORK = "testnet"
-process.env.REDEMPTION_KEY = "11".repeat(32)
-
-const account = { balance: "500000000", per_purchase_limit: "500000000", daily_limit: "500000000", day: 0, spent_today: "0" }
-
-const world = (opts: {
-  account?: typeof account | null
-  /** "down": NEAR doesn't answer the confirmation, so the run pauses there. */
-  confirm?: "ok" | "refused" | "down"
-  onchain?: string
-  /** More of the contract's record of the purchase (get_purchase). */
-  onchainPurchase?: Record<string, unknown>
-  /** The mode the customer buys in. */
-  mode?: Mode
-  /** The contract refuses admission with this message. */
-  admitRefused?: string
-  /** A real card (paid from our Bitrefill credit) instead of a free test card. */
-  real?: boolean
-  price?: number
-  /** Our Bitrefill credit, micro-USDC; change it with `w.setCredit`. */
-  credit?: number
-  orders?: Array<Order["_tag"]>
-} = {}) => {
-  const calls: Array<string> = []
-  const alerts: Array<string> = []
-  /** What admission was asked for, each time. */
-  const admits: Array<Record<string, unknown>> = []
-  let creditBalance = opts.credit ?? 1_000_000_000
-  let creditDelay = 0
-  const orders = [...(opts.orders ?? [])]
-  let kicks = 0
-  let shop = new ShopStatus({ open: true })
-  const price = opts.price ?? 10_000_000
-  const mode = opts.mode ?? "normal"
-  const voucherId = opts.real ? "amazon-us" : "test-card"
-  const outcome = (value: unknown, events: Outcome["events"] = []): Outcome => ({ hash: "h", value, events, failures: [] })
-  const near = fakeNear({
-    view: <A>(method: string) =>
-      Effect.succeed(
-        (method === "get_account"
-          ? (opts.account === undefined ? account : opts.account)
-          : method === "quote"
-          // The reserve covers $6 of a Lucky Buy right now.
-          ? { mode, reference_price: String(price), lucky_amount: "6000000", max_price: String(price + 1_200_000) }
-          : { status: opts.onchain ?? "Pending", ...opts.onchainPurchase }) as A
-      ),
-    call: (method, args, persist) =>
-      Effect.gen(function*() {
-        calls.push(method)
-        yield* persist({ hash: `${method}-tx`, bytes: "" })
-        if (method === "purchase") {
-          admits.push(args as Record<string, unknown>)
-          if (opts.admitRefused) return yield* new ContractRejected({ message: opts.admitRefused })
-          return outcome(7, [{ event: "purchase", data: [{ purchase: { mode: "normal", max_price: String(price), lucky_amount: "0" } }] }])
-        }
-        if (opts.confirm === "refused") return yield* new ContractRejected({ message: "Purchase is already closed" })
-        if (opts.confirm === "down" && method === "confirm_delivery") return yield* new NearUnavailable({ message: "send: timed out" })
-        return outcome(null)
-      })
-  })
-  const bitrefill = fakeBitrefill({
-    voucher: () =>
-      Effect.succeed(new Voucher({ id: voucherId, name: "Card", countryCode: "US", currency: "USD", packages: [{ value: "10", priceMicroUsdc: price }] })),
-    order: () =>
-      Effect.sync((): Order => {
-        calls.push("order")
-        const tag = orders.shift() ?? "Ordered"
-        if (tag === "NoCredit") return { _tag: "NoCredit", reason: "Balance too low (INVALID_INPUT)" }
-        // Ordering spends the credit, as Bitrefill would.
-        creditBalance -= price
-        return { _tag: "Ordered", invoiceId: "inv-1" }
-      }),
-    delivery: () => Effect.succeed({ _tag: "Delivered" as const, invoiceId: "inv-1", orderId: "o-1", redemption: { code: "ABC-123" } }),
-    // Each read takes `creditDelay` (set when it starts), like a slow Bitrefill.
-    credit: Effect.suspend(() => Effect.delay(Effect.sync(() => ({ balance: creditBalance, room: 2_000_000_000 })), creditDelay))
-  })
-  const refill = Refill.of({
-    kick: Effect.sync(() => void kicks++),
-    request: () => Effect.die("not used"),
-    resolve: () => Effect.die("not used"),
-    process: Effect.void,
-    status: Effect.die("not used")
-  })
-  const layer = Purchases.layer.pipe(
-    Layer.provideMerge(Credit.layer),
-    Layer.provide(Layer.mergeAll(
-      Layer.succeed(Near, near),
-      Layer.succeed(Bitrefill, bitrefill),
-      Layer.succeed(Refill, refill),
-      Layer.succeed(Sales, Sales.of({ status: Effect.sync(() => shop), setOpen: () => Effect.die("not used") })),
-      Layer.succeed(Alerts, Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(t)), customer: () => Effect.succeed(true) }))
-    )),
-    Layer.provideMerge(DbMemory),
-    // Real cards are only sold on mainnet.
-    Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({
-      env: { ...(process.env as Record<string, string>), NEAR_NETWORK: opts.real ? "mainnet" : "testnet" }
-    })))
-  )
-  const buy = (key: string = crypto.randomUUID(), who = "alice.test") =>
-    Purchases.use((p) => p.create(who, new NewPurchase({ voucherId, value: "10", mode, maxPrice: price + (mode === "normal" ? 0 : 1_200_000), idempotencyKey: key })))
-  const run = <A, E>(e: Effect.Effect<A, E, Purchases | Credit | SqlClient.SqlClient>) => Effect.runPromise(Effect.scoped(e).pipe(Effect.provide(layer)))
-  return {
-    calls,
-    alerts,
-    admits,
-    layer,
-    buy,
-    run,
-    kicks: () => kicks,
-    setCredit: (micro: number) => void (creditBalance = micro),
-    setCreditDelay: (ms: number) => void (creditDelay = ms),
-    setShop: (s: ShopStatus) => void (shop = s)
-  }
-}
-
-/** A purchase's row as saved. */
-const rowOf = (id: string) =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql<{ step: string; attempts: number; due: boolean; quoted_lucky_amount: string | null }>`
-      SELECT step, attempts, next_attempt_at <= now() AS due, quoted_lucky_amount::text FROM purchases WHERE id = ${id}`).pipe(Effect.map((r) => r[0]!))
-
-/** Lets the workflow's own fiber run until the purchase stops moving. */
-const settled = (id: string) =>
-  Effect.gen(function*() {
-    let last = ""
-    for (let i = 0; i < 40; i++) {
-      yield* Effect.sleep("50 millis")
-      const { step } = yield* rowOf(id)
-      if (step === last) return step
-      last = step
-    }
-    return last
-  })
-
-/** A charged purchase saved as waiting for credit, admitted `admittedHoursAgo` and created `createdHoursAgo`. */
-const restockRow = (createdHoursAgo: number, admittedHoursAgo: number) =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql<{ id: string }>`
-      INSERT INTO purchases (account_id, idempotency_key, voucher_id, voucher_name, package_value, requested_mode, reference_price, max_debit,
-                             step, contract_purchase_id, admitted, created_at)
-      VALUES ('alice.test', ${crypto.randomUUID()}, 'amazon-us', 'Card', '10', '"normal"', 10000000, 10000000, 'restock', 7,
-              ${JSON.stringify({ mode: "normal", max_price: "10000000", lucky_amount: "0", created_at: (Date.now() - admittedHoursAgo * 3_600_000) * 1e6 })},
-              now() - make_interval(mins => ${Math.round(createdHoursAgo * 60)}))
-      RETURNING id`).pipe(Effect.map((r) => r[0]!.id))
+// Purchases end to end, a single card through to the program's Checkouts and Draws. The world they run in: PurchasesTesting.ts.
 
 test("a purchase walks every step and shows the code only once delivered", async () => {
   const w = world()
   const p = await w.run(w.buy())
   assert.equal(p.status, "delivered")
   assert.equal(p.redemption?.code, "ABC-123")
-  assert.deepEqual(w.calls, ["purchase", "order", "confirm_delivery"])
+  assert.equal(p.currency, "USD", "the card's own currency, for showing its value")
+  assert.deepEqual(w.calls, ["admit", "order", "settle"])
+})
+
+test("a delivered card's use-by date is kept outside its sealed code, so the card's page can show it before buying", async () => {
+  const w = world()
+  const r = await w.run(Effect.gen(function*() {
+    yield* w.buy()
+    const purchases = yield* Purchases
+    const fresh = yield* purchases.useBy("test-card")
+    const other = yield* purchases.useBy("amazon-us")
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`UPDATE purchases SET created_at = now() - interval '61 days'`
+    return { fresh, other, stale: yield* purchases.useBy("test-card") }
+  }))
+  assert.deepEqual(
+    r,
+    { fresh: "2027-03-30T00:00:00.000Z", other: undefined, stale: undefined },
+    "only this card's, and only from the last 60 days"
+  )
 })
 
 test("the same idempotency key never buys twice", async () => {
   const w = world()
   const [a, b] = await w.run(Effect.all([w.buy("same-key-1"), w.buy("same-key-1")]))
   assert.equal(a.id, b.id)
-  assert.deepEqual(w.calls, ["purchase", "order", "confirm_delivery"])
+  assert.deepEqual(w.calls, ["admit", "order", "settle"])
 })
 
-test("an account with no balance is refused before anything is signed", async () => {
-  const w = world({ account: null })
-  const e = await w.run(w.buy().pipe(Effect.flip))
-  assert.match(e.message, /No balance/)
-  assert.deepEqual(w.calls, [])
+test("an account with no Balance is refused before anything is signed", async () => {
+  const never = world({ balance: null })
+  const e = await never.run(never.buy().pipe(Effect.flip))
+  assert.match(e.message, /No balance yet/)
+  const empty = world({ balance: 0 })
+  const f = await empty.run(empty.buy().pipe(Effect.flip))
+  assert.match(f.message, /Insufficient balance/)
+  for (const x of [never, empty]) assert.deepEqual(x.calls, [])
 })
 
 test("over the per-purchase limit is refused before anything is signed", async () => {
-  const w = world({ account: { ...account, per_purchase_limit: "5000000" } })
+  const w = world({ limits: { perPurchase: 5 * USDC, daily: 1_000 * USDC } })
   const e = await w.run(w.buy().pipe(Effect.flip))
   assert.match(e.message, /per-purchase spending limit/)
   assert.deepEqual(w.calls, [])
 })
 
-test("a refused confirmation reads the chain: reclaimed means refunded, and a human is told", async () => {
-  const w = world({ confirm: "refused", onchain: "Reclaimed" })
-  const p = await w.run(w.buy())
-  assert.equal(p.status, "failed")
-  assert.match(p.error ?? "", /reclaimed/)
-  assert.equal(p.redemption, undefined)
-  assert.equal(w.alerts.length, 1)
-})
+// ---------- the program (ADR-0015) ----------
 
-test("a refused confirmation that is still open onchain stays pending for the reconciler", async () => {
-  const w = world({ confirm: "refused", onchain: "Drawing" })
-  const p = await w.run(w.buy())
-  assert.equal(p.status, "pending")
-  assert.equal(p.settleTx, undefined, "the next attempt signs a fresh transaction")
-})
-
-// ---------- Bitrefill credit (ADR-0009) ----------
-
-test("a real card the credit covers goes straight through, without a refill", async () => {
-  const w = world({ real: true, credit: 100_000_000 })
-  const p = await w.run(w.buy())
-  assert.equal(p.status, "delivered")
-  assert.equal(w.kicks(), 0)
-})
-
-test("a card the credit can't cover waits uncharged, then goes on once the credit arrives", async () => {
-  const w = world({ real: true, price: 12_000_000, credit: 5_000_000 })
+test("a guest card is debited onchain, paid once from the Pay Wallet and delivered; settle repays the Pay Wallet and closes the Checkout", async () => {
+  const w = world({ real: true, guest: true })
   const r = await w.run(Effect.gen(function*() {
+    yield* withEmail("  Alice@Example.com ", w.alice.id)
     const p = yield* w.buy()
-    const calledBefore = [...w.calls]
-    w.setCredit(30_000_000)
-    yield* Effect.flatMap(Credit, (c) => c.refresh)
-    yield* Effect.flatMap(Purchases, (s) => s.promoteWaiting)
-    // The workflow runs in its own fiber; give it a moment.
-    yield* Effect.sleep("300 millis")
-    const after = yield* Effect.flatMap(Purchases, (s) => s.get("alice.test", p.id))
-    return { first: p.status, calledBefore, after: after.status }
+    const sql = yield* SqlClient.SqlClient
+    const [stored] = yield* sql<{ email: string }>`SELECT email FROM checkout_emails WHERE account_id = ${w.alice.id}`
+    const seen = yield* Purchases.use((s) => s.checkoutEmail(w.alice.id))
+    return { p, co: yield* checkoutOf(p.id), stored: stored!.email, seen }
+  }))
+  assert.equal(r.p.status, "delivered")
+  assert.equal(r.p.redemption?.code, "ABC-123")
+  assert.deepEqual(w.calls, ["admit", "order:alice@example.com", "pay", "delivery:secret-token", "settle"])
+  // Admitted under the customer's first Checkout number, debited from their Balance.
+  const customer = w.customer()
+  assert.equal(customer.balance, 490_000_000n)
+  assert.equal(customer.checkouts, 1n)
+  assert.equal(r.co.number, "0")
+  assert.equal(r.co.address, w.sw.program.checkout(w.alice.wallet.publicKey, 0n).toBase58())
+  assert.equal(r.p.admitTx, r.co.admit_tx?.signature)
+  // The Pay Wallet paid the invoice's own wallet, once, and settle paid it back.
+  assert.equal(w.payees.length, 1)
+  assert.equal(r.co.pay_to, w.payees[0]!.toBase58())
+  assert.equal(w.usdcOf(w.payees[0]!), 10_000_000n)
+  assert.deepEqual(w.settles(), [{ delivered: [0], failed: [] }])
+  assert.equal(w.float(), 1_000_000_000n, "repaid in full")
+  assert.equal(w.checkout(r.co.address!), undefined, "the Checkout account closed")
+  assert.ok(!r.stored.includes("alice"), "the email is sealed at rest")
+  assert.deepEqual({ needed: r.seen.needed, email: r.seen.email }, { needed: true, email: "alice@example.com" })
+  assert.deepEqual(
+    r.seen.used,
+    { orders: 1, day: 10_000_000, month: 10_000_000 },
+    "what the email has used of a guest's limits"
+  )
+})
+
+test("a 15-card Lucky cart is admitted, paid and settled as one; the buy answers with the codes and every Draw's result together", async () => {
+  const w = world({ mode: { lucky: 1 }, real: true, guest: true })
+  const r = await w.run(Effect.gen(function*() {
+    yield* withEmail("alice@example.com", w.alice.id)
+    const sql = yield* SqlClient.SqlClient
+    const placed = yield* w.cart(keys(15))
+    const [co] = yield* sql<{ step: string; address: string }>`SELECT step, address FROM checkouts`
+    const rows = yield* sql<
+      { step: string; round: number; draw: { cashback: string; answer?: string; input: string } }
+    >`
+      SELECT step, round, draw FROM purchases ORDER BY position`
+    return { co: co!, placed, rows }
+  }))
+  assert.deepEqual(
+    r.placed.map((p) => [p.status, !!p.redemption, !!p.draw]),
+    Array(15).fill(["delivered", true, true]),
+    "answered with the codes and the results"
+  )
+  assert.equal(r.co.step, "done")
+  assert.deepEqual(r.rows.map((x) => [x.step, x.round]), Array(15).fill(["settled", 0]), "one request for every card")
+  assert.equal(new Set(r.placed.map((p) => p.checkoutId)).size, 1, "one checkout")
+  assert.deepEqual(w.calls, [
+    "admit",
+    "order:alice@example.com",
+    "pay",
+    "delivery:secret-token",
+    "settle",
+    "finish_draw"
+  ])
+  assert.deepEqual(w.ordered, [15], "one invoice")
+  assert.equal(w.usdcOf(w.payees[0]!), 150_000_000n, "one payment")
+  assert.deepEqual(w.settles(), [{ delivered: Array.from({ length: 15 }, (_, i) => i), failed: [] }])
+  const draws = w.draws()
+  assert.equal(draws.length, 15)
+  r.placed.forEach((p, i) =>
+    assert.equal(p.draw?.cashback, Number(draws.find((d) => d.card === i)!.cashback), `card ${i}: the program's Draw`)
+  )
+  for (const row of r.rows) {
+    assert.ok(row.draw.answer, "kept with MagicBlock's answer")
+    assert.equal(row.draw.input, hex(draws[0]!.input), "and the VRF input the program kept")
+  }
+  const total = r.rows.reduce((s, row) => s + BigInt(row.draw.cashback), 0n)
+  assert.equal(total, w.customer().cashback_received, "every Cashback reached the customer's Balance")
+  assert.equal(w.checkout(r.co.address), undefined, "the Checkout account closed")
+  assert.equal(
+    Effect.runSync(w.sw.chain.accounts([w.sw.program.randomness(new PublicKey(r.co.address), 0)]))[0],
+    undefined,
+    "and so did its Randomness account"
+  )
+})
+
+test("a Draw MagicBlock hasn't answered 10 s after delivery: the buy answers with the code and the Draw pending, and it finishes once the answer comes", async () => {
+  const w = world({ mode: { lucky: 1 }, autoAnswer: false, drawWait: 1_000 })
+  const r = await w.run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const started = Date.now()
+    const p = yield* w.buy()
+    const waited = Date.now() - started
+    const [co] = yield* sql<{ step: string; address: string }>`SELECT step, address FROM checkouts`
+    w.sw.answer(new PublicKey(co!.address), 0, OUTPUT)
+    yield* reconcilePass
+    yield* stepIs("settled")
+    return { p, waited, co: co!, after: yield* get(w.alice.id, p.id) }
+  }))
+  assert.equal(r.p.status, "delivered")
+  assert.ok(r.p.redemption, "the code came at once")
+  assert.equal(r.p.draw, undefined, "the Draw was still running")
+  assert.ok(r.waited >= 1_000, `it waited for the Draw first (${r.waited} ms)`)
+  assert.equal(r.co.step, "draw")
+  assert.equal(r.after.draw?.cashback, Number(w.draws()[0]!.cashback), "finished later, by the reconciler")
+  assert.ok(r.after.draw?.proof, "with its Draw Proof")
+  assert.match(w.notices.at(-1) ?? "", /Draw: /, "and Telegram hears its result")
+})
+
+test("an admission saved before a crash is resumed as signed; one whose blockhash expired is signed again under the same Checkout number", async () => {
+  const w = world()
+  const r = await w.run(Effect.gen(function*() {
+    w.faults.set("admit", "crash")
+    const first = yield* w.buy()
+    const saved = yield* checkoutOf(first.id)
+    const untouched = balanceOf(w)
+    yield* reconcilePass
+    const resumed = yield* get(w.alice.id, first.id)
+    // The next one crashes too, and its blockhash expires before the reconciler comes by.
+    w.faults.set("admit", "crash")
+    const second = yield* w.buy()
+    const lost = yield* checkoutOf(second.id)
+    w.sw.expire()
+    yield* reconcilePass
+    return {
+      first,
+      saved,
+      untouched,
+      resumed,
+      lost,
+      again: yield* get(w.alice.id, second.id),
+      after: yield* checkoutOf(second.id)
+    }
+  }))
+  assert.equal(r.first.status, "pending")
+  assert.equal(r.saved.number, "0")
+  assert.equal(r.untouched, 500 * USDC, "never sent: nothing charged yet")
+  assert.equal(r.resumed.status, "delivered")
+  assert.equal(r.resumed.admitTx, r.saved.admit_tx!.signature, "the very transaction it saved")
+  assert.equal(r.lost.number, "1")
+  assert.equal(r.again.status, "delivered")
+  assert.notEqual(r.after.admit_tx!.signature, r.lost.admit_tx!.signature, "signed again")
+  assert.equal(r.after.number, "1", "under the same Checkout number")
+  assert.equal(w.customer().checkouts, 2n)
+  assert.equal(balanceOf(w), 480 * USDC, "each charged once")
+  assert.equal(w.calls.filter((c) => c === "admit").length, 2)
+})
+
+test("an admission the program refuses leaves every card rejected with the program's own words, and nothing charged", async () => {
+  // Each waits for the float, and meanwhile the customer lowers their limit, or the owner takes the reserve out.
+  const w = world({ real: true, guest: true, float: 0, repayCap: 0 })
+  const r = await w.run(Effect.gen(function*() {
+    yield* withEmail("alice@example.com", w.alice.id)
+    const p = yield* w.buy()
+    w.limit(w.alice, 5 * USDC, 1_000 * USDC)
+    w.sw.give(w.sw.payWalletUsdc, 100n * BigInt(USDC))
+    yield* promote
+    yield* settled(p.id)
+    yield* until(Effect.sync(() => w.notices.length > 0), "the customer told")
+    return { first: p.status, after: yield* get(w.alice.id, p.id), co: yield* checkoutOf(p.id) }
   }))
   assert.equal(r.first, "waiting")
-  assert.deepEqual(r.calledBefore, [], "nothing signed or ordered while waiting")
-  assert.equal(w.kicks(), 1, "a refill was asked for")
-  assert.equal(r.after, "delivered")
-})
+  assert.equal(r.after.status, "rejected")
+  assert.equal(r.after.error, "Over the per-purchase spending limit")
+  assert.deepEqual(w.calls, ["admit"], "nothing ordered or paid")
+  assert.equal(balanceOf(w), 500 * USDC)
+  assert.equal(r.co.step, "rejected")
+  assert.ok(r.co.admit_tx, "kept: it counts against the account's recent refusals")
+  assert.match(w.notices[0]!, /wasn't bought\. Over the per-purchase spending limit/)
 
-test("two purchases can never count on the same credit", async () => {
-  const w = world({ real: true, price: 10_000_000, credit: 15_000_000 })
-  const statuses = await w.run(Effect.all([w.buy(), w.buy(undefined, "bob.test")], { concurrency: 2 }).pipe(Effect.map((ps) => ps.map((p) => p.status).sort())))
-  assert.deepEqual(statuses, ["delivered", "waiting"])
-})
-
-test("a card far bigger than our credit isn't refused: it waits, uncharged, and a refill starts", async () => {
-  const w = world({ real: true, price: 250_000_000, credit: 10_000_000 })
-  const p = await w.run(w.buy())
-  assert.equal(p.status, "waiting")
-  assert.deepEqual(w.calls, [], "nothing charged yet")
-  assert.equal(w.kicks(), 1)
-})
-
-test("only a card bigger than Bitrefill lets our account hold is refused", async () => {
-  const w = world({ real: true, price: 2_100_000_000, credit: 0 })
-  const e = await w.run(w.buy().pipe(Effect.flip))
-  assert.match(e.message, /bigger than we can buy right now \(up to \$2000\.00\)/)
-  assert.deepEqual(w.calls, [])
-})
-
-test("a waiting purchase can be cancelled, uncharged; one going through can't", async () => {
-  const w = world({ real: true, price: 12_000_000, credit: 0 })
-  const r = await w.run(Effect.gen(function*() {
-    const purchases = yield* Purchases
-    const waiting = yield* w.buy()
-    const cancelled = yield* purchases.cancel("alice.test", waiting.id)
-    w.setCredit(100_000_000)
-    yield* Effect.flatMap(Credit, (c) => c.refresh)
-    const going = yield* w.buy(undefined, "bob.test")
-    const refused = yield* purchases.cancel("bob.test", going.id).pipe(Effect.flip)
-    const notYours = yield* purchases.cancel("bob.test", waiting.id).pipe(Effect.flip)
-    return { cancelled, refused, notYours }
-  }))
-  assert.equal(r.cancelled.status, "rejected")
-  assert.match(r.cancelled.error ?? "", /You cancelled it\. You weren't charged/)
-  assert.match(r.refused.message, /already going through/)
-  assert.equal(r.notYours._tag, "NotFound")
-  assert.deepEqual(w.calls.filter((c) => c === "purchase"), ["purchase"], "only bob's went through")
-})
-
-test("one account can have only one purchase waiting", async () => {
-  const w = world({ real: true, price: 12_000_000, credit: 0 })
-  const e = await w.run(Effect.gen(function*() {
-    yield* w.buy()
-    return yield* w.buy().pipe(Effect.flip)
-  }))
-  assert.match(e.message, /already have a card on its way/)
-})
-
-test("a purchase that waits too long is cancelled, and nothing was charged", async () => {
-  const w = world({ real: true, price: 12_000_000, credit: 0 })
-  const p = await w.run(Effect.gen(function*() {
-    const sql = yield* SqlClient.SqlClient
-    const p = yield* w.buy()
-    yield* sql`UPDATE purchases SET created_at = now() - make_interval(mins => ${CREDIT_DEFAULTS.mainnet.waitMinutes + 1}) WHERE id = ${p.id}`
-    yield* Effect.flatMap(Purchases, (s) => s.promoteWaiting)
-    return yield* Effect.flatMap(Purchases, (s) => s.get("alice.test", p.id))
-  }))
-  assert.equal(p.status, "rejected")
-  assert.match(p.error ?? "", /weren't charged/)
-  assert.deepEqual(w.calls, [])
-})
-
-test("if Bitrefill says the credit is too low after all, the charged purchase waits, then is refunded in full", async () => {
-  const w = world({ real: true, credit: 100_000_000, orders: ["NoCredit", "NoCredit"] })
-  const r = await w.run(Effect.gen(function*() {
-    const sql = yield* SqlClient.SqlClient
-    const p = yield* w.buy()
-    const waiting = p.status
-    yield* sql`UPDATE purchases SET created_at = now() - make_interval(mins => ${CREDIT_DEFAULTS.mainnet.waitMinutes + 1}) WHERE id = ${p.id}`
-    yield* Effect.flatMap(Purchases, (s) => s.promoteWaiting)
-    yield* Effect.sleep("300 millis")
-    return { waiting, after: (yield* Effect.flatMap(Purchases, (s) => s.get("alice.test", p.id))).status }
-  }))
-  assert.equal(r.waiting, "waiting")
-  assert.equal(r.after, "failed")
-  assert.deepEqual(w.calls, ["purchase", "order", "fail_purchase"], "charged once, ordered once, refunded")
-  assert.equal(w.kicks(), 1)
-})
-
-test("credit settings are refused when they don't hang together", async () => {
-  const { settingsProblem } = await import("./Credit.ts")
-  assert.match(settingsProblem(new CreditSettings({ ...CREDIT_DEFAULTS.testnet, floor: 600_000_000 })) ?? "", /floor/)
-  assert.match(settingsProblem(new CreditSettings({ ...CREDIT_DEFAULTS.testnet, dailyRefill: 5_000_000 })) ?? "", /daily refill limit/)
-  assert.match(settingsProblem(new CreditSettings({ ...CREDIT_DEFAULTS.mainnet, floor: 200_000_000, ceiling: 300_000_000, refillBelow: 195_000_000 })) ?? "", /Refill when below/)
-  assert.equal(settingsProblem(new CreditSettings({ ...CREDIT_DEFAULTS.mainnet, floor: 200_000_000, ceiling: 300_000_000, refillBelow: 160_000_000 })), undefined)
-  assert.equal(settingsProblem(CREDIT_DEFAULTS.testnet), undefined)
-  assert.equal(settingsProblem(CREDIT_DEFAULTS.mainnet), undefined)
-})
-
-test("while sales are closed, new purchases are refused and waiting ones keep their place", async () => {
-  const w = world({ real: true, price: 12_000_000, credit: 0 })
-  const r = await w.run(Effect.gen(function*() {
-    const waiting = yield* w.buy()
-    w.setShop(new ShopStatus({ open: false, reason: "stopped" }))
-    const refused = yield* w.buy(undefined, "bob.test").pipe(Effect.flip)
-    w.setCredit(30_000_000)
-    yield* Effect.flatMap(Credit, (c) => c.refresh)
-    yield* Effect.flatMap(Purchases, (s) => s.promoteWaiting)
-    const held = (yield* Effect.flatMap(Purchases, (s) => s.get("alice.test", waiting.id))).status
-    w.setShop(new ShopStatus({ open: true }))
-    yield* Effect.flatMap(Purchases, (s) => s.promoteWaiting)
-    yield* Effect.sleep("300 millis")
-    return { refused: refused.message, held, after: (yield* Effect.flatMap(Purchases, (s) => s.get("alice.test", waiting.id))).status }
-  }))
-  assert.match(r.refused, /paused for a few minutes/)
-  assert.equal(r.held, "waiting", "not admitted while closed")
-  assert.equal(r.after, "delivered")
-})
-
-// ---------- audit fixes ----------
-
-test("a charged purchase is never moved on while its own run is still reading the credit", async () => {
-  const w = world({ real: true, credit: 100_000_000, orders: ["NoCredit"] })
-  const r = await w.run(Effect.gen(function*() {
-    const sql = yield* SqlClient.SqlClient
-    const purchases = yield* Purchases
-    // Bitrefill is slow to answer, so the run that hit "balance too low" is still reading it when promote comes by.
-    w.setCreditDelay(600)
-    const buying = yield* Effect.forkChild(w.buy())
-    let step: string | undefined
-    while (step !== "restock") {
-      yield* Effect.sleep("10 millis")
-      step = (yield* sql<{ step: string }>`SELECT step FROM purchases`)[0]?.step
-    }
-    // Meanwhile another read lands (say, the two-minute refresh), newer than Bitrefill's refusal.
-    w.setCreditDelay(0)
-    yield* Effect.flatMap(Credit, (c) => c.refresh)
-    yield* purchases.promoteWaiting
-    const during = (yield* sql<{ step: string }>`SELECT step FROM purchases`)[0]!.step
-    const p = yield* Fiber.join(buying)
-    yield* purchases.promoteWaiting
-    return { during, after: yield* settled(p.id) }
-  }))
-  assert.equal(r.during, "restock", "left alone while its run is still going")
-  assert.equal(r.after, "settled", "then ordered again by a run of its own, never left at ordering with nothing running it")
-  assert.deepEqual(w.calls, ["purchase", "order", "order", "confirm_delivery"])
-})
-
-test("a charged purchase is ordered again only on a balance read after Bitrefill's refusal", async () => {
-  const w = world({ real: true, credit: 100_000_000 })
-  const r = await w.run(Effect.gen(function*() {
-    const purchases = yield* Purchases
-    yield* Effect.flatMap(Credit, (c) => c.refresh)
-    yield* Effect.sleep("20 millis")
-    // Bitrefill refused it for credit after that read: the estimate that let it through was wrong.
-    const id = yield* restockRow(1, 1)
-    yield* purchases.promoteWaiting
-    const before = (yield* rowOf(id)).step
-    yield* Effect.flatMap(Credit, (c) => c.refresh)
-    yield* purchases.promoteWaiting
-    return { before, after: yield* settled(id) }
-  }))
-  assert.equal(r.before, "restock", "not on the old estimate")
-  assert.equal(r.after, "settled")
-  assert.deepEqual(w.calls, ["order", "confirm_delivery"])
-})
-
-test("each step gets its own retries: a backoff earned earlier never delays the next step", async () => {
-  const w = world({ real: true, price: 12_000_000, credit: 0, confirm: "down" })
-  const r = await w.run(Effect.gen(function*() {
-    const sql = yield* SqlClient.SqlClient
-    const p = yield* w.buy()
-    // Retries used up and an hour's backoff earned before it moves on.
-    yield* sql`UPDATE purchases SET attempts = 11, next_attempt_at = now() + interval '1 hour' WHERE id = ${p.id}`
-    w.setCredit(30_000_000)
-    yield* Effect.flatMap(Credit, (c) => c.refresh)
-    yield* Effect.flatMap(Purchases, (s) => s.promoteWaiting)
+  const lucky = world({ real: true, guest: true, float: 0, repayCap: 0, mode: { lucky: 1 } })
+  const l = await lucky.run(Effect.gen(function*() {
+    yield* withEmail("alice@example.com", lucky.alice.id)
+    const p = yield* lucky.buy()
+    lucky.withdrawReserve(lucky.config().free_reserve)
+    lucky.sw.give(lucky.sw.payWalletUsdc, 100n * BigInt(USDC))
+    yield* promote
     yield* settled(p.id)
-    return yield* rowOf(p.id)
+    return yield* get(lucky.alice.id, p.id)
   }))
-  assert.equal(r.step, "confirm", "paused where NEAR didn't answer")
-  assert.equal(r.attempts, 0, "with all its retries still ahead")
-  assert.equal(r.due, true, "and no backoff carried over, so the code isn't held up")
+  assert.equal(l.status, "rejected")
+  assert.equal(l.error, "The Cashback Reserve moved since you confirmed; please confirm again")
+  assert.equal(balanceOf(lucky), 500 * USDC)
 })
 
-test("a charged purchase still waiting for credit is refunded an hour before the customer could reclaim it", async () => {
-  const w = world({ real: true, credit: 100_000_000 })
+test("a request MagicBlock never answered is asked again once their queue lets it go, and its Draw finishes on the new round", async () => {
+  // Bought over two minutes ago by our clock, so the server already asks again; MagicBlock's queue lets the request
+  // go only once two minutes have passed on the chain's clock too.
+  const w = world({ mode: { lucky: 1 }, autoAnswer: false, clock: -200, drawWait: 5_000 })
   const r = await w.run(Effect.gen(function*() {
-    yield* Effect.flatMap(Credit, (c) => c.refresh)
-    // Admitted 23½ hours ago: Reclaim opens in half an hour.
-    const old = yield* restockRow(23.6, 23.5)
-    // Waited uncharged most of a day, but admitted an hour ago: Reclaim is a day away.
-    const late = yield* restockRow(23.5, 1)
-    yield* Effect.sleep("20 millis")
-    yield* Effect.flatMap(Credit, (c) => c.refresh)
-    yield* Effect.flatMap(Purchases, (s) => s.promoteWaiting)
-    return { old: yield* settled(old), late: yield* settled(late) }
-  }))
-  assert.equal(r.old, "failed", "refunded in full, not ordered")
-  assert.equal(r.late, "settled", "measured from admission, not creation")
-  assert.deepEqual(w.calls.filter((c) => c !== "confirm_delivery").sort(), ["fail_purchase", "order"])
-})
-
-test("a Lucky Buy is admitted at the Lucky Amount it was accepted under, or refused like a changed price", async () => {
-  const lucky = world({ mode: { lucky: 1 } })
-  const r = await lucky.run(Effect.flatMap(lucky.buy(), (p) => rowOf(p.id)))
-  assert.equal(r.quoted_lucky_amount, "6000000", "the contract's quote when it was accepted")
-  assert.equal(lucky.admits[0]!.lucky_amount, "6000000")
-
-  const normal = world()
-  await normal.run(normal.buy())
-  assert.equal("lucky_amount" in normal.admits[0]!, false, "a Normal purchase sends none")
-
-  const moved = world({ mode: { lucky: 1 }, admitRefused: "The Cashback Reserve moved since you confirmed; please confirm again" })
-  const refused = await moved.run(moved.buy())
-  assert.equal(refused.status, "rejected")
-  assert.match(refused.error ?? "", /Cashback Reserve moved since you confirmed/)
-  assert.deepEqual(moved.calls, ["purchase"], "nothing ordered or charged")
-})
-
-test("a Lucky Buy whose Draw was re-run elsewhere shows its Cashback from the chain", async () => {
-  const w = world({
-    mode: { lucky: 1 },
-    confirm: "refused",
-    onchain: "Delivered",
-    onchainPurchase: { mode: { lucky: 1 }, reference_price: "10000000", lucky_amount: "6000000", max_price: "11200000", cashback: "3360000" }
-  })
-  const p = await w.run(w.buy())
-  assert.equal(p.status, "delivered")
-  assert.equal(p.draw?.cashback, 3_360_000)
-  assert.equal(p.draw?.finalPrice, 7_840_000, "the Maximum Price less the Cashback")
-  assert.equal(p.draw?.gameVersion, 1)
-  assert.equal(p.draw?.seed, "", "no seed: there's no proof to show")
-  assert.equal(p.settleTx, undefined, "the transaction that drew isn't known, and ours was refused")
-  assert.equal(p.redemption?.code, "ABC-123")
-})
-
-test("the Lucky Amount the customer saw is the one bound; an impossible one is refused", async () => {
-  const w = world({ mode: { lucky: 1 } })
-  const create = (luckyAmount: number) =>
-    Purchases.use((p) =>
-      p.create("alice.test", new NewPurchase({ voucherId: "test-card", value: "10", mode: { lucky: 1 }, maxPrice: 11_200_000, luckyAmount, idempotencyKey: crypto.randomUUID() }))
-    )
-  const r = await w.run(Effect.gen(function*() {
-    const p = yield* create(5_000_000)
-    const bad = yield* create(20_000_000).pipe(Effect.flip)
-    return { row: yield* rowOf(p.id), bad }
-  }))
-  assert.equal(r.row.quoted_lucky_amount, "5000000", "what the customer saw, not the contract's quote now")
-  assert.equal(w.admits[0]!.lucky_amount, "5000000")
-  assert.equal(r.bad._tag, "PurchaseInvalid", "more than the price can never have been quoted")
-  assert.equal(w.admits.length, 1)
-})
-
-test("a purchase that waited for credit is admitted at today's price", async () => {
-  const w = world({ price: 10_000_000 })
-  const step = await w.run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
-    // Accepted 20 minutes ago at $9, when Bitrefill's price was lower; it's $10 now.
-    const [row] = yield* sql<{ id: string }>`
-      INSERT INTO purchases (account_id, idempotency_key, voucher_id, voucher_name, package_value, reference_price, max_debit, step, created_at)
-      VALUES ('alice.test', 'waited-key-1', 'test-card', 'Card', '10', 9000000, 11000000, 'waiting', now() - interval '20 minutes')
-      RETURNING id`
-    yield* Effect.flatMap(Purchases, (s) => s.promoteWaiting)
-    return yield* settled(row!.id)
+    const buying = yield* Effect.forkChild(w.buy())
+    yield* stepIs("drawing")
+    const [co] = yield* sql<{ address: string }>`SELECT address FROM checkouts`
+    const address = new PublicKey(co!.address)
+    yield* Effect.sleep("600 millis")
+    const early = w.checkout(address)!.rounds
+    w.sw.warp(130)
+    w.sw.expire()
+    yield* until(Effect.sync(() => w.checkout(address)?.rounds === 2), "a second request")
+    const moved = w.checkout(address)!.cards[0]!.round
+    w.sw.answer(address, 1, OUTPUT)
+    const p = yield* Fiber.join(buying)
+    yield* stepIs("settled")
+    const [row] = yield* sql<
+      { step: string; draw: { round: number; request: string } }
+    >`SELECT step, draw FROM purchases`
+    return { address, early, moved, p, row: row! }
   }))
-  assert.equal(step, "settled")
-  assert.equal(w.admits[0]!.reference_price, "10000000", "admitted at the current price, within what they confirmed")
+  assert.equal(r.early, 1, "not while MagicBlock could still answer")
+  assert.equal(r.moved, 1, "the card moved to the new request")
+  assert.equal(r.p.status, "delivered")
+  assert.ok(r.p.draw, "the buy waited for the new request's answer")
+  assert.equal(r.row.step, "settled")
+  assert.equal(r.row.draw.round, 1)
+  assert.equal(r.row.draw.request, w.sw.program.randomness(r.address, 1).toBase58())
+  assert.ok(w.calls.includes("request_again"))
+  assert.equal(w.alerts.filter((a) => /asked again/.test(a)).length, 1, "one alert, for the request that went through")
+  assert.equal(w.checkout(r.address), undefined)
+})
+
+test("a Draw someone else finished first is recorded from their transaction, with its proof", async () => {
+  const w = world({ mode: { lucky: 1 }, autoAnswer: false, drawWait: 1_000 })
+  const r = await w.run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const buying = yield* Effect.forkChild(w.buy())
+    yield* stepIs("drawing")
+    const [co] = yield* sql<{ address: string }>`SELECT address FROM checkouts`
+    const address = new PublicKey(co!.address)
+    // Anyone may finish a Draw: once MagicBlock has answered, someone does, before the server's next look. The Checkout
+    // closes with it.
+    const { program } = w.sw
+    w.sw.answer(address, 0, OUTPUT)
+    const finish = w.sw.send(
+      [
+        program.instruction(
+          "finish_draw",
+          {
+            config: program.config,
+            customer: program.customer(w.alice.wallet.publicKey),
+            checkout: address,
+            randomness: program.randomness(address, 0),
+            randomness_payer: w.sw.feePayer.publicKey,
+            checkout_payer: w.checkout(address)!.payer,
+            event_authority: program.eventAuthority,
+            program: program.id
+          },
+          { round: 0 }
+        )
+      ],
+      []
+    )
+    const answered = yield* Fiber.join(buying)
+    yield* stepIs("settled")
+    // The buy answered before the Draw; the customer's page reads it again.
+    const p = yield* Effect.flatMap(Purchases, (s) => s.get(w.alice.id, answered.id))
+    const [row] = yield* sql<{ step: string; draw: { finish: string } }>`SELECT step, draw FROM purchases`
+    return { address, finish, p, row: row! }
+  }))
+  const ran = Effect.runSync(w.sw.chain.landed(r.finish))!
+  const theirs = decodeEvents(ran.logs, ran.inner).find((e) => e.name === "Drawn")!.data as unknown as DrawEvent
+  assert.equal(w.checkout(r.address), undefined, "their transaction closed the Checkout")
+  assert.equal(r.p.status, "delivered")
+  assert.equal(r.row.step, "settled")
+  assert.equal(r.row.draw.finish, r.finish, "the proof names their transaction")
+  assert.deepEqual(
+    r.p.draw?.proof,
+    { tx: r.finish, checkout: r.address.toBase58(), card: 0 },
+    "the customer's link to its Draw Proof"
+  )
+  assert.equal(r.p.draw?.cashback, Number(theirs.cashback))
+  assert.equal(r.p.draw?.finalPrice, Number(theirs.final_price))
+  assert.equal(r.p.draw?.seed, hex(theirs.seed))
+  assert.equal(r.p.draw?.gameVersion, 1)
+  assert.ok(!w.calls.includes("finish_draw"), "ours was never needed")
+})
+
+test("a Draw finished in the same transaction as another Checkout's is recorded from its own Checkout's event", async () => {
+  const w = world({ mode: { lucky: 1 }, autoAnswer: false, drawWait: 1_000 })
+  const r = await w.run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const buying = yield* Effect.forkChild(Effect.all([w.buy(), w.buy(undefined, w.bob.id)], { concurrency: 2 }))
+    yield* until(
+      Effect.map(
+        sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step = 'drawing'`,
+        (r) => r[0]?.n === 2
+      ),
+      "both drawing"
+    )
+    const rows = yield* sql<{ account_id: string; address: string }>`SELECT account_id, address FROM checkouts`
+    const at = (id: string) => new PublicKey(rows.find((c) => c.account_id === id)!.address)
+    const alices = at(w.alice.id)
+    const bobs = at(w.bob.id)
+    const { program } = w.sw
+    const finish = (who: PublicKey, address: PublicKey, output: Uint8Array) => {
+      w.sw.answer(address, 0, output)
+      return program.instruction(
+        "finish_draw",
+        {
+          config: program.config,
+          customer: program.customer(who),
+          checkout: address,
+          randomness: program.randomness(address, 0),
+          randomness_payer: w.sw.feePayer.publicKey,
+          checkout_payer: w.checkout(address)!.payer,
+          event_authority: program.eventAuthority,
+          program: program.id
+        },
+        { round: 0 }
+      )
+    }
+    // One transaction finishes bob's card 0 first, then alice's card 0.
+    const tx = w.sw.send(
+      [
+        finish(w.bob.wallet.publicKey, bobs, OUTPUT),
+        finish(w.alice.wallet.publicKey, alices, OUTPUT.map((b) => b ^ 0xff))
+      ],
+      []
+    )
+    yield* Fiber.join(buying)
+    yield* until(
+      Effect.map(
+        sql<{ n: number }>`SELECT count(*)::int AS n FROM purchases WHERE step = 'settled'`,
+        (r) => r[0]?.n === 2
+      ),
+      "both settled"
+    )
+    const drawn = yield* sql<
+      { account_id: string; draw: { checkout: string; seed: string; finish: string } }
+    >`SELECT account_id, draw FROM purchases`
+    return { tx, alices, bobs, drawn }
+  }))
+  const ran = Effect.runSync(w.sw.chain.landed(r.tx))!
+  const events = decodeEvents(ran.logs, ran.inner).filter((e) => e.name === "Drawn").map((e) =>
+    e.data as unknown as DrawEvent
+  )
+  const own = (address: PublicKey) => events.find((d) => d.checkout.equals(address))!
+  const alices = r.drawn.find((d) => d.account_id === w.alice.id)!.draw
+  const bobs = r.drawn.find((d) => d.account_id === w.bob.id)!.draw
+  assert.equal(alices.finish, r.tx)
+  assert.equal(alices.seed, hex(own(r.alices).seed), "alice's card records her own Checkout's Draw")
+  assert.equal(bobs.seed, hex(own(r.bobs).seed))
+  assert.equal(alices.checkout, r.alices.toBase58(), "and names its Checkout, for its Draw Proof link")
+  assert.equal(bobs.checkout, r.bobs.toBase58())
+})
+
+test("a card the customer reclaimed after 24 hours is recorded as reclaimed when we settle, and the rest still settle", async () => {
+  // A cart of two: Bitrefill takes a day, the customer reclaims the first card, then both arrive.
+  const w = world({ real: true, guest: true, deliveries: [["Pending", "Pending"]] })
+  const reclaim = (x: World, address: PublicKey, card: number) => {
+    const { program } = x.sw
+    x.sw.send(
+      [
+        program.instruction(
+          "reclaim",
+          {
+            wallet: x.alice.wallet.publicKey,
+            config: program.config,
+            customer: program.customer(x.alice.wallet.publicKey),
+            checkout: address,
+            checkout_payer: x.checkout(address)!.payer
+          },
+          { card }
+        )
+      ],
+      [x.alice.wallet]
+    )
+  }
+  const r = await w.run(Effect.gen(function*() {
+    yield* withEmail("alice@example.com", w.alice.id)
+    const placed = yield* w.cart(keys(2))
+    const co = yield* checkoutOf(placed[0]!.id)
+    w.sw.warp(24 * 3_600 + 60)
+    reclaim(w, new PublicKey(co.address!), 0)
+    yield* reconcilePass
+    return { co, cards: yield* Effect.forEach(placed, (p) => get(w.alice.id, p.id)) }
+  }))
+  assert.deepEqual(r.cards.map((p) => p.status), ["failed", "delivered"])
+  assert.equal(r.cards[0]!.error, "You reclaimed the full amount after 24 hours.")
+  assert.equal(r.cards[1]!.redemption?.code, "ABC-124")
+  assert.deepEqual(
+    w.settles(),
+    [{ delivered: [1], failed: [] }],
+    "the refused settlement changed nothing; a fresh one settled the other card"
+  )
+  assert.equal(balanceOf(w), 490 * USDC, "the reclaimed card's money is back")
+  assert.match(w.alerts.join(" "), /was delivered but closed onchain as Reclaimed/)
+  assert.equal(w.checkout(r.co.address!), undefined)
+
+  // One card alone: reclaiming it closed its Checkout, so there's nothing to sign.
+  const one = world({ real: true, guest: true, deliveries: [["Pending"]] })
+  const p = await one.run(Effect.gen(function*() {
+    yield* withEmail("alice@example.com", one.alice.id)
+    const p = yield* one.buy()
+    const co = yield* checkoutOf(p.id)
+    one.sw.warp(24 * 3_600 + 60)
+    reclaim(one, new PublicKey(co.address!), 0)
+    yield* reconcilePass
+    return yield* get(one.alice.id, p.id)
+  }))
+  assert.equal(p.status, "failed")
+  assert.equal(p.error, "You reclaimed the full amount after 24 hours.")
+  assert.ok(!one.calls.includes("settle"))
+  assert.equal(balanceOf(one), 500 * USDC)
+})
+
+test("a stuck card the customer reclaimed is closed as failed; if we had delivered it, the admin hears its cost is ours", async () => {
+  // Delivered, but settle is refused until it gives up: the card is stuck with its code. A day later the customer reclaims.
+  const w = world({ onOrder: (sw) => setOperator(sw, Keypair.generate().publicKey) })
+  const r = await w.run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const card = (id: string) =>
+      sql<
+        { step: string; error: string | null; coded: boolean }
+      >`SELECT step, error, redemption IS NOT NULL AS coded FROM purchases WHERE id = ${id}`.pipe(
+        Effect.map((rows) => rows[0]!)
+      )
+    const p = yield* w.buy()
+    yield* sql`UPDATE checkouts SET attempts = 12`
+    yield* reconcilePass
+    const stuck = yield* card(p.id)
+    const co = yield* checkoutOf(p.id)
+    const { program } = w.sw
+    w.sw.warp(24 * 3_600 + 60)
+    w.sw.send(
+      [
+        program.instruction(
+          "reclaim",
+          {
+            wallet: w.alice.wallet.publicKey,
+            config: program.config,
+            customer: program.customer(w.alice.wallet.publicKey),
+            checkout: new PublicKey(co.address!),
+            checkout_payer: w.checkout(co.address!)!.payer
+          },
+          { card: 0 }
+        )
+      ],
+      [w.alice.wallet]
+    )
+    yield* Purchases.use((s) => s.settleClosed)
+    return { p, stuck, after: yield* card(p.id) }
+  }))
+  assert.deepEqual([r.stuck.step, r.stuck.coded], ["stuck", true])
+  assert.deepEqual([r.after.step, r.after.error], ["failed", "Reclaimed"])
+  assert.equal(balanceOf(w), 500 * USDC, "the customer has their money back")
+  assert.match(
+    w.alerts.at(-1) ?? "",
+    new RegExp(`purchase ${r.p.id} was delivered but closed onchain as Reclaimed; its voucher cost is ours`)
+  )
+})
+
+test("a refused settlement whose cards are still open onchain waits with their codes showing, and the next try signs afresh", async () => {
+  // The owner moves the operator role away while the card is on its way; then back.
+  const stranger = Keypair.generate().publicKey
+  const w = world({ onOrder: (sw) => setOperator(sw, stranger) })
+  const r = await w.run(Effect.gen(function*() {
+    const p = yield* w.buy()
+    const step = (yield* rowOf(p.id)).step
+    setOperator(w.sw, w.sw.operator.publicKey)
+    yield* reconcilePass
+    return { p, step, after: yield* get(w.alice.id, p.id) }
+  }))
+  assert.deepEqual([r.p.status, r.p.redemption?.code], ["delivered", "ABC-123"], "Bitrefill delivered it (ADR-0018)")
+  assert.equal(r.p.settleTx, undefined)
+  assert.equal(r.step, "confirm", "left for the reconciler")
+  assert.equal(r.after.status, "delivered")
+  assert.deepEqual(w.calls, ["admit", "order", "settle", "settle"])
 })

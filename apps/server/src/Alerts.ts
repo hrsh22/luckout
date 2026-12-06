@@ -1,13 +1,13 @@
 import { Config, Context, Effect, Layer, Option, Redacted } from "effect"
 import { SqlClient } from "effect/sql"
-import { Network } from "./Near.ts"
+import { Cluster, ProgramId } from "./Solana.ts"
 
 /**
- * Operator alerts and customer notices. Everything is logged; with TELEGRAM_BOT_TOKEN set,
+ * Operator alerts and customer notices. Alerts are logged; with TELEGRAM_BOT_TOKEN set,
  * admin alerts also go to ALERT_TELEGRAM_CHAT_ID and customer notices to their linked chat.
  */
 export class Alerts extends Context.Service<Alerts, {
-  /** Something a human must look at. The same text is sent at most once an hour. */
+  /** Something a human must look at. The same text is logged and sent at most once an hour. */
   admin(text: string): Effect.Effect<void>
   /**
    * A short notice to the customer's linked Telegram chat, if any. Never Redemption Data. False only when
@@ -21,8 +21,9 @@ export class Alerts extends Context.Service<Alerts, {
       const sql = yield* SqlClient.SqlClient
       const token = yield* Config.option(Config.Redacted("TELEGRAM_BOT_TOKEN"))
       const adminChat = yield* Config.option(Config.String("ALERT_TELEGRAM_CHAT_ID"))
-      // Both networks may alert the same chat: every alert says which one it's about.
-      const network = yield* Network
+      // Every deployment may alert the same chat, so each alert names its own: its cluster and the start of its program's
+      // address (staging and production are both on mainnet, each with its own program).
+      const where = `${yield* Cluster} ${(yield* ProgramId).toBase58().slice(0, 4)}`
 
       /**
        * "sent" once Telegram took the message; "retry" when it didn't answer, rate-limited us or failed itself;
@@ -59,23 +60,27 @@ export class Alerts extends Context.Service<Alerts, {
       const lastSent = new Map<string, number>()
       const admin = (text: string) =>
         Effect.gen(function*() {
-          yield* Effect.logError(`ALERT [${network}] ${text}`)
           const now = Date.now()
           for (const [t, at] of lastSent) if (at <= now - DEDUPE_MS) lastSent.delete(t)
-          if (lastSent.has(text) || Option.isNone(adminChat)) return
+          // A watcher raises the same alert every minute while its cause lasts: it's logged once an hour too,
+          // so the log shows what else happened.
+          if (lastSent.has(text)) return
+          yield* Effect.logError(`ALERT [${where}] ${text}`)
           // Held while sending, so the same alert at the same moment isn't sent twice; only a delivered one counts.
           lastSent.set(text, now)
-          if ((yield* telegram(adminChat.value, `⚠️ Luckout [${network}]: ${text}`)) !== "sent") lastSent.delete(text)
+          if (Option.isNone(adminChat)) return
+          if ((yield* telegram(adminChat.value, `⚠️ Luckout [${where}]: ${text}`)) !== "sent") lastSent.delete(text)
         })
 
       const customer = (accountId: string, text: string) =>
         // As text: Postgres hands a BIGINT back as a BigInt, which JSON (and so the Telegram call) can't carry.
-        sql<{ chat_id: string }>`SELECT chat_id::text AS chat_id FROM telegram_links WHERE account_id = ${accountId}`.pipe(
-          Effect.flatMap((rows) => (rows[0] ? telegram(rows[0].chat_id, text) : Effect.succeed("refused" as const))),
-          Effect.map((d) => d !== "retry"),
-          // Our own database failing isn't Telegram's: no retry loop over it.
-          Effect.orElseSucceed(() => true)
-        )
+        sql<{ chat_id: string }>`SELECT chat_id::text AS chat_id FROM telegram_links WHERE account_id = ${accountId}`
+          .pipe(
+            Effect.flatMap((rows) => rows[0] ? telegram(rows[0].chat_id, text) : Effect.succeed("refused" as const)),
+            Effect.map((d) => d !== "retry"),
+            // Our own database failing isn't Telegram's: no retry loop over it.
+            Effect.orElseSucceed(() => true)
+          )
 
       return Alerts.of({ admin, customer })
     })

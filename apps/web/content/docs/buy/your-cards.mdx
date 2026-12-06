@@ -1,0 +1,44 @@
+import { Note } from "@/components/docs"
+import { CodeMock, Pill } from "@/components/docs-art"
+
+Once a card is delivered, its code is yours to use.
+
+## Where your code shows
+
+<CodeMock />
+
+- **On the card's page,** usually within a minute.
+- **In [Purchases](/purchases),** any time.
+- **In Telegram,** if you bought it there. See [The Telegram bot](/docs/telegram).
+- **By email:** Bitrefill sends each code to your [Checkout Email](/docs/sign-in#your-email-for-cards).
+
+Each part of a code has a **Copy** button, and a link opens with **Open the voucher**. Codes are shown only to you: Draw Proofs and share links never include them.
+
+Luckout sources its gift cards from Bitrefill, which isn't affiliated with Luckout.
+
+## What each status means
+
+| Status | Meaning |
+|---|---|
+| <Pill tint="sky">In progress</Pill> | Getting your code, usually under a minute. |
+| <Pill tint="lilac">Getting it ready</Pill> | Restocking, usually a few minutes. If you haven't been charged, you can **Cancel**. |
+| <Pill tint="good">Delivered</Pill> | Your code is ready, with the Draw's result in a lucky mode. |
+| <Pill tint="warn">Refunded</Pill> | It couldn't be delivered. The full amount is back in your balance. |
+| <Pill tint="warn">Refund on its way</Pill> | It couldn't be delivered, and part of the refund is still coming. See [Part of a refund on its way](/docs/refunds#part-of-a-refund-on-its-way). |
+| <Pill tint="pink">Not bought</Pill> | Refused before any charge. The page says why. |
+
+## Your purchases
+
+[Purchases](/purchases) lists every card, newest first. Open one for its price, what you paid up front, the cashback and what you paid in the end.
+
+- **Unused**, **Used** and **All** sort them. **All** includes refunded and refused ones.
+- After a Cart, the page follows its cards together: "3 of 5 ready."
+- If Telegram is linked and you leave early, the bot messages you once they've all finished.
+
+## Marking a card as used
+
+Tap **Mark as used** to move a card to **Used**. It's only a note for you: the code stays, and **Mark as unused** puts it back.
+
+<Note title="Expiry dates">
+  **Use it by** on a delivered card is that card's own date. **Recent ones expire** in the shop is only a guide.
+</Note>

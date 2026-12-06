@@ -1,0 +1,30 @@
+import { Flow, Note, Step, Steps } from "@/components/docs"
+
+ORE is a Solana token. Send it to your Deposit Address, and one tap swaps it to USDC on Jupiter and moves it into your balance. USDT on Solana works the same way.
+
+<Flow
+  label="Paying with ORE"
+  nodes={[
+    { title: "Send ORE", body: "To your Deposit Address, on Solana." },
+    { title: "Tap Swap to USDC", body: "One swap on Jupiter." },
+    { title: "It's in your balance", body: "In the same transaction.", tint: "gold" }
+  ]}
+/>
+
+## Pay with ORE
+
+<Steps>
+  <Step title="Send it" tint="sky">Send ORE on Solana to your [Deposit Address](/docs/add-funds), from any wallet or exchange.</Step>
+  <Step title="Tap Swap to USDC">Once it arrives, your [wallet page](/wallet) shows how much, and about what it's worth.</Step>
+  <Step title="Done" tint="gold">All of it is swapped, and the USDC goes straight into your balance.</Step>
+</Steps>
+
+## What it costs
+
+- **No Luckout fee, no SOL needed.** Luckout pays the network fee.
+- **The rate** includes Jupiter's spread. If the price moves more than 0.5% before the swap lands, it fails instead.
+- **At least $1** of ORE a swap. Less waits at the address until you send more.
+
+<Note title="If a swap fails">
+  Nothing moves: the ORE stays at your Deposit Address. Tap **Swap to USDC** again for a fresh price.
+</Note>

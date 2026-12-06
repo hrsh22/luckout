@@ -1,4 +1,4 @@
-import { js_get_collateral, js_verify } from "@phala/dcap-qvl-node"
+import { type Collateral, getCollateral, verify } from "@phala/dcap-qvl"
 import { createHash, randomBytes } from "node:crypto"
 import { recoverMessageAddress } from "viem"
 
@@ -11,8 +11,12 @@ import { recoverMessageAddress } from "viem"
 
 const INTEL_PCCS = "https://api.trustedservices.intel.com/tdx/certification/v4"
 const NRAS = "https://nras.attestation.nvidia.com/v3/attest/gpu"
-/** Intel calls a platform below its latest advisory baseline OutOfDate; the quote itself still verifies. */
-const TDX_OK = new Set(["UpToDate", "OutOfDate"])
+/**
+ * Intel calls a platform below its latest advisory baseline OutOfDate; the quote itself still verifies.
+ * TDRelaunchAdvised is the new verifier's name for a TD 1.5 the old one called OutOfDate: launched
+ * OutOfDate, no longer out of date since a TD-preserving update.
+ */
+export const TDX_OK = new Set(["UpToDate", "OutOfDate", "TDRelaunchAdvised"])
 /** One passing check covers this long. Checks run hourly, so one failed run doesn't stop the Agent. */
 const FRESH_MS = 2 * 60 * 60_000
 
@@ -62,43 +66,73 @@ export const bindsKeyAndNonce = (reportData: string, signingAddress: string, non
 }
 
 /** mr_config in the verified quote commits to the exact app-compose the enclave booted. */
-export const composeMatches = (appCompose: string, mrConfig: string) => mrConfig.toLowerCase().startsWith(`01${sha256(appCompose)}`)
+export const composeMatches = (appCompose: string, mrConfig: string) =>
+  mrConfig.toLowerCase().startsWith(`01${sha256(appCompose)}`)
 
 // NRAS tokens come straight from NVIDIA over TLS; like NEAR's own verifiers we read their claims.
-const claims = (jwt: string) => JSON.parse(Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString()) as Record<string, unknown>
+const claims = (jwt: string) =>
+  JSON.parse(Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString()) as Record<string, unknown>
 
 /** NVIDIA's verdict on every GPU: genuine, measured, secure boot on, debug off, and answering our nonce. */
 export const gpusOk = (nras: unknown, nonce: string, now: number) => {
   const [[, overallJwt], perGpu] = nras as [[string, string], Record<string, string>]
   const overall = claims(overallJwt)
   const gpus = Object.values(perGpu).map(claims)
-  return overall["x-nvidia-overall-att-result"] === true && overall.eat_nonce === nonce && Number(overall.exp) * 1000 > now &&
+  return overall["x-nvidia-overall-att-result"] === true && overall.eat_nonce === nonce &&
+    Number(overall.exp) * 1000 > now &&
     gpus.length > 0 &&
     gpus.every((g) =>
       g.secboot === true && g.dbgstat === "disabled" && g.measres === "success" &&
-      g["x-nvidia-gpu-attestation-report-nonce-match"] === true && (g.eat_nonce === undefined || g.eat_nonce === nonce) &&
+      g["x-nvidia-gpu-attestation-report-nonce-match"] === true &&
+      (g.eat_nonce === undefined || g.eat_nonce === nonce) &&
       Object.entries(g).filter(([k]) => k.endsWith("-verified")).every(([, v]) => v === true)
     )
 }
 
+/**
+ * The quote's TCB status and the TD report fields we bind to (hex). The verifier throws on a quote that
+ * doesn't verify; it never goes online, so that's a failed check, not an outage.
+ */
+export const verifyTdx = (quote: Uint8Array, collateral: Collateral, nowSecs: number) => {
+  try {
+    const tdx = verify(quote, collateral, nowSecs)
+    // A TD 1.5 report extends the 1.0 one, which holds both fields.
+    const td = tdx.report.asTd10()
+    const hex = (b: Uint8Array) => Buffer.from(b).toString("hex")
+    return { status: tdx.status, td: td && { report_data: hex(td.reportData), mr_config_id: hex(td.mrConfigId) } }
+  } catch (e) {
+    console.error("TDX quote didn't verify:", e instanceof Error ? e.message : e)
+    return { status: undefined, td: undefined }
+  }
+}
+
 const enclave = async (who: string, e: Enclave, nonce: string, now: number, gpus = false): Promise<Array<Check>> => {
   const quote = Buffer.from(e.intel_quote, "hex")
-  const tdx = js_verify(quote, await js_get_collateral(INTEL_PCCS, quote), BigInt(Math.floor(now / 1000))) as {
-    status?: string
-    report?: { TD10?: { report_data: string; mr_config_id: string }; TD15?: { report_data: string; mr_config_id: string } }
-  }
-  const td = tdx.report?.TD10 ?? tdx.report?.TD15
-  const tcb = typeof e.info.tcb_info === "string" ? JSON.parse(e.info.tcb_info) as { app_compose: string } : e.info.tcb_info
+  const tdx = verifyTdx(quote, await getCollateral(INTEL_PCCS, quote), Math.floor(now / 1000))
+  const td = tdx.td
+  const tcb = typeof e.info.tcb_info === "string"
+    ? JSON.parse(e.info.tcb_info) as { app_compose: string }
+    : e.info.tcb_info
   const checks = [
     { name: `${who}: answered with our fresh nonce`, ok: e.request_nonce === nonce },
     { name: `${who}: Intel TDX quote verified`, ok: TDX_OK.has(tdx.status ?? "") },
-    { name: `${who}: its signing key and our nonce are in the TDX report`, ok: !!td && bindsKeyAndNonce(td.report_data, e.signing_address, nonce) },
-    { name: `${who}: runs the container config it attests`, ok: !!td && composeMatches(tcb.app_compose, td.mr_config_id) }
+    {
+      name: `${who}: its signing key and our nonce are in the TDX report`,
+      ok: !!td && bindsKeyAndNonce(td.report_data, e.signing_address, nonce)
+    },
+    {
+      name: `${who}: runs the container config it attests`,
+      ok: !!td && composeMatches(tcb.app_compose, td.mr_config_id)
+    }
   ]
   // A model node must prove its GPUs; the gateway has none.
   if (!e.nvidia_payload) return gpus ? [...checks, { name: `${who}: NVIDIA verified its GPUs`, ok: false }] : checks
   const gpu = JSON.parse(e.nvidia_payload) as { nonce: string }
-  const nras = await json(NRAS, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(gpu) })
+  const nras = await json(NRAS, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(gpu)
+  })
   return [...checks, { name: `${who}: NVIDIA verified its GPUs`, ok: gpu.nonce === nonce && gpusOk(nras, nonce, now) }]
 }
 
@@ -135,7 +169,12 @@ export interface Signature {
  * Whether NEAR AI signed exactly this request and response with an attested key. The model's TEE
  * signs "model:request-hash:response-hash"; when the gateway rewrites the bytes, it signs without the model.
  */
-export const replySigned = async (sig: Signature, request: string, response: string, a: Pick<Attested, "model" | "modelKeys" | "gatewayKey">) => {
+export const replySigned = async (
+  sig: Signature,
+  request: string,
+  response: string,
+  a: Pick<Attested, "model" | "modelKeys" | "gatewayKey">
+) => {
   const hashes = `${sha256(request)}:${sha256(response)}`
   const byModel = sig.text === `${a.model}:${hashes}`
   if (!byModel && sig.text !== hashes) return false
@@ -145,11 +184,14 @@ export const replySigned = async (sig: Signature, request: string, response: str
 
 /** A reply's signature lives on the node that served it, so a lookup can miss once or twice. */
 const signatureOf = async (ai: NearAi, chatId: string): Promise<Signature> => {
-  for (let attempt = 1; ; attempt++) {
-    const res = await fetch(`${ai.baseURL}/signature/${encodeURIComponent(chatId)}?model=${encodeURIComponent(ai.model)}&signing_algo=ecdsa`, {
-      headers: { authorization: `Bearer ${ai.apiKey}` },
-      signal: AbortSignal.timeout(15_000)
-    })
+  for (let attempt = 1;; attempt++) {
+    const res = await fetch(
+      `${ai.baseURL}/signature/${encodeURIComponent(chatId)}?model=${encodeURIComponent(ai.model)}&signing_algo=ecdsa`,
+      {
+        headers: { authorization: `Bearer ${ai.apiKey}` },
+        signal: AbortSignal.timeout(15_000)
+      }
+    )
     if (res.ok) return res.json() as Promise<Signature>
     if (res.status !== 404 || attempt === 5) throw new Error(`NEAR AI signature lookup answered ${res.status}`)
     await new Promise((r) => setTimeout(r, 1000))
@@ -166,13 +208,23 @@ export const makeAttestation = (ai: NearAi, alert: (message: string) => void, ch
     running ??= check(ai)
       .then((a) => {
         latest = a
-        if (!a.ok) alert(`NEAR AI attestation failed (${a.checks.filter((c) => !c.ok).map((c) => c.name).join("; ")}): the Agent is off until it passes`)
+        if (!a.ok) {
+          alert(
+            `NEAR AI attestation failed (${
+              a.checks.filter((c) => !c.ok).map((c) => c.name).join("; ")
+            }): the Agent is off until it passes`
+          )
+        }
         return a
       }, (e: unknown) => {
-        alert(`Couldn't check NEAR AI's attestation (${e instanceof Error ? e.message : String(e)}); the Agent stops if this lasts 2 hours`)
+        alert(
+          `Couldn't check NEAR AI's attestation (${
+            e instanceof Error ? e.message : String(e)
+          }); the Agent stops if this lasts 2 hours`
+        )
         return latest
       })
-      .finally(() => (running = undefined))
+      .finally(() => running = undefined)
 
   const passing = (a = latest) => !!a?.ok && a.checkedAt > Date.now() - FRESH_MS
 
@@ -189,7 +241,9 @@ export const makeAttestation = (ai: NearAi, alert: (message: string) => void, ch
           const again = await refresh()
           return passing(again) && replySigned(sig, request, response, again!)
         })
-        .catch((e: unknown) => (console.error("reply signature check failed:", e instanceof Error ? e.message : e), false))
+        .catch((
+          e: unknown
+        ) => (console.error("reply signature check failed:", e instanceof Error ? e.message : e), false))
       if (ok) replies.verified++
       else {
         replies.refused++

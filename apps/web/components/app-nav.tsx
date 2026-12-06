@@ -1,71 +1,155 @@
 "use client"
 
+import { ActivityToasts, useActivityNews } from "@/components/activity"
 import { Avatar, shortAccount } from "@/components/avatar"
 import { Money } from "@/components/money"
 import { NavShell } from "@/components/nav-shell"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { Button } from "@/components/ui/button"
+import { cartCount, openCart, useCart } from "@/lib/cart"
+import { CartDrawer } from "@/components/cart-drawer"
+import { AnimatePresence, motion } from "motion/react"
 import { Sheet } from "@/components/ui/sheet"
 import { api, errorMessage } from "@/lib/api"
-import { network } from "@/lib/near"
+import { cluster } from "@/lib/chain"
 import { useSession } from "@/lib/session"
 import { Menu } from "@base-ui/react/menu"
-import { ACTIVE_PHASES, useIsAdmin, useTransfers } from "@/lib/queries"
-import { ChevronDown, Copy, LoaderCircle, LogOut, MonitorSmartphone, ReceiptText, RotateCw, ShieldCheck, Wallet } from "lucide-react"
-import { useQueryClient } from "@tanstack/react-query"
+import { ACTIVE_PHASES, arriving, dataOf, useIsAdmin, useTransfers } from "@/lib/queries"
+import { usd } from "@/lib/format"
+import type { Transfer, TransferPhase } from "@luckout/api"
+import { useExportWallet } from "@privy-io/react-auth/solana"
+import {
+  ChevronDown,
+  Copy,
+  KeyRound,
+  LoaderCircle,
+  LogOut,
+  MonitorSmartphone,
+  RotateCw,
+  Settings,
+  ShieldCheck,
+  ShoppingCart,
+  Wallet
+} from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
-const LINKS = [
-  { href: "/shop", label: "Shop" },
-  { href: "/purchases", label: "Purchases" },
-  { href: "/wallet", label: "Wallet" }
-]
-
 export function AppNav() {
   const { accountId, account, accountError, ready, refresh } = useSession()
+  // Each tab its own dot: a card that couldn't be delivered in Purchases, money that came in in the Wallet.
+  const purchases = useActivityNews("purchases") > 0
+  const wallet = useActivityNews("wallet") > 0
   return (
     <NavShell
-      links={LINKS}
-      right={accountId
-        ? (
-          <>
-            {account === undefined && accountError
-              ? (
-                <button
-                  type="button"
-                  title={`Couldn't read your balance. ${accountError}`}
-                  aria-label="Couldn't read your balance. Try again"
-                  onClick={() => refresh().catch(() => {})}
-                  className="flex h-10 items-center gap-2 rounded-full bg-bad-soft px-4 text-sm font-semibold text-bad"
-                >
-                  <RotateCw size={16} aria-hidden="true" />Retry
-                </button>
-              )
-              : (
-                <Link
-                  href="/wallet"
-                  title="Your Luckout balance"
-                  className="flex h-10 items-center gap-2 rounded-full bg-gold-soft px-4 text-sm font-semibold text-gold-ink transition-colors hover:bg-gold/40"
-                >
-                  <Wallet size={16} aria-hidden="true" />
-                  {account === undefined ? <span className="skeleton h-4 w-12 rounded-full" /> : <Money micro={account?.balance ?? 0} down />}
-                  <Arriving />
-                </Link>
-              )}
-            <AccountMenu id={accountId} />
-          </>
-        )
-        : ready && <SignInButton size="sm" />}
+      links={[
+        { href: "/shop", label: "Shop" },
+        { href: "/purchases", label: "Purchases", dot: purchases },
+        { href: "/wallet", label: "Wallet", dot: wallet }
+      ]}
+      right={
+        <>
+          <ActivityToasts />
+          <CartButton />
+          {accountId
+            ? (
+              <>
+                {account === undefined && accountError
+                  ? (
+                    <button
+                      type="button"
+                      title={`Couldn't read your balance. ${accountError}`}
+                      aria-label="Couldn't read your balance. Try again"
+                      onClick={() => refresh().catch(() => {})}
+                      className="flex h-10 items-center gap-2 rounded-full bg-bad-soft px-4 text-sm font-semibold text-bad"
+                    >
+                      <RotateCw size={16} aria-hidden="true" />Retry
+                    </button>
+                  )
+                  : (
+                    <Link
+                      href="/wallet"
+                      title="Your Luckout balance"
+                      className="relative flex h-10 items-center gap-2 rounded-full bg-gold-soft px-4 text-sm font-semibold text-gold-ink transition-colors hover:bg-gold/40"
+                    >
+                      <Wallet size={16} aria-hidden="true" />
+                      {account === undefined
+                        ? <span className="skeleton h-4 w-12 rounded-full" />
+                        : <Money micro={account?.balance ?? 0} down />}
+                      <Arriving />
+                    </Link>
+                  )}
+                <AccountMenu id={accountId} />
+              </>
+            )
+            : ready
+            ? <SignInButton size="sm" />
+            : <Pending />}
+        </>
+      }
     />
   )
 }
 
 /**
- * The one sign-in button: it asks which kind of wallet (NEAR, or EVM through NEAR Intents, ADR-0011),
- * then says which step the wallet is on. Where there's no room to show why sign-in stopped (the nav,
- * the receipt), it says so in a toast.
+ * While Privy loads: the balance and account's shapes if this browser was signed in last time (the hint set before
+ * the first paint), else the Sign in button, still off. Either way nothing pops in or moves once it's known.
+ */
+function Pending() {
+  return (
+    <>
+      <span className="hidden items-center gap-2 signed-in:flex" aria-hidden="true">
+        <span className="flex h-10 items-center gap-2 rounded-full bg-gold-soft px-4 text-gold-ink">
+          <Wallet size={16} />
+          <span className="skeleton h-4 w-12 rounded-full" />
+        </span>
+        <span className="flex h-10 items-center gap-2 rounded-full bg-soft py-1 pr-3 pl-1">
+          <span className="skeleton size-8 rounded-full" />
+          <span className="skeleton hidden h-4 w-20 rounded-full lg:block" />
+          <ChevronDown size={16} className="text-muted" />
+        </span>
+      </span>
+      <span className="contents signed-in:hidden">
+        <SignInButton size="sm" />
+      </span>
+    </>
+  )
+}
+
+/** The Cart, always in the same place: its count, and the drawer it opens. The count pops when it changes. */
+function CartButton() {
+  const n = cartCount(useCart())
+  return (
+    <>
+      <button
+        type="button"
+        onClick={openCart}
+        aria-label={n === 0 ? "Cart, empty" : `Cart, ${n} ${n === 1 ? "card" : "cards"}`}
+        className="relative grid size-10 shrink-0 place-items-center rounded-full bg-soft transition-colors hover:bg-[#ebe9f3]"
+      >
+        <ShoppingCart size={18} aria-hidden="true" />
+        <AnimatePresence initial={false}>
+          {n > 0 && (
+            <motion.span
+              key={n}
+              initial={{ scale: 0.4, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ type: "spring", stiffness: 520, damping: 22 }}
+              className="absolute -top-1 -right-1 grid h-5 min-w-5 place-items-center rounded-full bg-ink px-1 text-xs font-bold text-white"
+            >
+              {n}
+            </motion.span>
+          )}
+        </AnimatePresence>
+      </button>
+      <CartDrawer />
+    </>
+  )
+}
+
+/**
+ * The one sign-in button: it opens Privy's window (email, Google, Telegram or a Solana wallet, ADR-0015). Where
+ * there's no room to show why sign-in stopped (the nav, the receipt), it says so in a toast.
  */
 export function SignInButton({ size = "md", label = "Sign in", onDone, inline = false }: {
   size?: "sm" | "md" | "lg"
@@ -75,38 +159,23 @@ export function SignInButton({ size = "md", label = "Sign in", onDone, inline = 
   inline?: boolean
 }) {
   const { signIn, signing, ready } = useSession()
-  const go = (kind: "near" | "evm") =>
-    signIn(kind).then((problem) => {
+  const go = () =>
+    signIn().then((problem) => {
       if (!problem) return onDone?.()
       if (!inline) problem.cancelled ? toast(problem.message) : toast.error(problem.message)
     })
-  const item = "flex min-h-14 cursor-pointer flex-col justify-center rounded-2xl px-4 py-2 outline-none select-none data-[highlighted]:bg-soft"
   return (
-    <Menu.Root>
-      <Menu.Trigger className={buttonVariants({ size })} disabled={!ready || !!signing} aria-busy={!!signing || undefined}>
-        {signing && <LoaderCircle className="animate-spin" />}
-        {signing === "wallet" ? "Choose a wallet" : signing === "message" ? "Sign the message in your wallet" : label}
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Positioner sideOffset={8} align="start" className="z-40">
-          <Menu.Popup className="w-72 origin-[var(--transform-origin)] rounded-[1.75rem] bg-white p-2 shadow-pop outline-none transition-[scale,opacity] duration-150 data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0">
-            <Menu.Item className={item} onClick={() => void go("near")}>
-              <span className="font-semibold">NEAR wallet</span>
-              <span className="text-sm text-muted">HOT, Meteor, Intear and more</span>
-            </Menu.Item>
-            <Menu.Item className={item} onClick={() => void go("evm")}>
-              <span className="font-semibold">EVM wallet</span>
-              <span className="text-sm text-muted">MetaMask, Rabby, Coinbase and more. No NEAR needed.</span>
-            </Menu.Item>
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
+    <Button size={size} disabled={!ready || signing} aria-busy={signing || undefined} onClick={() => void go()}>
+      {signing && <LoaderCircle className="animate-spin" />}
+      {signing ? "Signing in" : label}
+    </Button>
   )
 }
 
+/** What's about the account itself. Shop, Purchases and Wallet are the nav's, on every screen size. */
 function AccountMenu({ id }: { id: string }) {
   const { signOut, token } = useSession()
+  const { exportWallet } = useExportWallet()
   const isAdmin = useIsAdmin(token)
   const router = useRouter()
   const [everywhere, setEverywhere] = useState(false)
@@ -120,7 +189,7 @@ function AccountMenu({ id }: { id: string }) {
           aria-label={`Account ${id}`}
         >
           <Avatar id={id} size={32} />
-          <span className="hidden max-w-[9rem] truncate text-sm sm:block">{shortAccount(id)}</span>
+          <span className="hidden max-w-[9rem] truncate text-sm lg:block">{shortAccount(id)}</span>
           <ChevronDown size={16} className="text-muted" aria-hidden="true" />
         </Menu.Trigger>
         <Menu.Portal>
@@ -130,17 +199,24 @@ function AccountMenu({ id }: { id: string }) {
                 <Avatar id={id} size={40} />
                 <div className="min-w-0">
                   <p className="truncate font-semibold" title={id}>{shortAccount(id)}</p>
-                  <p className="text-sm text-muted">{/^0x/.test(id) ? `EVM wallet · NEAR ${network}` : `NEAR ${network}`}</p>
+                  <p className="text-sm text-muted">Solana {cluster}</p>
                 </div>
               </div>
-              <Menu.Item className={item} onClick={() => navigator.clipboard.writeText(id).then(() => toast.success("Account copied"))}>
-                <Copy size={18} className="text-muted" />Copy account
+              <Menu.Item
+                className={item}
+                onClick={() => navigator.clipboard.writeText(id).then(() => toast.success("Address copied"))}
+              >
+                <Copy size={18} className="text-muted" />Copy address
               </Menu.Item>
-              <Menu.Item className={item} onClick={() => router.push("/wallet")}>
-                <Wallet size={18} className="text-muted" />Wallet and limits
+              <Menu.Item className={item} onClick={() => router.push("/settings")}>
+                <Settings size={18} className="text-muted" />Settings
               </Menu.Item>
-              <Menu.Item className={item} onClick={() => router.push("/purchases")}>
-                <ReceiptText size={18} className="text-muted" />Your purchases
+              {/* The wallet is theirs (ADR-0015): Privy shows the key in its own window, which this page can't read. */}
+              <Menu.Item
+                className={item}
+                onClick={() => void exportWallet({ address: id }).catch((e: unknown) => toast.error(errorMessage(e)))}
+              >
+                <KeyRound size={18} className="text-muted" />Export your key
               </Menu.Item>
               {isAdmin && (
                 <Menu.Item className={item} onClick={() => router.push("/admin")}>
@@ -173,22 +249,27 @@ function SignOutEverywhere({ open, onOpenChange }: { open: boolean; onOpenChange
       open={open}
       onOpenChange={onOpenChange}
       title="Sign out everywhere?"
-      description="Every device signed in to this account is signed out, this one included. Your balance and purchases stay as they are."
+      description="Including this one. Your balance and purchases stay."
     >
       <div className="flex flex-col gap-2">
-        <Button size="lg" variant="danger" loading={busy} onClick={async () => {
-          setBusy(true)
-          try {
-            await api((c) => c.session.signOutEverywhere(), token)
-            toast.success("Signed out everywhere")
-            onOpenChange(false)
-            await signOut()
-            router.push("/shop")
-          } catch (e) {
-            toast.error(errorMessage(e))
-          }
-          setBusy(false)
-        }}>
+        <Button
+          size="lg"
+          variant="danger"
+          loading={busy}
+          onClick={async () => {
+            setBusy(true)
+            try {
+              await api((c) => c.session.signOutEverywhere(), token)
+              toast.success("Signed out everywhere")
+              onOpenChange(false)
+              await signOut()
+              router.push("/shop")
+            } catch (e) {
+              toast.error(errorMessage(e))
+            }
+            setBusy(false)
+          }}
+        >
           Sign out everywhere
         </Button>
         <Button size="lg" variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
@@ -197,30 +278,50 @@ function SignOutEverywhere({ open, onOpenChange }: { open: boolean; onOpenChange
   )
 }
 
+/** Where a Top-Up went, said wherever the customer is. Keyed by the Top-Up, so the top-up form's own toast isn't doubled. */
+const landed = (t: Transfer, toWallet: () => void) => {
+  const amount = usd(t.usdc)
+  const look = { id: t.depositAddress, action: { label: "Wallet", onClick: toWallet } }
+  // Delivered to their Deposit Address, from where the server moves it into the Balance within a couple of minutes.
+  if (t.phase === "done") {
+    toast.success(`Your ${amount} top-up arrived`, {
+      id: t.depositAddress,
+      description: "In your balance in a minute or two."
+    })
+  } else if (t.phase === "refunded") {
+    toast.error(`Your ${amount} top-up didn't go through`, { ...look, description: "Refunded to your refund address." })
+  }
+}
+
 /** "+$2.50" while a top-up is on its way into the balance, so it never looks like it vanished. */
 function Arriving() {
   const { token, refresh } = useSession()
-  const qc = useQueryClient()
-  const transfers = useTransfers(token)
-  const list = transfers.data ?? []
-  // Only money 1Click has and is delivering: not a quote still waiting for its transfer, nor one paid short.
-  const coming = list.filter((t) => t.direction === "in" && (t.phase === "swapping" || t.phase === "moving" || (t.phase === "awaiting-transfer" && t.depositTx)))
-  // When a transfer lands or is sent back, the balances it changed are read again (this is on every page).
-  const settled = list.filter((t) => !ACTIVE_PHASES.has(t.phase)).map((t) => `${t.depositAddress}:${t.phase}`).join()
-  const seen = useRef<string | undefined>(undefined)
-  const loaded = transfers.data !== undefined
+  const router = useRouter()
+  const transfers = dataOf(useTransfers(token))
+  const coming = arriving(transfers ?? [])
+  // When a transfer lands or is sent back, the balances it changed are read again (this is on every page), and a
+  // Top-Up says where it went: the customer needn't have waited on the top-up form for it.
+  const phases = useRef<Map<string, TransferPhase>>(undefined)
   useEffect(() => {
-    if (!loaded) return
-    if (seen.current !== undefined && seen.current !== settled) {
-      void refresh().catch(() => {})
-      void qc.invalidateQueries({ queryKey: ["held"] })
-    }
-    seen.current = settled
-  }, [loaded, settled, refresh])
+    const list = transfers
+    if (!list) return
+    const before = phases.current
+    phases.current = new Map(list.map((t) => [t.depositAddress, t.phase]))
+    // Only what changed while we watched: nothing is announced on page load.
+    const ended = before
+      ? list.filter((t) => ACTIVE_PHASES.has(before.get(t.depositAddress)!) && !ACTIVE_PHASES.has(t.phase))
+      : []
+    if (ended.length === 0) return
+    void refresh().catch(() => {})
+    for (const t of ended) landed(t, () => router.push("/wallet"))
+  }, [transfers, refresh, router])
   if (coming.length === 0) return null
   const total = coming.reduce((sum, t) => sum + t.usdc, 0)
   return (
-    <span className="font-medium opacity-70" title={`${coming.length === 1 ? "A top-up is" : `${coming.length} top-ups are`} on its way into your balance`}>
+    <span
+      className="font-medium opacity-70"
+      title={`${coming.length === 1 ? "A top-up is" : `${coming.length} top-ups are`} on its way into your balance`}
+    >
       +<Money micro={total} />
     </span>
   )

@@ -4,6 +4,14 @@ import { SqlClient } from "effect/sql"
 // Switches changed from the admin panel live in the `settings` table, one JSON value per key,
 // with who changed it last. A missing or unreadable row falls back to the default.
 
+/** When `key` was last saved (ms since 1970), or undefined if it never was. */
+export const settingSavedAt = (key: string) =>
+  Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const [row] = yield* sql<{ updated_at: Date | string }>`SELECT updated_at FROM settings WHERE key = ${key}`
+    return row ? new Date(row.updated_at).getTime() : undefined
+  })
+
 /** The saved value for `key`, or `fallback` when nothing valid is saved. */
 export const readSetting = <A, I>(key: string, schema: Schema.Codec<A, I>, fallback: A) =>
   Effect.gen(function*() {
@@ -11,7 +19,9 @@ export const readSetting = <A, I>(key: string, schema: Schema.Codec<A, I>, fallb
     const [row] = yield* sql<{ value: unknown }>`SELECT value FROM settings WHERE key = ${key}`
     if (!row) return fallback
     return yield* Schema.decodeUnknownEffect(schema)(row.value).pipe(
-      Effect.catchCause((cause) => Effect.as(Effect.logError(`setting ${key} is unreadable; using the default`, cause), fallback))
+      Effect.catchCause((cause) =>
+        Effect.as(Effect.logError(`setting ${key} is unreadable; using the default`, cause), fallback)
+      )
     )
   }).pipe(Effect.orDie)
 

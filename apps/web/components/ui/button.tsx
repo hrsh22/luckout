@@ -3,12 +3,13 @@ import { cn } from "cn"
 import { LoaderCircle } from "lucide-react"
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-full font-semibold whitespace-nowrap transition-[transform,background-color,box-shadow,opacity] duration-150 outline-none select-none active:scale-[0.97] disabled:pointer-events-none disabled:opacity-45 aria-disabled:pointer-events-none aria-disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  "inline-flex shrink-0 items-center justify-center gap-2 rounded-full font-semibold whitespace-nowrap transition-[transform,background-color,box-shadow,opacity] duration-150 select-none active:scale-[0.97] disabled:pointer-events-none disabled:opacity-45 aria-disabled:pointer-events-none aria-disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {
     variants: {
       variant: {
         primary: "bg-ink text-white shadow-btn hover:bg-[#2a2448]",
-        light: "bg-white text-ink shadow-[inset_0_0_0_1.5px_var(--color-line)] hover:shadow-[inset_0_0_0_1.5px_#cfcae0]",
+        light:
+          "bg-white text-ink shadow-[inset_0_0_0_1.5px_var(--color-line)] hover:shadow-[inset_0_0_0_1.5px_#cfcae0]",
         soft: "bg-soft text-ink hover:bg-[#ebe9f3]",
         ghost: "text-ink-soft hover:bg-white/70 hover:text-ink",
         danger: "bg-bad-soft text-bad hover:bg-[#ffd6de]",
@@ -28,7 +29,9 @@ const buttonVariants = cva(
 
 type ButtonProps = React.ComponentProps<"button"> & VariantProps<typeof buttonVariants> & { loading?: boolean }
 
-function Button({ className, variant, size, loading = false, children, disabled, type = "button", ...props }: ButtonProps) {
+function Button(
+  { className, variant, size, loading = false, children, disabled, type = "button", ...props }: ButtonProps
+) {
   return (
     <button
       type={type}

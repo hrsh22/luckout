@@ -1,0 +1,21 @@
+{
+  "invoice_id": "5d1c2f0a-7b7e-4f43-9a35-1f6a3c0b9e21",
+  "invoice_status": "unpaid",
+  "orders_delivery_status": "not_delivered",
+  "created_time": "2026-12-01T10:00:00.000Z",
+  "payment_info": {
+    "address": "CDKUsisT6df2SeuAVWP3BUU2ZqsFTdXkkmbz2VW7K6Py",
+    "satoshiPrice": 593,
+    "contractAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "altcoinPrice": "0.56",
+    "altBasePrice": 560000
+  },
+  "orders": [
+    {
+      "order_id": "order-1",
+      "product": { "id": "swiggy-money-india", "value": "50", "currency": "INR" },
+      "status": "created",
+      "refunded": false
+    }
+  ]
+}

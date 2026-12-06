@@ -1,25 +1,28 @@
 "use client"
 
-import { AmountField } from "@/components/amount-field"
 import { Qr } from "@/components/qr"
-import { chainLabel, sortAssets, TokenMark, TokenPicker } from "@/components/token-picker"
+import { chainLabel, TokenMark } from "@/components/token-picker"
 import { Button } from "@/components/ui/button"
-import { depositCall, useWalletActions } from "@/lib/actions"
-import { api, errorMessage } from "@/lib/api"
-import { dollars, tokenAmount, toMicro, usd, usdUp } from "@/lib/format"
-import { usdcId, view } from "@/lib/near"
-import { useHeld } from "@/lib/queries"
+import { api, errorMessage, failure, invalidate } from "@/lib/api"
+import { cluster } from "@/lib/chain"
+import { tokenAmount, usd } from "@/lib/format"
+import { refundAddress, setRefundAddress } from "@/lib/onboarding"
+import { dataOf, orIdle, readFamily, useKept } from "@/lib/queries"
 import { useSession } from "@/lib/session"
+import { minimumOf } from "@/lib/top-up-quote"
 import type { TopUpAsset, TopUpQuote } from "@luckout/api"
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Copy } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useAtomValue } from "@effect/atom-react"
+import { ArrowLeft, Circle, CircleCheck, Copy, LoaderCircle, QrCode } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
-const STORAGE_DEPOSIT = "1250000000000000000000" // 0.00125 NEAR, USDC's registration fee
-const DONE = new Set(["SUCCESS", "REFUNDED", "FAILED"])
+// Top-Ups from other chains (ADR-0015): a 1Click quote that swaps whatever arrives above its minimum (FLEX_INPUT)
+// into USDC at the customer's Deposit Address, where it moves into their Balance by itself. 1Click refunds to the
+// address the customer gives on the source chain, not to the sender, so an exchange can send it.
 
-/** A transfer's network fee on each chain, roughly: it's paid by the sender's own wallet, not Luckout. */
+const FINAL = new Set(["SUCCESS", "REFUNDED", "FAILED"])
+
+/** A transfer's network fee on each chain, roughly: the sender pays it, not Luckout. */
 const FEES: Record<string, string> = {
   base: "under $0.01",
   arb: "under $0.01",
@@ -27,212 +30,340 @@ const FEES: Record<string, string> = {
   sol: "under $0.01",
   near: "under $0.01",
   bsc: "about $0.02",
-  eth: "varies, often $0.50 or more",
-  btc: "set by your wallet"
+  eth: "varies, often $0.50 or more"
 }
 
-/** A live price for a Top-Up while the amount and token are chosen: a dry quote, so nothing is created. */
-export const useTopUpPreview = (token: string | undefined, assetId: string, micro: number) => {
-  const [settled, setSettled] = useState(micro)
-  useEffect(() => {
-    const t = setTimeout(() => setSettled(micro), 400)
-    return () => clearTimeout(t)
-  }, [micro])
-  return useQuery({
-    queryKey: ["topup-preview", assetId, settled],
-    queryFn: () => api((c) => c.topup.quote({ payload: { originAsset: assetId, usdc: settled, dry: true } }), token),
-    enabled: !!token && !!assetId && settled >= 1_000_000,
-    staleTime: 30_000,
-    retry: false,
-    placeholderData: keepPreviousData
-  })
+/** What a refund address looks like on each chain, as the field's hint. */
+const PLACEHOLDERS: Record<string, string> = {
+  eth: "0x…",
+  arb: "0x…",
+  base: "0x…",
+  pol: "0x…",
+  bsc: "0x…",
+  tron: "T…",
+  btc: "bc1…",
+  near: "you.near",
+  sol: "Your Solana address"
 }
 
-/** What the customer will send, when it arrives, and the fee their wallet pays. */
-export function TopUpPreview({ q, stale, error, warning }: { q: TopUpQuote | undefined; stale: boolean; error: unknown; warning?: string | undefined }) {
-  if (error) return <p role="alert" className="text-sm font-medium text-bad">{errorMessage(error)}</p>
-  if (!q) return <span className="skeleton h-[66px] rounded-2xl" />
-  const chain = chainLabel(q.chain)
-  return (
-    <div className={`flex flex-col gap-1 rounded-2xl bg-soft px-4 py-3 transition-opacity ${stale ? "opacity-60" : ""}`} aria-live="polite">
-      <p className="flex items-center gap-2">
-        <TokenMark symbol={q.symbol} chain={q.chain} size={22} />
-        <span>You send <b>≈ {tokenAmount(q.amountInFormatted, q.symbol, "up")} {q.symbol}</b> on {chain}</span>
-      </p>
-      <p className="text-sm text-muted">
-        Arrives in about {Math.max(1, Math.ceil(q.timeEstimateSeconds / 60))} min · {chain} network fee: {FEES[q.chain] ?? "set by your wallet"}
-      </p>
-      {warning && <p className="text-sm font-medium text-warn">{warning}</p>}
-    </div>
+export const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+
+export const copy = (text: string, what: string) =>
+  navigator.clipboard.writeText(text).then(
+    () => toast.success(`${what} copied`),
+    () => toast.error("Couldn't copy. Select and copy it.")
   )
-}
 
-/** A deposit address to copy, or to scan from a phone wallet or an exchange app. */
-export function DepositAddress({ address, memo }: { address: string; memo?: string | undefined }) {
+/**
+ * An address to copy, or to scan with a phone wallet or exchange app. The QR shows on wider screens, where the money
+ * usually comes from a phone; on a phone it's a tap away. `qr` is what the code holds, if not the address.
+ */
+export function AddressBox({ address, qr = address, memo, label, size = 152 }: {
+  address: string
+  qr?: string
+  memo?: string | undefined
+  label: string
+  size?: number
+}) {
+  const [showQr, setShowQr] = useState(false)
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-      <Qr value={address} size={136} label="QR code of the deposit address" />
-      <div className="flex min-w-0 flex-col gap-2">
-        <p className="font-mono text-sm break-all text-ink select-all">{address}</p>
-        {memo && <p className="text-sm">Memo (required): <span className="font-mono select-all">{memo}</span></p>}
-        <Button variant="light" size="sm" className="self-start" onClick={() => navigator.clipboard.writeText(address).then(() => toast.success("Address copied"))}>
-          <Copy />Copy address
-        </Button>
+    <div className="flex flex-col gap-4 rounded-[1.5rem] bg-soft p-4 sm:flex-row sm:items-center sm:gap-5">
+      <div className={`${showQr ? "flex" : "hidden"} flex-col items-center gap-2 sm:flex`}>
+        <Qr value={qr} size={size} label={label} />
+        <span className="hidden text-xs font-medium text-muted sm:block">Scan with your phone</span>
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-3">
+        <p className="font-mono text-[15px] leading-snug break-all text-ink select-all">{address}</p>
+        {memo && (
+          <p className="text-sm">
+            Memo (required): <span className="font-mono select-all">{memo}</span>
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => copy(address, "Address")}>
+            <Copy />Copy address
+          </Button>
+          {memo && (
+            <Button variant="light" size="sm" onClick={() => copy(memo, "Memo")}>
+              <Copy />Copy memo
+            </Button>
+          )}
+          <Button
+            variant="light"
+            size="sm"
+            className="sm:hidden"
+            aria-expanded={showQr}
+            onClick={() => setShowQr(!showQr)}
+          >
+            <QrCode />
+            {showQr ? "Hide QR" : "QR code"}
+          </Button>
+        </div>
       </div>
     </div>
   )
 }
 
-/**
- * A NEAR wallet can't show us its other chains, but its NEAR Intents account we can see: anything there (1Click's
- * change or a refund) is the cheapest place to start, so it's offered first.
- */
-function HeldFirst() {
-  const { token } = useSession()
-  const actions = useWalletActions()
-  const held = (useHeld(token).data ?? []).filter((h) => h.sendable)
-  const [busy, setBusy] = useState(false)
-  if (held.length === 0) return null
+/** Back a step inside a flow. */
+export const Back = ({ onClick, children = "Back" }: { onClick: () => void; children?: React.ReactNode }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className="-mb-1 inline-flex items-center gap-1.5 self-start text-sm font-semibold text-muted hover:text-ink"
+  >
+    <ArrowLeft size={16} aria-hidden="true" />
+    {children}
+  </button>
+)
+
+/** A step's title, focused when it opens so a screen reader (and the scroll) starts there. */
+export function StepTitle({ children, sub }: { children: React.ReactNode; sub?: React.ReactNode }) {
+  const ref = useRef<HTMLHeadingElement>(null)
+  useEffect(() => ref.current?.focus({ preventScroll: false }), [])
   return (
-    <div className="flex flex-col gap-2 rounded-2xl bg-gold-soft p-4 text-sm text-gold-ink">
-      <p>
-        You already have {held.map((h) => `${h.amount} ${h.symbol} on ${chainLabel(h.chain)}`).join(", ")} in your NEAR Intents account. Bring it to your
-        NEAR wallet as USDC, then deposit it with the other tab.
-      </p>
-      <Button size="sm" variant="light" className="self-start" loading={busy} disabled={busy} onClick={() => {
-        setBusy(true)
-        // One at a time: each asks the wallet to approve.
-        void held.reduce((p, h) => p.then(() => actions.sendBack(h)), Promise.resolve<unknown>(undefined)).finally(() => setBusy(false))
-      }}>
-        Send it to my NEAR wallet
-      </Button>
+    <div className="min-w-0">
+      <h3
+        ref={ref}
+        tabIndex={-1}
+        className="font-display text-[26px] leading-tight font-extrabold tracking-[-0.02em] outline-none"
+      >
+        {children}
+      </h3>
+      {sub && <p className="mt-1 text-ink-soft">{sub}</p>}
     </div>
   )
 }
 
-/** What a card still needs (at least the $1 top-up minimum), or $20. */
-const needed = (need: number | undefined) => (need ? Math.ceil(Math.max(need, 1_000_000) / 10_000) * 10_000 : undefined)
-export const topUpAmount = (need?: number) => dollars(needed(need) ?? 20_000_000)
-// One row of chips: "Exactly …" takes $50's place when a card needs a set amount.
-export const topUpPicks = (need?: number) => [
-  ...(needed(need) ? [{ label: `Exactly ${usdUp(needed(need)!)}`, micro: needed(need)! }] : []),
-  { label: "$10", micro: 10_000_000 },
-  { label: "$25", micro: 25_000_000 },
-  ...(needed(need) ? [] : [{ label: "$50", micro: 50_000_000 }])
-]
+const preview = readFamily(
+  (k: { token: string; assetId: string; micro: number; refundTo: string }) => (c) =>
+    c.topup.quote({ payload: { originAsset: k.assetId, usdc: k.micro, refundTo: k.refundTo, dry: true } }),
+  { stale: "30 seconds" }
+)
+
+/** A live price while the amount, token and refund address are chosen: a dry quote, so nothing is created. */
+const usePreview = (token: string | undefined, assetId: string | undefined, micro: number, refundTo: string) => {
+  const asked = { assetId: assetId ?? "", micro, refundTo: refundTo.trim() }
+  const [settled, setSettled] = useState(asked)
+  const key = JSON.stringify(asked)
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(JSON.parse(key)), 400)
+    return () => clearTimeout(t)
+  }, [key])
+  return useKept(
+    useAtomValue(
+      orIdle(
+        !!token && !!settled.assetId && settled.micro >= 1_000_000 && !!settled.refundTo &&
+          preview({ token, ...settled })
+      )
+    )
+  )
+}
+
+function Preview({ q, stale, error }: { q: TopUpQuote | undefined; stale: boolean; error: unknown }) {
+  if (error) return <p role="alert" className="text-sm font-medium text-bad">{errorMessage(error)}</p>
+  if (!q) return <span className="skeleton h-[66px] rounded-2xl" />
+  const chain = chainLabel(q.chain)
+  return (
+    <div
+      className={`flex flex-col gap-1 rounded-2xl bg-soft px-4 py-3 transition-opacity ${stale ? "opacity-60" : ""}`}
+      aria-live="polite"
+    >
+      <p className="flex items-center gap-2">
+        <TokenMark symbol={q.symbol} chain={q.chain} size={22} />
+        <span>
+          You send <b>≈ {tokenAmount(q.amountInFormatted, q.symbol, "up")} {q.symbol}</b> on {chain}
+        </span>
+      </p>
+      <p className="text-sm text-muted">
+        ~{Math.max(1, Math.ceil(q.timeEstimateSeconds / 60))} min · {chain} fee{" "}
+        {FEES[q.chain] ?? "set by your wallet"}, paid by you
+      </p>
+    </div>
+  )
+}
+
+/** The step a Top-Up is on, from 1Click's status: 0 the transfer, 1 converting, 3 all done. */
+const stepOf = (status: string) => status === "PROCESSING" ? 1 : status === "SUCCESS" ? 3 : 0
+
+function Steps({ at, minutes }: { at: number; minutes: number }) {
+  const steps = ["Transfer arrives", `Converted to USDC (~${minutes} min)`, "In your balance"]
+  return (
+    <ol className="flex flex-col gap-1.5" aria-label="Top-up progress">
+      {steps.map((s, i) => (
+        <li
+          key={i}
+          aria-current={i === at ? "step" : undefined}
+          className={`flex items-center gap-2 ${i === at ? "font-semibold" : i > at ? "text-muted" : ""}`}
+        >
+          {i < at
+            ? <CircleCheck size={18} className="shrink-0 text-good" aria-hidden="true" />
+            : i === at
+            ? <LoaderCircle size={18} className="shrink-0 animate-spin" aria-hidden="true" />
+            : <Circle size={18} className="shrink-0" aria-hidden="true" />}
+          {s}
+        </li>
+      ))}
+    </ol>
+  )
+}
 
 /**
- * Top up from any chain with NEAR Intents 1Click: USDC lands in the wallet, then one deposit.
- * `onDone` runs once it's in the balance, like a wallet deposit (a mode chosen before it is saved then).
+ * A Top-Up from another chain through 1Click, once Add funds has the amount and the token: an address there for
+ * refunds, a live price, then 1Click's deposit address. `onContinue` lets them go on without waiting: it lands by itself.
  */
-export function TopUp({ onDone, need }: { onDone?: (ok: boolean) => void; need?: number | undefined } = {}) {
-  const { accountId, token, refresh, send, gasFree } = useSession()
-  const qc = useQueryClient()
-  const [registered, setRegistered] = useState<boolean>()
-  const [assets, setAssets] = useState<ReadonlyArray<TopUpAsset>>()
-  const [asset, setAsset] = useState("")
-  const [amount, setAmount] = useState(() => topUpAmount(need))
-  const preview = useTopUpPreview(token, asset, toMicro(amount))
+export function TopUp({ asset, micro, onBack, onContinue }: {
+  asset: TopUpAsset
+  micro: number
+  onBack: () => void
+  onContinue?: (() => void) | undefined
+}) {
+  const { accountId, token } = useSession()
+  // The refund address they last gave on this chain, until they type another.
+  const [refundTo, setRefundTo] = useState(() => accountId ? refundAddress(accountId, asset.chain) : "")
+  const preview = usePreview(token, asset.assetId, micro, refundTo)
   const [quote, setQuote] = useState<TopUpQuote>()
-  const [status, setStatus] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
-  const fail = (e: unknown) => setError(errorMessage(e))
+  const chain = chainLabel(asset.chain)
 
-  useEffect(() => {
-    if (!accountId || !token) return
-    view<unknown>(usdcId, "storage_balance_of", { account_id: accountId }).then((b) => setRegistered(b !== null), fail)
-    api((c) => c.topup.assets(), token).then((a) => {
-      const sorted = sortAssets(a)
-      setAssets(sorted)
-      setAsset(sorted[0]?.assetId ?? "")
-    }, fail)
-  }, [accountId, token])
+  if (!token || !accountId) return null
+  if (quote) return <Quoted quote={quote} asset={asset} onBack={() => setQuote(undefined)} onContinue={onContinue} />
 
-  // Poll 1Click until the swap settles.
-  useEffect(() => {
-    if (!quote || !token || (status && DONE.has(status))) return
-    const t = setInterval(() => {
-      api((c) => c.topup.status({ query: { depositAddress: quote.depositAddress } }), token).then((s) => setStatus(s.status), () => {})
-    }, 5000)
-    return () => clearInterval(t)
-  }, [quote, token, status])
-
-  const step = async (f: () => Promise<unknown>) => {
+  const getAddress = async () => {
     setBusy(true)
     setError(undefined)
-    await f().catch(fail)
-    setBusy(false)
-  }
-
-  if (!token) return null
-  if (registered === false) {
-    return (
-      <Button variant="light" className="self-start" disabled={busy} onClick={() => step(async () => {
-        await send({ receiverId: usdcId, method: "storage_deposit", args: { account_id: accountId, registration_only: true }, deposit: STORAGE_DEPOSIT })
-        setRegistered(true)
-      })}>
-        Enable USDC on your account (once{gasFree ? ", fee on us" : ", 0.00125 NEAR"})
-      </Button>
-    )
+    try {
+      const q = await api(
+        (c) => c.topup.quote({ payload: { originAsset: asset.assetId, usdc: micro, refundTo: refundTo.trim() } }),
+        token
+      )
+      setRefundAddress(accountId, asset.chain, refundTo.trim())
+      setQuote(q)
+      // Recorded on the server now: it shows under "Money on its way" even if this closes.
+      void invalidate({ transfers: [] })
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      {!quote && (
-        <div className="flex flex-col gap-4">
-          <HeldFirst />
-          <AmountField label="USDC to receive" value={amount} onChange={setAmount} picks={topUpPicks(need)} />
-          <div className="flex flex-col gap-2">
-            <span className="text-sm font-semibold text-muted">Pay with</span>
-            {assets ? <TokenPicker assets={assets} value={asset} onChange={setAsset} /> : <span className="skeleton h-14 rounded-[1.25rem]" />}
-          </div>
-          {toMicro(amount) >= 1_000_000 && asset && <TopUpPreview q={preview.data} stale={preview.isPlaceholderData || preview.isFetching} error={preview.error} />}
-          <Button size="lg" disabled={busy || !asset || !(toMicro(amount) >= 1_000_000)} onClick={() => step(async () => {
-            setQuote(await api((c) => c.topup.quote({ payload: { originAsset: asset, usdc: toMicro(amount) } }), token))
-            setStatus("PENDING_DEPOSIT")
-            // Recorded on the server now: it shows under "Money on its way" even if this page closes.
-            void qc.invalidateQueries({ queryKey: ["transfers"] })
-          })}>
-            Get deposit address
-          </Button>
-        </div>
+    <div className="flex flex-col gap-5">
+      <Back onClick={onBack} />
+      <div className="flex items-center gap-4">
+        <TokenMark symbol={asset.symbol} chain={asset.chain} size={44} />
+        <StepTitle
+          sub={
+            <>
+              on {chain}, for <b>{usd(micro)}</b> USDC
+            </>
+          }
+        >
+          Pay with {asset.symbol}
+        </StepTitle>
+      </div>
+      {cluster !== "mainnet" && (
+        <p role="note" className="rounded-2xl bg-warn-soft p-3 text-sm text-warn">
+          {cluster}: prices only, deposit addresses on mainnet.
+        </p>
       )}
-
-      {quote && (
-        <div className="flex flex-col gap-2 rounded-[1.5rem] bg-soft p-5 text-sm">
-          <p>
-            Send <b>{tokenAmount(quote.amountInFormatted, quote.symbol, "up")} {quote.symbol}</b> on <b>{chainLabel(quote.chain)}</b> to this address. A little
-            more is fine: 1Click sends the extra back.
-          </p>
-          <DepositAddress address={quote.depositAddress} memo={quote.depositMemo} />
-          <p className="text-muted">
-            {usd(quote.usdcOut)} arrives in your NEAR wallet about {Math.ceil(quote.timeEstimateSeconds / 60)} min after your transfer
-            confirms. Send before {new Date(quote.deadline).toLocaleTimeString()}. If anything goes wrong, 1Click refunds it to your
-            NEAR Intents account, and the Wallet page sends it on to your wallet.
-          </p>
-          <p>Status: <b>{status?.replaceAll("_", " ").toLowerCase()}</b></p>
-          {status === "SUCCESS" && (
-            <Button className="self-start" disabled={busy} onClick={() => step(async () => {
-              // The swap can deliver less than quoted: deposit what actually arrived, never more than the quote.
-              const arrived = Number(await view<string>(usdcId, "ft_balance_of", { account_id: accountId }))
-              const micro = Math.min(arrived, quote.usdcOut)
-              if (!(micro > 0)) throw new Error("No USDC has arrived in your NEAR wallet yet. Try again in a minute.")
-              await send(depositCall(micro)).finally(() => refresh().catch(() => {}))
-              setQuote(undefined)
-              setStatus(undefined)
-              toast.success(`${usd(micro)} added to your balance`)
-              onDone?.(true)
-            })}>
-              Deposit {usd(quote.usdcOut)} into Luckout
-            </Button>
-          )}
-          {(status === "REFUNDED" || status === "FAILED") && (
-            <Button variant="light" className="self-start" onClick={() => (setQuote(undefined), setStatus(undefined))}>Start over</Button>
-          )}
-        </div>
+      <div className="flex flex-col gap-2">
+        <label htmlFor="refund-to" className="font-semibold">Your address on {chain}, for refunds</label>
+        <input
+          id="refund-to"
+          className="field font-mono text-sm"
+          value={refundTo}
+          onChange={(e) => setRefundTo(e.target.value)}
+          placeholder={PLACEHOLDERS[asset.chain] ?? "Your address"}
+          spellCheck={false}
+          autoComplete="off"
+          autoCapitalize="off"
+        />
+        <p className="text-sm text-muted">
+          If the swap fails, money returns here, not to the sender. Use an address you control.
+        </p>
+      </div>
+      {refundTo.trim() && (
+        <Preview q={dataOf(preview.result)} stale={preview.result.waiting} error={failure(preview.result)} />
       )}
+      <Button size="lg" loading={busy} disabled={busy || !refundTo.trim()} onClick={getAddress}>
+        Get deposit address
+      </Button>
       {error && <p role="alert" className="text-sm font-medium text-bad">{error}</p>}
+    </div>
+  )
+}
+
+/** The quote to pay: how much, where, until when, and where refunds go; then where it is. */
+function Quoted(
+  { quote, asset, onBack, onContinue }: {
+    quote: TopUpQuote
+    asset: TopUpAsset
+    onBack: () => void
+    onContinue?: (() => void) | undefined
+  }
+) {
+  const { token } = useSession()
+  const [status, setStatus] = useState("PENDING_DEPOSIT")
+  const done = FINAL.has(status)
+
+  // 1Click's status until it settles. The Wallet page keeps following it after this closes.
+  useEffect(() => {
+    if (done) return
+    const t = setInterval(() => {
+      api((c) => c.topup.status({ query: { depositAddress: quote.depositAddress } }), token).then(
+        (s) => setStatus(s.status),
+        () => {}
+      )
+    }, 5000)
+    return () => clearInterval(t)
+  }, [quote.depositAddress, token, done])
+
+  const chain = chainLabel(quote.chain)
+  const send = tokenAmount(quote.amountInFormatted, quote.symbol, "up")
+  const min = minimumOf(quote, asset.decimals)
+  const by = time(quote.deadline)
+  return (
+    <div className="flex flex-col gap-5">
+      <Back onClick={onBack} />
+      <div className="flex items-center gap-4">
+        <TokenMark symbol={quote.symbol} chain={quote.chain} size={44} />
+        <StepTitle
+          sub={
+            <>
+              on <b>{chain}</b> before <b>{by}</b>, for about <b>{usd(quote.usdcOut)}</b>
+            </>
+          }
+        >
+          Send {send} {quote.symbol}
+        </StepTitle>
+      </div>
+      <AddressBox
+        address={quote.depositAddress}
+        memo={quote.depositMemo}
+        label={`QR code of 1Click's deposit address on ${chain}`}
+      />
+      <Button variant="light" size="sm" className="-mt-2 self-start" onClick={() => copy(send, "Amount")}>
+        <Copy />Copy amount
+      </Button>
+      <div className="rounded-[1.5rem] border border-line p-4">
+        {status === "REFUNDED" || status === "FAILED"
+          ? <p className="font-medium text-warn">Didn't go through: refunded to your {chain} address.</p>
+          : status === "INCOMPLETE_DEPOSIT"
+          ? <p className="font-medium text-warn">Only part arrived. Send the rest before {by}, or it's refunded.</p>
+          : <Steps at={stepOf(status)} minutes={Math.max(1, Math.ceil(quote.timeEstimateSeconds / 60))} />}
+      </div>
+      <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-ink-soft">
+        <li>Only {quote.symbol} on {chain}. More is fine: all of it is swapped.</li>
+        {min && <li>At least {tokenAmount(min, quote.symbol, "up")} {quote.symbol} by {by}, or it's refunded.</li>}
+        <li>
+          Refunds go to <span className="font-mono break-all">{quote.refundTo}</span>
+        </li>
+      </ul>
+      {done
+        ? <Button size="lg" onClick={onBack}>Top up again</Button>
+        : onContinue && <Button variant="soft" size="lg" onClick={onContinue}>I've sent it</Button>}
     </div>
   )
 }

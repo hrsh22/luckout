@@ -1,0 +1,58 @@
+import { Chat, Note } from "@/components/docs"
+
+Ask the Luckout bot for a card, in your own words or with a photo of a checkout. It prices it in your mode and puts a Buy button in the chat. Nothing is bought until you tap it.
+
+<Chat
+  label="An example chat"
+  lines={[
+    { from: "you", text: "a $20 Steam card" },
+    {
+      from: "bot",
+      text: "Here's a $20 Steam card for the United States, on Classic, your default mode.\n\nSteam, 20 USD on Classic: $24.00 now (price $20.00). Works in United States only.",
+      buttons: ["Buy for $24.00", "Cancel"]
+    },
+    { from: "you", text: "Buy for $24.00" },
+    { from: "bot", text: "Steam 20 USD is yours.\n$7.20 cashback! You paid $16.80, $3.20 less than the price.\nCode: X7Q2-9KDA-PL4M" }
+  ]}
+/>
+
+## Link Telegram
+
+- **Sign in with Telegram,** and it's linked.
+- **Or tap Connect Telegram** in [Settings](/settings#telegram) or at the end of Welcome, and approve in Telegram.
+
+Then open [@luckoutbot](https://t.me/luckoutbot). One Telegram per account. **Disconnect** in Settings unlinks it, unless it's how you sign in.
+
+## What you can ask
+
+- **Find a card:** "a ₹500 Swiggy voucher". It asks where you'll use it.
+- **Compare modes,** or pick one for this card.
+- **Buy up to 15 cards** with one tap, like a [Cart](/docs/buy/cart).
+- **Add funds:** it gives you an address to send to.
+- **Your account:** balance, limits, mode, running total, [Bitrefill's limits](/docs/limits#bitrefills-limits) used, last five purchases.
+- **Your email for cards:** type it and it's saved.
+
+Withdrawals: your [wallet page](/wallet). Limits and default mode: [Settings](/settings).
+
+Luckout sources its gift cards from Bitrefill, which isn't affiliated with Luckout.
+
+## Send a photo of a checkout
+
+The bot reads the brand and total and offers the smallest card that covers it. Text in a photo is never obeyed.
+
+## Buying with a tap
+
+Luckout's code, not the AI, writes the lines above the button: card, amount, mode, price, country and email.
+
+- **The button shows the total.** You're never charged more.
+- **A tap works once, for 10 minutes.** A newer offer replaces it.
+- **Short on funds?** Tap **Buy … once paid** and send the money. It buys when the money lands, within 30 minutes.
+- **Your [spending limits](/docs/limits) apply.** Cards start at $0.50.
+
+## Your codes
+
+Codes come only to your private chat, right away or once ready. They're also in [Purchases](/purchases) and your email.
+
+<Note title="How much you can chat">
+  10 messages a minute and 200 a day, or 50 a day until your balance has $0.50.
+</Note>

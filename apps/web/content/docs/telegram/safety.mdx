@@ -1,0 +1,41 @@
+import { Note, Tile, Tiles } from "@/components/docs"
+
+The bot prepares purchases. It can't spend your money on its own.
+
+<Tiles>
+  <Tile title="Your tap" href="#it-cant-buy-without-your-tap" tint="lilac">Nothing is bought until you tap Buy.</Tile>
+  <Tile title="Your limits" href="#it-cant-pass-your-limits" tint="sky">Luckout's program caps every purchase.</Tile>
+  <Tile title="A checked enclave" href="#its-ai-runs-in-a-verified-enclave" tint="gold">Every reply is signed in hardware checked hourly.</Tile>
+</Tiles>
+
+## It can't buy without your tap
+
+- **The AI only searches, prices and prepares.** None of its tools move money.
+- **Only your tap counts:** from your linked Telegram, once, within 10 minutes.
+- **What you see is what's bought.** Luckout's code writes the lines above the button, and you're never charged more than it shows.
+- **Your email for cards** is saved only from a message you typed, not a forward or a photo. Changing it needs a tap.
+
+## It can't pass your limits
+
+Your [spending limits](/docs/limits) live in Luckout's program on Solana, which checks them on every purchase. Only your wallet can change them. Luckout's server can buy within them, but can't withdraw your balance or change your settings.
+
+## Its AI runs in a verified enclave
+
+The bot's AI runs on NEAR AI Cloud, in a secure enclave: hardware that proves what it runs and signs what it says.
+
+- **Every hour,** Luckout checks NVIDIA's GPU attestation, Intel's TDX report and the enclave's signing key, with a fresh challenge.
+- **Every reply** must carry that key's signature, or it isn't sent.
+- **No passing check for 2 hours:** the bot goes offline.
+
+[Is it fair?](/fair) shows the latest check.
+
+## What it keeps
+
+- **Chats stay in memory,** dropped after an hour of quiet or a restart. Never in a database.
+- **Codes never pass through the AI.** Luckout's code sends them.
+- **Saved:** only the email you typed for your cards.
+- **Private chats only.** It ignores groups and channels.
+
+<Note title="Keep your keys to yourself">
+  Luckout never asks for your wallet's private key or recovery phrase. Anyone who does isn't Luckout.
+</Note>

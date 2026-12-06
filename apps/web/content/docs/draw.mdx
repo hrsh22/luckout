@@ -1,0 +1,55 @@
+import { ExampleDraw, Flow, Note } from "@/components/docs"
+import { RollTable } from "@/components/docs-art"
+
+The Draw sets a lucky card's cashback. Luckout's program on Solana runs it right after delivery, and anyone can check it. Normal purchases have no Draw.
+
+## When it runs
+
+<Flow
+  label="From delivery to cashback"
+  nodes={[
+    { title: "Your card is delivered", body: "Luckout confirms it on Solana and asks for randomness in the same step." },
+    { title: "Randomness, a second later", body: "MagicBlock answers with a proof Solana checks." },
+    { title: "Cashback lands", body: "In your balance.", tint: "gold" }
+  ]}
+/>
+
+- **Code and result usually come together.** Over 10 seconds, the code comes first and the purchase says **Draw pending**. The bot messages you the result.
+- **A Cart's lucky cards** draw together, each with its own result.
+- **An undelivered card** has no Draw and is refunded in full.
+
+## Where the randomness comes from
+
+[MagicBlock](https://www.magicblock.xyz)'s verifiable random function (VRF) on Solana:
+
+1. **Request.** Confirming delivery asks MagicBlock for a value, seeded from your Checkout. MagicBlock mixes in the slot, its hash and the time, so nobody knows the input in advance.
+2. **Answer.** MagicBlock's oracle sends the output with a proof. MagicBlock's program checks it, so only the one right output passes.
+3. **Your card's value.** The output's SHA-256, hashed again with your card's place in its Checkout.
+4. **Roll.** Its first 8 bytes as a number, modulo 10,000.
+5. **Row.** Each row owns as many rolls as its chance: a 2% row owns 200.
+
+<RollTable name="Classic" />
+
+On Classic, a roll of 1,234 gives 30% back, and 5,000 gives none. The tables [can't change](/docs/fairness#the-tables-cant-change).
+
+## Why nobody can retry it
+
+- **The result doesn't exist at delivery,** and a delivered card can't be cancelled.
+- **The answer is stored, not chosen,** and only once MagicBlock's program has checked it.
+- **It runs once.** Anyone can finish a Draw, only once.
+- **A request is replaced only if it can never be answered:** two minutes on, once MagicBlock's queue drops it.
+- **Each Draw is capped.** MagicBlock can't pick a value but could hold one back. The [Cashback Cap](/docs/modes#big-cards) keeps that worth little.
+
+## Draw Proofs
+
+Tap **Check this Draw** on a lucky purchase. <ExampleDraw>See an example</ExampleDraw>.
+
+Under **Check it yourself**, your browser recomputes from what the program recorded on Solana: the seed and account, MagicBlock's answer, then the value, roll, row and cashback. All agree: **Recomputed in your browser: everything matches.** Each transaction opens on Solana Explorer, and the code is [on GitHub](https://github.com/hrsh22/luckout).
+
+## Share a result
+
+Tap **Copy share link** on a purchase with cashback. Anyone can open its Draw Proof. It never shows your code.
+
+<Note title="If a Draw is slow">
+  Your code is already yours. If MagicBlock never answers, Luckout asks again after about two minutes, free. The Draw still runs once.
+</Note>

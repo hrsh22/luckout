@@ -5,6 +5,9 @@ node_modules/
 .next/
 .data/
 target/
+# Wrangler's local state and secrets for `wrangler dev` (apps/verifier)
+.wrangler/
+.dev.vars*
 *.tsbuildinfo
 .DS_Store
 next-env.d.ts

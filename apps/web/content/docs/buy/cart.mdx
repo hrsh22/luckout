@@ -1,0 +1,36 @@
+import { Note, Step, Steps } from "@/components/docs"
+import { CartSplit } from "@/components/docs-art"
+
+Buy up to 15 cards with one payment. Each card is still its own purchase, with its own code, Draw and refund.
+
+<CartSplit />
+
+## Fill it
+
+<Steps>
+  <Step title="Add cards" tint="sky">On a card's page, choose the amount, mode and how many, then tap **Add to cart**.</Step>
+  <Step title="Check it">On the [cart page](/cart), change how many or the mode, or remove a card. It shows the total and the lucky extra.</Step>
+  <Step title="Pay once" tint="gold">Tap **Checkout**, then **Pay**. Your cards follow on one page.</Step>
+</Steps>
+
+Fifteen counts every copy. The Cart lives in your browser, so signing out clears it.
+
+## How a Cart is bought
+
+- **All or nothing at the start.** It's accepted whole, or nothing is charged.
+- **Then card by card.** A slow card doesn't hold up the others. One that can't be delivered is refunded in full.
+- **Each lucky card has its own Draw** and its own [Draw Proof](/docs/draw#draw-proofs).
+- **Prices stay fresh.** If one rises before you pay, you confirm again. You're never charged more than the button showed.
+
+<Note title="Lucky cards in a big Cart">
+  Cards share the Cashback Reserve. In a big Cart, a later lucky card may play only part of its price, or be bought at its price. The Cart says so before you pay.
+</Note>
+
+## If you can't check out
+
+- **Balance short:** add the difference shown on the button.
+- **Over a limit:** the per-purchase limit applies to each card, the daily limit to the whole Cart. See [Limits](/docs/limits).
+- **15 cards still in progress:** wait for them to finish.
+- **Bitrefill's limit for your email:** see [Bitrefill's limits](/docs/limits#bitrefills-limits).
+
+Luckout sources its gift cards from Bitrefill, which isn't affiliated with Luckout.

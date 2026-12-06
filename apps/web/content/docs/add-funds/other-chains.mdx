@@ -1,0 +1,44 @@
+import { Flow, Step, Steps } from "@/components/docs"
+
+Send a token from another chain, or straight from an exchange. 1Click converts it to USDC on Solana and delivers it to your Deposit Address, and it moves into your balance by itself.
+
+<Flow
+  label="A Top-Up from another chain"
+  nodes={[
+    { title: "You send a token", body: "From a wallet or an exchange." },
+    { title: "1Click converts it", body: "Into USDC, usually in a few minutes." },
+    { title: "It lands in your balance", body: "Ready for your next card.", tint: "gold" }
+  ]}
+/>
+
+## What you can send
+
+- **Tokens:** USDC, USDT, ETH, BTC, SOL and wNEAR, where 1Click takes them.
+- **Chains:** Ethereum, Arbitrum, Base, Polygon, BNB Chain, Bitcoin, Tron, NEAR, and SOL on Solana.
+- **Amount:** 1 to 2,000 USDC a Top-Up.
+
+USDC and USDT on Solana go straight to your [Deposit Address](/docs/add-funds) instead.
+
+## Top up
+
+<Steps>
+  <Step title="Pick it" tint="sky">Tap **Add funds**, choose the USDC to receive and what you pay with, then **Continue**. It works once you've set up deposits.</Step>
+  <Step title="Fill it in">Your address on that chain, for refunds. The price shows as you type.</Step>
+  <Step title="Send it" tint="gold">Tap **Get deposit address**, then send the amount shown within 30 minutes. If a memo shows, include it.</Step>
+</Steps>
+
+- **More is fine:** all of it is converted. Add a little for exchange fees.
+- **Refunds go to your refund address, not the sender.** Use an address you control.
+- **Fees:** no Luckout fee. The rate includes 1Click's spread, and your wallet pays the sending chain's network fee.
+
+## While it's on its way
+
+It shows under **Money on its way** on your [wallet page](/wallet): your transfer, the conversion, then your balance. No need to keep the page open.
+
+- **Sent it, but it isn't showing?** Paste the transaction hash into the box under the Top-Up.
+- **Sent too little?** The page says what's missing. Send the rest to the same address before the time shown, or what arrived goes back.
+- **Slow?** It's safe: 1Click either delivers it or sends it back.
+
+## If it doesn't go through
+
+1Click sends it back to your refund address, and the page says so. See [Refunds and Reclaim](/docs/refunds).
