@@ -224,8 +224,11 @@ function AccountMenu({ id }: { id: string }) {
                 onClick={() => navigator.clipboard.writeText(id).then(() => toast.success("Account address copied"))}
               >
                 {/* The account's own address, not the wallet they may sign in with. */}
-                <Copy size={18} className="text-muted" />Copy account address
-                <span className="ml-auto text-sm font-normal text-muted tabular-nums">{shortAccount(id)}</span>
+                <Copy size={18} className="shrink-0 text-muted" />
+                <span className="flex flex-col py-1.5 leading-tight">
+                  Copy account address
+                  <span className="text-sm font-normal text-muted tabular-nums">{shortAccount(id)}</span>
+                </span>
               </Menu.Item>
               <Menu.Item className={item} onClick={() => router.push("/settings")}>
                 <Settings size={18} className="text-muted" />Settings
