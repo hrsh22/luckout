@@ -14,8 +14,8 @@ const NUDGE_AT = 50_000_000
 
 /**
  * The two-step check: a passkey or an authenticator code before the customer's wallet signs anything (Privy's wallet
- * MFA), so someone who gets into their email can't spend their Balance. Privy resets it only on Enterprise plans, so
- * losing every method locks the wallet for good: two are asked for.
+ * MFA), so someone who signs in as them (by email, Google, Telegram or their wallet) still can't spend their Balance.
+ * Privy resets it only on Enterprise plans, so losing every method locks the wallet for good: two are asked for.
  */
 export function TwoStep() {
   const { user } = usePrivy()
@@ -26,7 +26,8 @@ export function TwoStep() {
       <div>
         <h2 className="font-display text-3xl font-extrabold">Two-step check</h2>
         <p className="mt-1 max-w-[60ch] text-ink-soft">
-          A passkey or authenticator code before your wallet signs, so someone in your email can't spend your Balance.
+          A passkey or authenticator code before your wallet signs, so someone who signs in as you still can't spend
+          your Balance.
         </p>
       </div>
       <div className="card flex flex-col items-start gap-4 p-6">
