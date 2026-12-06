@@ -9,6 +9,8 @@ import { api, errorMessage, UNAUTHORIZED } from "./api"
 import { claimCart, releaseCart } from "./cart"
 import { nameOf, onPrivy, privyWallet, type Saved, stillMaking } from "./session-rules.ts"
 import { markSignedIn, STORAGE } from "./session-hint.ts"
+import { setSignedInWith } from "./onboarding.ts"
+import { isWayIn, wayNote } from "./sign-ins.ts"
 import { rememberReturn } from "./sign-in-return.ts"
 
 /** The customer's Customer account in the program (amounts are micro-USDC strings). */
@@ -203,8 +205,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [createWallet, clear, show, toServer])
 
   const { login } = useLogin({
-    // After Privy's window (with the wallet made), and on page load for someone already signed in to Privy.
-    onComplete: ({ user }) => void connect(privyWallet(user)),
+    // After Privy's window (with the wallet made), and on page load for someone already signed in to Privy. A fresh
+    // sign-in notes which way it used, for the account menu (linking another way later marks that one used too).
+    onComplete: ({ user, loginAccount, wasAlreadyAuthenticated }) => {
+      if (!wasAlreadyAuthenticated && loginAccount && isWayIn(loginAccount)) {
+        setSignedInWith(user.id, wayNote(loginAccount))
+      }
+      void connect(privyWallet(user))
+    },
     onError: (code) => {
       setSettled(true)
       // Only a sign-in someone tapped gets an answer; Privy's quiet page-load check stays quiet.

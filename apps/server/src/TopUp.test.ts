@@ -3,7 +3,7 @@ import { ConfigProvider, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql"
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { Alerts } from "./Alerts.ts"
+import { Alerts, plain } from "./Alerts.ts"
 import { DbMemory } from "./Db.ts"
 import { Deposits } from "./Deposits.ts"
 import { echoProblem, OneClick, type QuoteRequest, type SwapDetails } from "./OneClick.ts"
@@ -99,7 +99,7 @@ const world = (o: {
   const alerts = Layer.succeed(
     Alerts,
     Alerts.of({
-      admin: (text) => Effect.sync(() => void told.push(`admin: ${text}`)),
+      admin: (a) => Effect.sync(() => void told.push(`admin: ${plain(a)}`)),
       customer: (account, text) => Effect.sync(() => (told.push(`${account}: ${text}`), (o.deliver ?? (() => true))()))
     })
   )
@@ -609,7 +609,12 @@ test("a Top-Up the app paid stays in sight past its deadline until 1Click settle
     w.told[0]!.startsWith(`${ME}: 1Click hasn't confirmed your $1.00 Top-Up transfer (1.01 USDC on Base) yet.`),
     w.told[0]
   )
-  assert.match(w.told[1]!, new RegExp(`^admin: 1Click hasn't seen a paid Top-Up: deposit dq-1, tx ${tx} on Base`))
+  assert.match(
+    w.told[1]!,
+    new RegExp(
+      `^admin: 1Click hasn't seen a Top-Up: A customer paid 1\\.01 USDC on Base for a Top-Up, and 1Click hasn't seen it\\. .*\\(Deposit address: dq-1; Transaction: ${tx}; `
+    )
+  )
 })
 
 test("a notice Telegram didn't take is sent again on a later pass, even once the Top-Up is settled, and only until it's taken", async () => {
@@ -640,7 +645,7 @@ test("paid Top-Ups 1Click hasn't seen reach the admin one by one only up to a ha
     })
   )
   const admin = w.told.filter((x) => x.startsWith("admin: "))
-  const oneByOne = admin.filter((x) => x.includes("1Click hasn't seen a paid Top-Up: deposit named-"))
+  const oneByOne = admin.filter((x) => x.includes("Deposit address: named-"))
   const summary = admin.filter((x) => x.includes("More than 5 paid Top-Ups in the last two hours are unseen by 1Click"))
   assert.ok(oneByOne.length <= 5, `${oneByOne.length} one by one`)
   assert.ok(

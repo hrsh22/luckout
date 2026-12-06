@@ -1,8 +1,8 @@
 import { ConfigProvider, Effect, Layer, Logger } from "effect"
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { Alerts } from "./Alerts.ts"
-import { ChatRecord } from "./ChatRecord.ts"
+import { type Alert, Alerts, placeOf } from "./Alerts.ts"
+import { ChatRecord, describeOutgoing } from "./ChatRecord.ts"
 import { DbMemory } from "./Db.ts"
 import { SqlClient } from "effect/sql"
 
@@ -36,7 +36,9 @@ test("an alert Telegram didn't take is sent again next time; a delivered one isn
     await Effect.runPromise(
       Effect.gen(function*() {
         const alerts = yield* Alerts
-        for (let i = 0; i < 4; i++) yield* alerts.admin("the treasury is empty")
+        for (let i = 0; i < 4; i++) {
+          yield* alerts.admin({ kind: "urgent", title: "The treasury is empty", text: "Nothing is left in it." })
+        }
       }).pipe(Effect.provide(layer))
     )
   } finally {
@@ -121,4 +123,134 @@ test("a customer notice is worth sending again only when Telegram didn't answer,
   } finally {
     globalThis.fetch = realFetch
   }
+})
+
+/** Sends `alerts` through the real Alerts on `env`, Telegram faked at fetch with `answers`; returns what was posted. */
+const sendAll = async (
+  env: Record<string, string>,
+  alerts: ReadonlyArray<Alert>,
+  answers: Array<number> = []
+): Promise<
+  Array<
+    {
+      text: string
+      parse_mode?: string
+      reply_markup?: { inline_keyboard: Array<Array<{ text: string; url: string }>> }
+    }
+  >
+> => {
+  const bodies: Array<any> = []
+  const realFetch = globalThis.fetch
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)))
+    return new Response("{}", { status: answers.shift() ?? 200 })
+  }) as typeof fetch
+  try {
+    await Effect.runPromise(
+      Effect.gen(function*() {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`INSERT INTO telegram_links (telegram_user_id, account_id, chat_id, telegram_name)
+                   VALUES (7, 'BoWQDLbNBErXnYmXNNvi6kk2Bb1Tdqg4zPmKTB64Wxg9', 7, 'hrsh22')`
+        const a = yield* Alerts
+        for (const alert of alerts) yield* a.admin(alert)
+      }).pipe(Effect.provide(Alerts.layer.pipe(
+        Layer.provideMerge(ChatRecord.layer),
+        Layer.provideMerge(DbMemory),
+        Layer.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { TELEGRAM_BOT_TOKEN: TOKEN, ALERT_TELEGRAM_CHAT_ID: "42", ...env } })
+          )
+        ),
+        Layer.provideMerge(Logger.layer([]))
+      )))
+    )
+  } finally {
+    globalThis.fetch = realFetch
+  }
+  return bodies
+}
+
+test("an alert reads in plain words: its mark and title, the admin by name, ids folded away, buttons to open", async () => {
+  const sent = await sendAll({ WEB_ORIGIN: "https://staging.luckout.wtf", SOLANA_CLUSTER: "mainnet" }, [
+    {
+      kind: "change",
+      title: "Alert line changed",
+      by: "BoWQDLbNBErXnYmXNNvi6kk2Bb1Tdqg4zPmKTB64Wxg9",
+      text: "set the fee payer's low-balance alert to 0.025 SOL.",
+      links: [{ label: "Admin", page: "/admin" }]
+    },
+    {
+      kind: "change",
+      title: "Sales stopped",
+      by: "8gaYAuX1fF3o5nnF3bLqvC6JXg2V9tGdWcpPq7qQm2Zt",
+      text: "stopped sales."
+    },
+    {
+      kind: "urgent",
+      title: "Paying <Bitrefill> failed",
+      text: "It said: a < b & c.",
+      todo: "Top up the Pay Wallet.",
+      details: [["Checkout", "9f1c2d3e-0000-4000-8000-000000000001"], ["Error", "HTTP 500"]],
+      links: [{ label: "Our payment", tx: "5KxTx" }, { label: "Purchase", page: "/admin/purchases?q=9f1c" }]
+    }
+  ])
+  assert.deepEqual(sent[0], {
+    chat_id: "42",
+    text:
+      "🧪 <i>Staging</i>\n⚙️ <b>Alert line changed</b>\n\n<b>@hrsh22</b> set the fee payer's low-balance alert to 0.025 SOL.",
+    reply_markup: { inline_keyboard: [[{ text: "Admin", url: "https://staging.luckout.wtf/admin" }]] },
+    parse_mode: "HTML",
+    link_preview_options: { is_disabled: true }
+  })
+  assert.match(sent[1]!.text, /<b>8gaY…m2Zt<\/b> stopped sales\./, "an admin with no Telegram link: a short address")
+  assert.equal(
+    sent[2]!.text,
+    "🧪 <i>Staging</i>\n🔴 <b>Paying &lt;Bitrefill&gt; failed</b>\n\nIt said: a &lt; b &amp; c.\n\n<b>What to do:</b> Top up the Pay Wallet.\n\n" +
+      "<blockquote expandable>Checkout: <code>9f1c2d3e-0000-4000-8000-000000000001</code>\nError: HTTP 500</blockquote>"
+  )
+  assert.deepEqual(sent[2]!.reply_markup!.inline_keyboard, [[
+    { text: "Our payment", url: "https://solscan.io/tx/5KxTx" },
+    { text: "Purchase", url: "https://staging.luckout.wtf/admin/purchases?q=9f1c" }
+  ]])
+  // The admin panel's Chats tab shows the alert as it reads, not its HTML.
+  assert.equal(
+    describeOutgoing("sendMessage", sent[2] as never).text?.split("\n")[1],
+    "🔴 Paying <Bitrefill> failed"
+  )
+})
+
+test("production's alerts carry no tag; others say where they're from, with no links Telegram can't open", async () => {
+  assert.equal(placeOf("https://www.luckout.wtf", "mainnet"), undefined)
+  assert.equal(placeOf("https://luckout.wtf", "mainnet"), undefined)
+  assert.equal(placeOf("https://staging.luckout.wtf", "mainnet"), "Staging")
+  assert.equal(placeOf("https://staging.luckout.wtf", "devnet"), "Staging, devnet")
+  const [local] = await sendAll({ WEB_ORIGIN: "http://localhost:3000", SOLANA_CLUSTER: "localnet" }, [{
+    kind: "warning",
+    title: "Purchases are slow",
+    text: "1 purchase isn't finished after 15 minutes.",
+    links: [{ label: "Purchases", page: "/admin/purchases" }, { label: "Transaction", tx: "5KxTx" }]
+  }])
+  assert.match(local!.text, /^🧪 <i>localhost:3000, localnet<\/i>\n🟠 <b>Purchases are slow<\/b>/)
+  assert.equal(local!.reply_markup, undefined, "no explorer on localnet, and Telegram won't link to localhost")
+})
+
+test("an alert Telegram won't take as HTML is sent again as plain text, so it still arrives", async () => {
+  const sent = await sendAll(
+    { WEB_ORIGIN: "https://www.luckout.wtf", SOLANA_CLUSTER: "mainnet" },
+    [{
+      kind: "urgent",
+      title: "The Telegram bot stopped",
+      text: "It answers no one until the server restarts.",
+      todo: "Restart the server.",
+      details: [["Error", "409 Conflict"]]
+    }],
+    [400, 200]
+  )
+  assert.equal(sent.length, 2)
+  assert.equal(sent[0]!.parse_mode, "HTML")
+  assert.equal(sent[1]!.parse_mode, undefined)
+  assert.equal(
+    sent[1]!.text,
+    "🔴 The Telegram bot stopped: It answers no one until the server restarts. What to do: Restart the server. (Error: 409 Conflict)"
+  )
 })

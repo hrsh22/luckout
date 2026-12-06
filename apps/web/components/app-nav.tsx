@@ -9,12 +9,14 @@ import { cartCount, openCart, useCart } from "@/lib/cart"
 import { CartDrawer } from "@/components/cart-drawer"
 import { AnimatePresence, motion } from "motion/react"
 import { Sheet } from "@/components/ui/sheet"
+import { useSignInWays, WayIcon, wayWho } from "@/components/sign-in-ways"
 import { api, errorMessage } from "@/lib/api"
 import { cluster } from "@/lib/chain"
 import { useSession } from "@/lib/session"
 import { Menu } from "@base-ui/react/menu"
 import { ACTIVE_PHASES, arriving, dataOf, useIsAdmin, useTransfers } from "@/lib/queries"
 import { usd } from "@/lib/format"
+import { wayName } from "@/lib/sign-ins"
 import type { Transfer, TransferPhase } from "@luckout/api"
 import { useExportWallet } from "@privy-io/react-auth/solana"
 import {
@@ -175,6 +177,7 @@ export function SignInButton({ size = "md", label = "Sign in", onDone, inline = 
 /** What's about the account itself. Shop, Purchases and Wallet are the nav's, on every screen size. */
 function AccountMenu({ id }: { id: string }) {
   const { signOut, token } = useSession()
+  const { current } = useSignInWays()
   const { exportWallet } = useExportWallet()
   const isAdmin = useIsAdmin(token)
   const router = useRouter()
@@ -195,11 +198,24 @@ function AccountMenu({ id }: { id: string }) {
         <Menu.Portal>
           <Menu.Positioner sideOffset={10} align="end" className="z-40">
             <Menu.Popup className="w-72 origin-[var(--transform-origin)] rounded-[1.75rem] bg-white p-2 shadow-pop outline-none transition-[scale,opacity] duration-150 data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0">
+              {/* Who they are as they'd know it, and how they got in, so nobody has to remember (Settings has every way). */}
               <div className="flex items-center gap-3 px-3 pt-2 pb-3">
-                <Avatar id={id} size={40} />
+                <span className="relative shrink-0">
+                  <Avatar id={id} size={40} />
+                  {current && (
+                    <span className="absolute -right-1 -bottom-1 rounded-full bg-white p-0.5">
+                      <WayIcon type={current.type} size="size-5" />
+                    </span>
+                  )}
+                </span>
                 <div className="min-w-0">
-                  <p className="truncate font-semibold" title={id}>{shortAccount(id)}</p>
-                  <p className="text-sm text-muted">Solana {cluster}</p>
+                  <p className="truncate font-semibold" title={current ? wayName(current).who : id}>
+                    {current ? wayWho(current) || shortAccount(id) : shortAccount(id)}
+                  </p>
+                  <p className="truncate text-sm text-muted">
+                    {current ? `Signed in with ${wayName(current).kind}` : `Solana ${cluster}`}
+                    {current && cluster !== "mainnet" && ` · ${cluster}`}
+                  </p>
                 </div>
               </div>
               <Menu.Item
@@ -207,6 +223,7 @@ function AccountMenu({ id }: { id: string }) {
                 onClick={() => navigator.clipboard.writeText(id).then(() => toast.success("Address copied"))}
               >
                 <Copy size={18} className="text-muted" />Copy address
+                <span className="ml-auto text-sm font-normal text-muted tabular-nums">{shortAccount(id)}</span>
               </Menu.Item>
               <Menu.Item className={item} onClick={() => router.push("/settings")}>
                 <Settings size={18} className="text-muted" />Settings

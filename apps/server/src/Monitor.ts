@@ -2,7 +2,7 @@ import { REFUND_DUE_DAYS } from "@luckout/api"
 import { Effect, Layer, Option, Schedule, Schema } from "effect"
 import { SqlClient } from "effect/sql"
 import { PublicKey } from "@solana/web3.js"
-import { Alerts } from "./Alerts.ts"
+import { type Alert, Alerts, purchasePage } from "./Alerts.ts"
 import { Bitrefill, refundWord } from "./Bitrefill.ts"
 import { type Ran, Solana } from "./Solana.ts"
 import { OPEN_STEPS, usd } from "./Purchases.ts"
@@ -218,19 +218,41 @@ export const refundWatch = Effect.gen(function*() {
         refund_short = ${short > 0n ? Number(short) : null}
       WHERE id = ${c.id} AND claimed_tx IS NULL RETURNING id`.pipe(Effect.orDie)
     if (!taken) continue
-    const what = `Bitrefill's refund for invoice ${c.invoice_id ?? "?"} (checkout ${c.id})`
-    const amount = usd(got) +
-      (short > 0n
-        ? ` (${usd(short)} short of the ${
-          usd(BigInt(c.owed))
-        } owed: Bitrefill says it refunded, so the rest is taken as its fee)`
-        : "")
+    const fee = short > 0n
+      ? ` That's ${usd(short)} less than the ${
+        usd(BigInt(c.owed))
+      } owed: Bitrefill says it refunded, so the rest counts as its fee.`
+      : ""
+    const about = {
+      details: [
+        ["Checkout", c.id],
+        ["Bitrefill invoice", c.invoice_id ?? "?"],
+        ["Refund", r.signature],
+        ...(r.sender ? [["From", r.sender] as const] : [])
+      ],
+      links: [{ label: "Purchase", page: purchasePage(c.id) }, { label: "Transaction", tx: r.signature }]
+    } as const
     yield* alerts.admin(
       c.pay_to !== null && c.pay_to === r.sender
-        ? `${what} reached the Pay Wallet: ${amount} from the address we paid, in ${r.signature}. Recorded; nothing to do.`
-        : `${what} looks like it reached the Pay Wallet: ${amount} in ${r.signature}, but from ${
-          r.sender ?? "an address we can't tell"
-        }, not the address we paid. Recorded; check it, and clear the mark in the admin panel if it isn't the refund.`
+        ? {
+          kind: "resolved",
+          title: "Bitrefill's refund arrived",
+          text: `${
+            usd(got)
+          } for a failed card is back in the Pay Wallet, from the address we paid.${fee} Nothing to do.`,
+          ...about
+        }
+        : {
+          kind: "warning",
+          title: "A refund may have arrived",
+          text: `${
+            usd(got)
+          } reached the Pay Wallet that looks like Bitrefill's refund for a failed card, but it came from ${
+            r.sender ? "an address we didn't pay" : "an address we can't tell"
+          }.${fee}`,
+          todo: "Check the transaction. If it isn't the refund, clear the mark on the purchase in Admin.",
+          ...about
+        }
     )
   }
 })
@@ -254,16 +276,32 @@ export const refundReminders = Effect.gen(function*() {
           AND (refund_reminded_at IS NULL OR refund_reminded_at < bitrefill_refunded_at + interval '1 day')))
       RETURNING bitrefill_refunded_at < now() - interval '1 day' AS elsewhere`.pipe(Effect.orDie)
     if (!due) continue
-    const invoice = `invoice ${c.invoice_id ?? "?"} (checkout ${c.id})`
+    const about = {
+      details: [["Checkout", c.id], ["Bitrefill invoice", c.invoice_id ?? "?"], ["Our payment", c.pay_sig]],
+      links: [{ label: "Purchase", page: purchasePage(c.id) }, { label: "Our payment", tx: c.pay_sig }]
+    } as const
     yield* alerts.admin(
       due.elsewhere
-        ? `Bitrefill says it refunded ${invoice}, but nothing matching has reached the Pay Wallet in a day: ${
-          usd(Number(c.owed))
-        } owed, our payment ${c.pay_sig}. ` +
-          `The refund went somewhere else: ask Bitrefill support where, naming the invoice (deploy/RUNBOOK.md). Said again in a week if it still hasn't come.`
-        : `Bitrefill's refund for ${invoice} hasn't reached the Pay Wallet ${REFUND_DUE_DAYS} days after we paid: ${
-          usd(Number(c.owed))
-        }, our payment ${c.pay_sig}. Ask Bitrefill support for it (deploy/RUNBOOK.md). Said again in a week if it still hasn't come.`
+        ? {
+          kind: "urgent",
+          title: "Bitrefill's refund went missing",
+          text: `Bitrefill says it refunded ${
+            usd(Number(c.owed))
+          } for a failed card over a day ago, but nothing matching reached the Pay Wallet.`,
+          todo:
+            "Ask Bitrefill support where they sent it, naming the invoice (deploy/RUNBOOK.md). I'll remind you weekly until it's in.",
+          ...about
+        }
+        : {
+          kind: "warning",
+          title: "Bitrefill's refund is late",
+          text: `${
+            usd(Number(c.owed))
+          } for a failed card hasn't come back to the Pay Wallet ${REFUND_DUE_DAYS} days after we paid.`,
+          todo:
+            "Ask Bitrefill support for it, naming the invoice (deploy/RUNBOOK.md). I'll remind you weekly until it's in.",
+          ...about
+        }
     )
   }
 })
@@ -288,40 +326,77 @@ export const Monitor = Layer.effectDiscard(
                } AND created_at < now() - interval '15 minutes')::int AS late,
                count(*) FILTER (WHERE refund_pending > 0 AND refund_paid_at IS NULL AND updated_at < now() - interval '1 hour')::int AS owed
         FROM purchases`
-      if (r && r.stuck > 0) yield* alerts.admin(`${r.stuck} purchase(s) stuck; see deploy/RUNBOOK.md`)
-      if (r && r.late > 0) yield* alerts.admin(`${r.late} purchase(s) still unfinished after 15 minutes`)
+      if (r && r.stuck > 0) {
+        yield* alerts.admin({
+          kind: "urgent",
+          title: r.stuck === 1 ? "A purchase is stuck" : `${r.stuck} purchases are stuck`,
+          text: "The server gave up on them after many tries, so their customers wait for a card or a refund.",
+          todo: "Open Purchases, read the error, then press Retry now (deploy/RUNBOOK.md has each case).",
+          links: [{ label: "Stuck purchases", page: "/admin/purchases?q=stuck" }]
+        })
+      }
+      if (r && r.late > 0) {
+        yield* alerts.admin({
+          kind: "warning",
+          title: "Purchases are slow",
+          text: `${r.late === 1 ? "1 purchase isn't" : `${r.late} purchases aren't`} finished after 15 minutes.`,
+          todo: "Usually Bitrefill or Solana is slow and it clears by itself. If this repeats, look at Purchases.",
+          links: [{ label: "Purchases", page: "/admin/purchases" }]
+        })
+      }
       // A customer's money (ADR-0016): the Pay Wallet pays it as soon as it holds it, so an hour means it's short.
       if (r && r.owed > 0) {
-        yield* alerts.admin(
-          `${r.owed} failed card(s) still wait over an hour for their refund from the Pay Wallet; top it up, or get Bitrefill's refund in (deploy/RUNBOOK.md)`
-        )
+        yield* alerts.admin({
+          kind: "urgent",
+          title: "Customers are waiting for refunds",
+          text: `${
+            r.owed === 1 ? "A failed card's refund has" : `${r.owed} failed cards' refunds have`
+          } waited over an hour: the Pay Wallet doesn't hold enough to pay.`,
+          todo: "Top up the Pay Wallet, or get Bitrefill's refund in (deploy/RUNBOOK.md).",
+          links: [{ label: "Fund it", page: "/admin" }]
+        })
       }
     })
 
-    /** Says `text` on the drop under the line, then once a day while it lasts (LOW_REPEAT_MS). */
-    const low = (key: string, under: boolean, text: string) =>
+    /** Says `alert` on the drop under the line, then once a day while it lasts (LOW_REPEAT_MS); `back` once it's over. */
+    const low = (key: string, under: boolean, alert: Alert, back?: Alert) =>
       Effect.gen(function*() {
         const said = yield* readSetting("low_balances", LowSaid, {})
         const at = said[key]
         const now = Date.now()
         if (under && (at === undefined || now - at > LOW_REPEAT_MS)) {
-          yield* alerts.admin(text)
+          yield* alerts.admin(alert)
           yield* writeSetting("low_balances", LowSaid, { ...said, [key]: now }, "server")
         } else if (!under && at !== undefined) {
           const { [key]: _, ...rest } = said
           yield* writeSetting("low_balances", LowSaid, rest, "server")
+          if (back) yield* alerts.admin(back)
         }
       }).pipe(Effect.provideService(SqlClient.SqlClient, sql))
 
     const gas = Effect.gen(function*() {
       const lines = yield* alertLines.pipe(Effect.provideService(SqlClient.SqlClient, sql))
       if (solana.feePayer) {
+        const has = yield* solana.balance(solana.feePayer)
+        const address = solana.feePayer.toBase58()
         yield* low(
           "feePayer",
-          (yield* solana.balance(solana.feePayer)) < lines.feePayer,
-          `the fee payer ${solana.feePayer.toBase58()} has under ${
-            solText(lines.feePayer)
-          } left; every purchase, deposit and Draw stops when it runs out`
+          has < lines.feePayer,
+          {
+            kind: "warning",
+            title: "The fee payer is running low",
+            text: `It has ${solText(has)} left, under your ${
+              solText(lines.feePayer)
+            } line. When it runs out, deposits, purchases and Draws stop.`,
+            todo: "Send it some SOL (Fund it in Admin).",
+            details: [["Fee payer", address]],
+            links: [{ label: "Fund it", page: "/admin" }, { label: "Solscan", account: address }]
+          },
+          {
+            kind: "resolved",
+            title: "The fee payer is topped up",
+            text: `It has ${solText(has)}, over your ${solText(lines.feePayer)} line again.`
+          }
         )
       }
       const config = yield* solana.config
@@ -330,9 +405,21 @@ export const Monitor = Layer.effectDiscard(
       yield* low(
         "float",
         usdc < lines.float,
-        `the Pay Wallet's float is down to ${
-          Number(usdc) / 1e6
-        } USDC; checkouts advance what it lacks from their own money until the repay cap fills, then wait`
+        {
+          kind: "warning",
+          title: "The Pay Wallet is running low",
+          text: `Its float is down to ${usd(usdc)}, under your ${
+            usd(lines.float)
+          } line. Checkouts then pay Bitrefill partly from their own money until today's repay cap fills, and after that they wait.`,
+          todo: "Top up the Pay Wallet (Fund it in Admin).",
+          details: [["Pay Wallet", config.pay_wallet.toBase58()]],
+          links: [{ label: "Fund it", page: "/admin" }, { label: "Solscan", account: config.pay_wallet.toBase58() }]
+        },
+        {
+          kind: "resolved",
+          title: "The Pay Wallet is topped up",
+          text: `Its float is ${usd(usdc)}, over your ${usd(lines.float)} line again.`
+        }
       )
       // `settle` repays the float, and advances top it up, only up to the owner's daily cap: past it, the float runs down
       // while Proceeds grow, and checkouts the float can't cover wait.
@@ -341,9 +428,15 @@ export const Monitor = Layer.effectDiscard(
       yield* low(
         "repayCap",
         config.repay_daily_cap > 0n && repaid * 5n >= config.repay_daily_cap * 4n,
-        `today's repayments and advances to the Pay Wallet reached ${Number(repaid) / 1e6} of the ${
-          Number(config.repay_daily_cap) / 1e6
-        } USDC daily cap; raise it in the admin panel`
+        {
+          kind: "warning",
+          title: "Today's repay cap is nearly used",
+          text: `Repayments and advances to the Pay Wallet reached ${usd(repaid)} of the ${
+            usd(config.repay_daily_cap)
+          } daily cap. Past it, checkouts the float can't cover wait.`,
+          todo: "If today is busy, raise the repay cap in Admin.",
+          links: [{ label: "Admin", page: "/admin" }]
+        }
       )
     })
 
@@ -354,7 +447,18 @@ export const Monitor = Layer.effectDiscard(
       yield* low(
         "cosigns",
         total >= COSIGN_ALERT,
-        `the fee payer has paid for ${total} customer transactions today (UTC) across ${today.length} accounts, the most (${most}) for ${busiest}; that's unusual: check those accounts`
+        {
+          kind: "security",
+          title: "Unusually many free transactions",
+          text:
+            `The fee payer paid for ${total} customer transactions today (UTC), across ${today.length} accounts. The most, ${most}, were for one account.`,
+          todo: "Check that account: it may be using up our SOL on purpose.",
+          details: [["Busiest account", busiest]],
+          links: [
+            { label: "Their purchases", page: `/admin/purchases?account=${encodeURIComponent(busiest)}` },
+            { label: "Solscan", account: busiest }
+          ]
+        }
       )
     })
 
@@ -400,15 +504,24 @@ export const Monitor = Layer.effectDiscard(
       )
       const owed = balances + config.free_reserve + config.locked_reserve + config.proceeds + inFlight - config.advanced
       if (held < owed) {
-        yield* alerts.admin(
-          `the Vault holds ${Number(held) / 1e6} USDC, less than the program owes: ${Number(owed) / 1e6} (Balances ${
-            Number(balances) / 1e6
-          }, ` +
-            `reserve and Proceeds ${
-              Number(config.free_reserve + config.locked_reserve + config.proceeds) / 1e6
-            }, open Checkouts ${Number(inFlight) / 1e6} ` +
-            `less ${Number(config.advanced) / 1e6} advanced). Pause the program and investigate now.`
-        )
+        yield* alerts.admin({
+          kind: "urgent",
+          title: "The Vault holds less than it owes",
+          text: `It holds ${
+            usd(held)
+          }, but customers' Balances, the reserve, the Proceeds and open checkouts add up to ${
+            usd(owed)
+          }. Customers' money may be gone, through a bug or an attack.`,
+          todo: "Pause the program in Admin now, then investigate.",
+          details: [
+            ["Balances", usd(balances)],
+            ["Reserve and Proceeds", usd(config.free_reserve + config.locked_reserve + config.proceeds)],
+            ["Open checkouts", usd(inFlight)],
+            ["Less advanced", usd(config.advanced)],
+            ["Vault", config.vault.toBase58()]
+          ],
+          links: [{ label: "Admin", page: "/admin" }, { label: "Vault", account: config.vault.toBase58() }]
+        })
       }
     })
 
@@ -419,7 +532,17 @@ export const Monitor = Layer.effectDiscard(
         { n: number }
       >`SELECT count(*)::int AS n FROM checkouts WHERE step = 'draw' AND updated_at < now() - interval '10 minutes'`
         .pipe(Effect.orDie)
-      if (r && r.n > 0) yield* alerts.admin(`${r.n} checkout(s) have a Draw still unfinished after 10 minutes`)
+      if (r && r.n > 0) {
+        yield* alerts.admin({
+          kind: "warning",
+          title: "Draws are stuck",
+          text: `${
+            r.n === 1 ? "A checkout has" : `${r.n} checkouts have`
+          } waited over 10 minutes for a Draw. MagicBlock usually answers in a second.`,
+          todo: "The server keeps asking. If this repeats, check MagicBlock's status.",
+          links: [{ label: "Purchases", page: "/admin/purchases" }]
+        })
+      }
     })
 
     // A settlement waits only for the chain and, while the owner has named one, the verifier (ADR-0018). Ten minutes means
@@ -430,9 +553,15 @@ export const Monitor = Layer.effectDiscard(
       >`SELECT count(*)::int AS n FROM checkouts WHERE step = 'settle' AND updated_at < now() - interval '10 minutes'`
         .pipe(Effect.orDie)
       if (r && r.n > 0) {
-        yield* alerts.admin(
-          `${r.n} checkout(s) have waited over 10 minutes to settle, so the Pay Wallet isn't repaid; if the verifier is down, fix it, or remove it in the Admin panel`
-        )
+        yield* alerts.admin({
+          kind: "warning",
+          title: "Settlements are waiting",
+          text: `${
+            r.n === 1 ? "A checkout has" : `${r.n} checkouts have`
+          } waited over 10 minutes to settle, so the Pay Wallet isn't repaid. Customers already have their codes.`,
+          todo: "If the verifier is down, fix it, or remove it in Admin.",
+          links: [{ label: "Admin", page: "/admin" }]
+        })
       }
     })
 

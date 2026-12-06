@@ -10,7 +10,7 @@ import { createHash, createPrivateKey, sign } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { Admin, FEE_PAYER_KEEPS } from "./Admin.ts"
-import { Alerts } from "./Alerts.ts"
+import { Alerts, plain } from "./Alerts.ts"
 import { Bitrefill } from "./Bitrefill.ts"
 import { DbMemory } from "./Db.ts"
 import { Sales } from "./Sales.ts"
@@ -62,7 +62,7 @@ const layerFor = (world: SolanaWorld, chain: Chain["Service"] = world.chain) =>
       Layer.succeed(Bitrefill, fakeBitrefill()),
       Layer.succeed(
         Alerts,
-        Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(t)), customer: () => Effect.succeed(true) })
+        Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(plain(t))), customer: () => Effect.succeed(true) })
       )
     )),
     Layer.provideMerge(DbMemory)
@@ -192,7 +192,12 @@ test("Retry now moves the checkout the reconciler runs, with its cards, and only
     const [gaveUpCo, gaveUpCards] = yield* steps(gaveUp)
     assert.deepEqual([gaveUpCo.step, gaveUpCo.attempts, gaveUpCo.due, gaveUpCo.error], ["settle", 0, true, null])
     assert.deepEqual(gaveUpCards, ["confirm", "fail", "delivery"])
-    assert.match(alerts.at(-1) ?? "", new RegExp(`boss retried purchase ${id(24)} at delivery`))
+    assert.equal(
+      alerts.at(-1),
+      `Purchase retried: boss pressed Retry now on a purchase. It goes on with waiting for Bitrefill's delivery. (Purchase: ${
+        id(24)
+      })`
+    )
 
     // Gave up asking Bitrefill only: back to delivery.
     const slow = yield* checkout("stuck", [[
@@ -326,7 +331,10 @@ test("each card we paid for and Bitrefill didn't deliver is listed with its cust
     assert.deepEqual(after.map((u) => u.claimed?.tx), [sig(3), sig(3)])
     assert.equal(after[0]!.claimed?.by, "boss")
     assert.equal(after[0]!.claimed?.short, undefined)
-    assert.match(alerts.at(-1)!, /^boss marked Bitrefill's refund for invoice inv-9 \(checkout .*\) received: /)
+    assert.match(
+      alerts.at(-1)!,
+      /^Refund marked received: boss marked Bitrefill's refund for a failed card as received\. \(Checkout: .*; Bitrefill invoice: inv-9; Refund: /
+    )
   })))
 
 test("a refund the server found can be cleared, and its transfer is never taken for that invoice again; an admin can still mark one by hand", async () => {
@@ -370,9 +378,9 @@ test("a refund the server found can be cleared, and its transfer is never taken 
   assert.equal(r.found.overdue, false)
   assert.deepEqual([r.cleared.claimed, r.cleared.overdue], [undefined, true])
   assert.match(
-    alerts.find((a) => a.startsWith("boss cleared"))!,
+    alerts.find((a) => a.startsWith("Refund mark cleared"))!,
     new RegExp(
-      `^boss cleared the refund mark on invoice inv-7 \\(checkout ${r.co.id}\\): ${r.transfer} isn't Bitrefill's refund for it$`
+      `^Refund mark cleared: boss said a transfer isn't Bitrefill's refund for a failed card after all, so the card is owed its refund again\\. \\(Checkout: ${r.co.id}; Bitrefill invoice: inv-7; Not the refund: ${r.transfer}\\)$`
     )
   )
   assert.equal(r.watchedAgain, undefined, "the cleared transfer isn't taken again")
@@ -392,7 +400,7 @@ test("any admin can stop and restart sales, and it's announced", () =>
     const stopped = yield* admin.setSales(false, "boss")
     assert.deepEqual([stopped.open, stopped.reason], [false, "stopped"])
     assert.equal((yield* admin.overview).salesStopped, true)
-    assert.match(alerts.at(-1) ?? "", /boss stopped sales/)
+    assert.match(alerts.at(-1) ?? "", /^Sales stopped: boss stopped sales/)
     const open = yield* admin.setSales(true, "boss")
     assert.equal(open.open, true)
   })))
@@ -535,6 +543,9 @@ test("a purchase is found by its id however old, past the latest 300 an account'
     assert.ok(!mine.some((p) => p.id === old), "it is past the latest 300")
     assert.deepEqual((yield* admin.purchases(undefined, old)).map((p) => p.id), [old])
     assert.deepEqual(yield* admin.purchases(undefined, "00000000-0000-4000-8000-000000000999"), [], "no such purchase")
+    // An alert names a checkout: its id finds every card of it.
+    const [cart] = yield* sql<{ checkout_id: string }>`SELECT checkout_id FROM purchases WHERE idempotency_key = 'k1'`
+    assert.equal((yield* admin.purchases(undefined, cart!.checkout_id)).length, 300, "a checkout's id, its cards")
   })))
 
 // ---------- owner transactions (ADR-0015): prepared here, paid for and signed in the owner's own wallet, sent as signed ----------
@@ -665,7 +676,10 @@ test("the owner funds our fee payer and the Pay Wallet from their own wallet, on
       yield* admin.withdrawFees("boss", 1_500_000_000)
       assert.equal(sol(owner) - before[0], 1_500_000_000n, "to the owner's wallet")
       assert.ok(before[1] - sol(feePayer) > 1_500_000_000n, "the fee payer paid its own fee")
-      assert.match(alerts.at(-1) ?? "", /boss withdrew 1\.5 SOL from the fee payer to the owner/)
+      assert.match(
+        alerts.at(-1) ?? "",
+        /^SOL out of the fee payer: boss withdrew 1\.5 SOL from the fee payer to the owner\./
+      )
       const all = Number(sol(feePayer))
       assert.match(
         (yield* Effect.flip(admin.withdrawFees("boss", all))).message,
@@ -720,7 +734,9 @@ test("our keys' money goes to another wallet only once the owner's wallet signs 
       assert.equal(sol(elsewhere), 1_000_000_000n)
       assert.match(
         alerts.at(-1) ?? "",
-        new RegExp(`boss withdrew 1 SOL from the fee payer to ${elsewhere.toBase58()}, which the owner signed for`)
+        new RegExp(
+          `boss withdrew 1 SOL from the fee payer to another wallet, which the owner signed for\\. \\(To: ${elsewhere.toBase58()};`
+        )
       )
       assert.match(yield* approve(third.id, signText(w.owner, third.message)), /isn't waiting any more/, "once")
 
@@ -760,8 +776,8 @@ test("an admin moves where the fee payer and the Pay Wallet count as low, the ca
       yield* admin.setAlertLine("boss", "payWallet", 40 * USDC)
       assert.deepEqual(yield* lines(), [["feePayer", "250000000"], ["payWallet", String(40 * USDC)]])
       assert.deepEqual(alerts.slice(-2), [
-        "boss set the fee payer's alert line to 0.25 SOL",
-        "boss set the Pay Wallet's alert line to $40.00"
+        "Alert line changed: boss set the fee payer's low-balance alert to 0.25 SOL. You'll hear from me when it drops below that.",
+        "Alert line changed: boss set the Pay Wallet's low-balance alert to $40.00. You'll hear from me when it drops below that."
       ])
     })
   ))

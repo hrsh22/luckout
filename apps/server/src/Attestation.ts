@@ -1,6 +1,7 @@
 import { type Collateral, getCollateral, verify } from "@phala/dcap-qvl"
 import { createHash, randomBytes } from "node:crypto"
 import { recoverMessageAddress } from "viem"
+import type { Alert } from "./Alerts.ts"
 
 // The Agent's model runs privately on NEAR AI Cloud inside a TEE. We don't take that on trust: every
 // hour, with a fresh nonce, we check the whole chain NEAR documents (docs.near.ai/cloud/verification):
@@ -222,7 +223,7 @@ export interface Verdict {
  */
 export const makeAttestation = (
   ai: NearAi,
-  alert: (message: string) => void,
+  alert: (alert: Alert) => void,
   check: (ai: NearAi) => Promise<Attested & { readonly report?: string }> = attest,
   keep: (a: Attested, report?: string) => void = () => {}
 ) => {
@@ -233,22 +234,34 @@ export const makeAttestation = (
   const refresh = () =>
     running ??= check(ai)
       .then(({ report, ...a }) => {
+        const was = latest
         latest = a
         keep(a, report)
         if (!a.ok) {
-          alert(
-            `NEAR AI attestation failed (${
-              a.checks.filter((c) => !c.ok).map((c) => c.name).join("; ")
-            }): the Agent is off until it passes`
-          )
+          alert({
+            kind: "ai",
+            title: "The AI proof failed",
+            text:
+              "NEAR AI's proof that the model runs in secure hardware didn't check out, so the Telegram bot stops chatting until it does.",
+            todo: "Nothing yet: I check again every hour and tell you when it passes.",
+            details: [["Failed checks", a.checks.filter((c) => !c.ok).map((c) => c.name).join("; ")]]
+          })
+        } else if (was && !was.ok) {
+          alert({
+            kind: "resolved",
+            title: "The AI proof checks out again",
+            text: "NEAR AI's secure hardware proof passes, so the Telegram bot is chatting again."
+          })
         }
         return a
       }, (e: unknown) => {
-        alert(
-          `Couldn't check NEAR AI's attestation (${
-            e instanceof Error ? e.message : String(e)
-          }); the Agent stops if this lasts 2 hours`
-        )
+        alert({
+          kind: "ai",
+          title: "Couldn't check the AI proof",
+          text:
+            "I couldn't get NEAR AI's secure hardware proof checked. The Telegram bot keeps chatting, and stops if this lasts 2 hours.",
+          details: [["Error", e instanceof Error ? e.message : String(e)]]
+        })
         return latest
       })
       .finally(() => running = undefined)
@@ -277,7 +290,12 @@ export const makeAttestation = (
       if (ok) replies.verified++
       else {
         replies.refused++
-        alert("A NEAR AI reply didn't verify against the attested TEE keys, so the Agent withheld it")
+        alert({
+          kind: "ai",
+          title: "An AI reply failed its proof",
+          text:
+            "A NEAR AI reply wasn't signed by the secure hardware we checked, so the bot didn't send it to the customer."
+        })
       }
       return verdict
     }
