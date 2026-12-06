@@ -76,8 +76,13 @@ export class Lookups extends Context.Service<Lookups, {
           const s = settings.get()
           return { ...s, perMinute: s.perVisitor, newPerOwnerMinute: s.newPerIpMinute, newPerOwnerHour: s.newPerIpHour }
         },
-        paused: (failures, why, minutes) =>
-          `Bitrefill refused or didn't answer ${failures} price logins in a row (${why}): no new ones for ${minutes} min. Lookups use the shared allowance meanwhile.`
+        paused: (failures, why, minutes) => ({
+          kind: "warning",
+          title: "Bitrefill price logins paused",
+          text:
+            `Bitrefill refused or didn't answer ${failures} price logins in a row, so I make no new ones for ${minutes} minutes. Price lookups use the shared login meanwhile.`,
+          details: [["Error", why]]
+        })
       })
 
       const view = Effect.map(

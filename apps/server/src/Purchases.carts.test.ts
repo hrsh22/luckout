@@ -352,7 +352,7 @@ test("each card of a cart gets its own code, and a card Bitrefill fails is refun
   assert.deepEqual(w.settles(), [{ delivered: [0, 2], failed: [1] }])
   assert.equal(balanceOf(w), 480 * USDC, "the failed card's money is back")
   assert.ok(
-    w.alerts.some((a) => /didn't deliver purchase .* on paid invoice/.test(a)),
+    w.alerts.some((a) => /^Bitrefill didn't deliver a card: .*Our payment: \w+; Cards: purchase \S+ \(/.test(a)),
     "we paid for it: ask Bitrefill for the money back"
   )
 })
@@ -708,15 +708,15 @@ test("Bitrefill's word on an invoice is kept without emails, and said once: our 
   }
   const off = await watch(unpaid(["mallory@example.com"], true))
   const about = (alerts: ReadonlyArray<string>) =>
-    alerts.filter((a) => / invoice inv-/.test(a)).map((a) => a.replace(/^checkout \S+: invoice \S+: /, ""))
+    alerts.filter((a) => /Bitrefill invoice: inv-/.test(a)).map((a) => a.replace(/ \(Checkout: .*$/, ""))
   assert.deepEqual(about(off.first), [
-    "Bitrefill took our payment as partial. Ask Bitrefill support (deploy/RUNBOOK.md).",
-    "a card is addressed to another email than the checkout's. Ask Bitrefill support (deploy/RUNBOOK.md)."
+    "Bitrefill took a payment as partial: Bitrefill says our payment for an invoice was short of its price. What to do: Ask Bitrefill support, naming the invoice (deploy/RUNBOOK.md).",
+    "A card went to another email: Bitrefill addressed a guest's card to an email other than the one on their checkout. What to do: Ask Bitrefill support, naming the invoice (deploy/RUNBOOK.md)."
   ], "at once; the payment has only just landed")
   assert.equal(about(off.all).length, 3, "each once, however often the invoice is read")
   assert.match(
     about(off.all)[2]!,
-    /^Bitrefill hasn't seen our payment \S+, 6 minutes after it landed\. Ask Bitrefill support/
+    /^Bitrefill hasn't seen our payment: We paid a Bitrefill invoice 6 minutes ago, and Bitrefill still hasn't seen the payment\. What to do: Ask Bitrefill support/
   )
   assert.ok(!off.all.join(" ").includes("mallory") && !off.all.join(" ").includes("alice@"), "no email in an alert")
   assert.deepEqual([...off.co.bitrefill_said].sort(), ["partial", "recipient", "unseen"])

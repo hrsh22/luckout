@@ -1213,7 +1213,7 @@ export class AdminApi extends HttpApiGroup.make("admin").add(
   /** 204 for an admin, NotFound for everyone else: decides whether the menu shows the Admin link. */
   HttpApiEndpoint.get("me", "/admin/me", { success: HttpApiSchema.NoContent, error: NotFound }),
   HttpApiEndpoint.get("overview", "/admin", { success: AdminOverview, error: NotFound }),
-  /** The latest 300 purchases (ADMIN_LIST_LIMIT), or one account's latest 300; with `id`, only that purchase, however old. */
+  /** The latest 300 purchases (ADMIN_LIST_LIMIT), or one account's latest 300; with `id`, only that purchase or that checkout's, however old. */
   HttpApiEndpoint.get("purchases", "/admin/purchases", {
     query: { account: Schema.optional(Schema.String), id: Schema.optional(Schema.String) },
     success: Schema.Array(AdminPurchase),

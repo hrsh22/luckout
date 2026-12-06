@@ -72,8 +72,11 @@ test("three failed order logins in a row pause new ones and tell the admins once
   assert.equal(r.stats.failedLastHour, 3)
   assert.equal(r.resumed, "customer-login-1")
   assert.equal(said.length, 2)
-  assert.match(said[0]!, /3 order logins in a row .*no new ones for 10 min\. Orders use the shared guest login/)
-  assert.equal(said[1], "8gaYAu changed Bitrefill order logins: perCustomer 24 → 12")
+  assert.match(
+    said[0]!,
+    /^Bitrefill order logins paused: .*3 order logins in a row, so I make no new ones for 10 minutes\. Orders use the shared guest login/
+  )
+  assert.equal(said[1], "Bitrefill order logins changed: 8gaYAu changed per customer 24 → 12.")
 })
 
 test("turned off, every order goes to the shared guest login; the settings outlive a restart", async () => {

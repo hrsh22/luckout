@@ -290,9 +290,15 @@ export class Deposits extends Context.Service<Deposits, {
           const n = (failures.get(accountId) ?? 0) + 1
           failures.set(accountId, n)
           if (n >= FAILURES_BEFORE_ALERT) {
-            yield* alerts.admin(
-              `deposits for ${accountId} keep failing, so the USDC at their Deposit Address isn't reaching their Balance; the log says why (deposit for … failed)`
-            )
+            yield* alerts.admin({
+              kind: "warning",
+              title: "A customer's deposits keep failing",
+              text: "USDC at their Deposit Address isn't reaching their Balance.",
+              // The same words for the account each time (no error here), so Alerts sends it at most hourly.
+              todo: 'The server log says why (search "deposit for").',
+              details: [["Account", accountId]],
+              links: [{ label: "Their purchases", page: `/admin/purchases?account=${encodeURIComponent(accountId)}` }]
+            })
           }
         })
 
@@ -340,9 +346,13 @@ export class Deposits extends Context.Service<Deposits, {
               c.account_id,
               "USDC is waiting at your Deposit Address, but its approval for Luckout was replaced. Open Wallet in the app to approve it again."
             )
-            yield* alerts.admin(
-              `another app's approval replaced ours at ${c.account_id}'s Deposit Address: what arrives waits there until they approve again in Wallet`
-            )
+            yield* alerts.admin({
+              kind: "info",
+              title: "A customer's deposit approval was replaced",
+              text:
+                "Another app's approval replaced ours at their Deposit Address, so what arrives waits there until they approve again in Wallet. They've been told.",
+              details: [["Account", c.account_id]]
+            })
           }
           if (ours && c.approval_lost_at) {
             yield* sql`UPDATE known_accounts SET approval_lost_at = NULL WHERE account_id = ${c.account_id}`.pipe(

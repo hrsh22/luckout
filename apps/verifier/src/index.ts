@@ -28,6 +28,8 @@ export interface Env {
   /** This environment's program, and the name our Bitrefill client registers under. */
   readonly PROGRAM_ID: string
   readonly BITREFILL_CLIENT_NAME: string
+  /** Where this Worker runs, said on its alerts ("Staging"); production's have none. */
+  readonly PLACE?: string
   /** Where our current Bitrefill client lives (wrangler.jsonc). */
   readonly BITREFILL: Kv
   /** Secrets (deploy/README.md): the verifier's key (base58, 64 bytes), the server's token, a paid RPC, the admins' bot. */
@@ -84,12 +86,46 @@ const keyOf = async (secret: string) => {
   }
 }
 
-/** Says `text` in the admins' chat; never fails the answer. */
-export const alert = (env: Env, text: string) =>
+/** Something the admins should hear about, in plain words, as the server's alerts read (apps/server/src/Alerts.ts). */
+export interface Alert {
+  /** 🔴 act now, 🟠 look soon, 🔵 for the record. */
+  readonly mark: "🔴" | "🟠" | "🔵"
+  readonly title: string
+  readonly text: string
+  readonly todo?: string
+  /** Ids and errors, folded under the message. */
+  readonly details?: ReadonlyArray<readonly [string, string]>
+}
+
+const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+
+/** An alert as Telegram HTML: where it's from (off production), its mark and title, what to do, details folded. */
+export const alertHtml = (env: Pick<Env, "PLACE">, a: Alert) =>
+  [
+    ...(env.PLACE ? [`🧪 <i>${escape(env.PLACE)}</i>`] : []),
+    `${a.mark} <b>${escape(a.title)}</b>`,
+    "",
+    escape(a.text),
+    ...(a.todo ? ["", `<b>What to do:</b> ${escape(a.todo)}`] : []),
+    ...(a.details?.length
+      ? [
+        "",
+        `<blockquote expandable>${a.details.map(([k, v]) => `${escape(k)}: ${escape(v)}`).join("\n")}</blockquote>`
+      ]
+      : [])
+  ].join("\n")
+
+/** Says `alert` in the admins' chat; never fails the answer. */
+export const alert = (env: Env, a: Alert) =>
   fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ chat_id: env.ALERT_TELEGRAM_CHAT_ID, text, link_preview_options: { is_disabled: true } }),
+    body: JSON.stringify({
+      chat_id: env.ALERT_TELEGRAM_CHAT_ID,
+      text: alertHtml(env, a),
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true }
+    }),
     signal: AbortSignal.timeout(10_000)
   }).then(
     (r) => void (r.ok || console.error("alert not delivered: HTTP", r.status)),
@@ -173,7 +209,6 @@ export const renew = async (env: Env, why: string): Promise<Client> => {
     throw new Unavailable(`renewing our Bitrefill client was tried within the hour (${why})`)
   }
   await env.BITREFILL.put(TRIED, JSON.stringify(Date.now()), { expirationTtl: 3_600 })
-  const where = env.PROGRAM_ID.slice(0, 4)
   try {
     const res = await fetch(`${BITREFILL}/oauth/mcp/register`, {
       method: "POST",
@@ -209,19 +244,21 @@ export const renew = async (env: Env, why: string): Promise<Client> => {
     const next: Client = { id: r.client_id, secret: r.client_secret, expiresAt: r.client_secret_expires_at }
     if (await tokenFor(next) === "invalid_client") throw new Unavailable("Bitrefill refused the new client's login")
     await env.BITREFILL.put(CLIENT, JSON.stringify(next))
-    await alert(
-      env,
-      `🔑 Luckout verifier [${where}]: renewed its Bitrefill login (${why}); the new one lasts ${lasts(next)}.`
-    )
+    await alert(env, {
+      mark: "🔵",
+      title: "The verifier's Bitrefill login renewed",
+      text: `The new one lasts ${lasts(next)}. Nothing to do.`,
+      details: [["Why now", why]]
+    })
     return next
   } catch (e) {
-    await alert(
-      env,
-      `⚠️ Luckout verifier [${where}]: couldn't renew its Bitrefill login (${why}): ${
-        e instanceof Unavailable ? e.message : "it failed"
-      }. ` +
-        `The current one lasts ${lasts(old)}; it tries again tomorrow (deploy/RUNBOOK.md).`
-    )
+    await alert(env, {
+      mark: "🟠",
+      title: "The verifier couldn't renew its Bitrefill login",
+      text: `The current one lasts ${lasts(old)}. It tries again tomorrow.`,
+      todo: "If it keeps failing, see deploy/RUNBOOK.md.",
+      details: [["Why now", why], ["Error", e instanceof Unavailable ? e.message : "it failed"]]
+    })
     throw e
   }
 }
@@ -341,7 +378,6 @@ export const handle = async (req: Request, env: Env, ctx: Ctx, io: Io): Promise<
     return answer(400, { error: "expected { transaction, invoice: { id, token } }" })
   }
   const request = { transaction: body.transaction, invoice: { id: body.invoice.id, token: body.invoice.token } }
-  const where = env.PROGRAM_ID.slice(0, 4)
   try {
     const me = await keyOf(env.VERIFIER_SECRET_KEY)
     const ok = await check(request, env.PROGRAM_ID, me.publicKey, io)
@@ -349,17 +385,25 @@ export const handle = async (req: Request, env: Env, ctx: Ctx, io: Io): Promise<
     return answer(200, { signature: base58.encode(signature) })
   } catch (e) {
     if (e instanceof Refusal) {
-      const what = e instanceof Refused
-        ? `a ${e.kind}${e.checkout ? ` for Checkout ${e.checkout}` : ""}`
-        : "a transaction"
+      const what = !(e instanceof Refused)
+        ? "a transaction"
+        : e.kind === "settle"
+        ? "a checkout's settlement"
+        : e.kind === "advance"
+        ? "a payment's advance from the Vault"
+        : `a ${e.kind}`
       ctx.waitUntil(
-        alert(
-          env,
-          `⛔ Luckout verifier [${where}]: refused to sign ${what} (invoice ${request.invoice.id}): ${e.message}`.slice(
-            0,
-            3_000
-          )
-        )
+        alert(env, {
+          mark: "🔴",
+          title: "The verifier refused to sign",
+          text: `It wouldn't co-sign ${what}, so it didn't go through.`,
+          todo: "Check the invoice. If the refusal is wrong, remove the verifier in Admin and press Retry now.",
+          details: [
+            ...(e instanceof Refused && e.checkout ? [["Checkout", e.checkout] as const] : []),
+            ["Bitrefill invoice", request.invoice.id],
+            ["Reason", e.message.slice(0, 2_000)]
+          ]
+        })
       )
       return answer(422, { refused: e.message })
     }

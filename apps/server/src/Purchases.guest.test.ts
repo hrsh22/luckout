@@ -124,7 +124,10 @@ test("our paying address's limits count every card the Pay Wallet paid, on custo
   assert.match(r.connected.message, /as many cards as Bitrefill allows us/)
   assert.match(r.guest.message, /as many cards as Bitrefill allows us/)
   assert.deepEqual(w.calls, [], "nothing signed or ordered")
-  assert.match(w.alerts.at(-1) ?? "", /paying address reached Bitrefill's limit/)
+  assert.match(
+    w.alerts.at(-1) ?? "",
+    /^Bitrefill's spending limit is reached: Our paying address hit Bitrefill's limit/
+  )
 })
 
 test("a lapsed Bitrefill login falls back to a guest order with the Checkout Email, or with none fails and refunds in full", async () => {
@@ -395,7 +398,10 @@ test("a guest order Bitrefill never took is refunded in full once the retries ru
   assert.deepEqual(w.payees, [], "nothing was ever paid")
   assert.ok(w.calls.includes("settle"), "refunded through the program")
   assert.equal(balanceOf(w), 500 * USDC)
-  assert.match(w.alerts.join(" "), /couldn't be ordered from Bitrefill in 12 attempts/)
+  assert.match(
+    w.alerts.join(" "),
+    /A card couldn't be ordered: Bitrefill wouldn't take the order in 12 attempts\. Nothing was paid/
+  )
   assert.match(w.notices.join(" "), /full amount is back/)
 
   // Paid, and the card never arrives: that outcome isn't ours to guess.
@@ -414,7 +420,10 @@ test("a guest order Bitrefill never took is refunded in full once the retries ru
   assert.ok(!paid.calls.includes("settle"), "never refunded while Bitrefill may still deliver")
   // Both say why: the last try's failure.
   assert.match(after.error, /^Gave up after 12 attempts at delivery: invoice \S+ is still pending$/)
-  assert.match(paid.alerts.join(" "), /stuck after 12 attempts at delivery: invoice \S+ is still pending/)
+  assert.match(
+    paid.alerts.join(" "),
+    /A purchase is stuck: The server gave up after 12 tries at waiting for Bitrefill's delivery.*Error: invoice \S+ is still pending\)/
+  )
 })
 
 test("a busy minute at Bitrefill isn't counted against the account as cards it couldn't find", async () => {

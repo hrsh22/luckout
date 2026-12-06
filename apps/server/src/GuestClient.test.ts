@@ -4,6 +4,7 @@ import { SqlClient } from "effect/sql"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DbMemory } from "./Db.ts"
+import { plain } from "./Alerts.ts"
 import { GuestClient, PriceClient, renewalFailed } from "./GuestClient.ts"
 import { sealWith } from "./Seal.ts"
 import { alertsInto } from "./testing.ts"
@@ -110,7 +111,7 @@ test("the .env seeds the client; with 60 days or less left it's renewed at start
   assert.equal(said.length, 1)
   assert.match(
     said[0]!,
-    /^Bitrefill login renewed \(the newest client ends in 59 day\(s\)\): the new client lasts until \d{4}-\d\d-\d\d$/
+    /^Bitrefill login renewed: The new one lasts until \d{4}-\d\d-\d\d\. Nothing to do\. \(Why now: the newest client ends in 59 day\(s\)\)$/
   )
   assert.ok(
     !/secret-/.test(r.saved) && r.saved.includes("client-1") && r.saved.includes("client-seed"),
@@ -139,7 +140,7 @@ test("a seed whose end isn't known is renewed at start", async () => {
     const g = yield* start(seed(), b, said)
     yield* settled(() => g.newest()?.id === "client-1")
   })))
-  assert.match(said[0]!, /renewed \(the newest client's end isn't known\)/)
+  assert.match(said[0]!, /renewed: .*\(Why now: the newest client's end isn't known\)/)
 })
 
 test("a failed renewal keeps the clients and tells the admins how long the newest lasts; renewing is tried at most once an hour", async () => {
@@ -155,7 +156,7 @@ test("a failed renewal keeps the clients and tells the admins how long the newes
   assert.equal(r.newest, "client-seed")
   assert.match(
     said[0]!,
-    /^renewing the Bitrefill login failed \(Bitrefill's registration failed: HTTP 503\)\. The newest client lasts until \d{4}-\d\d-\d\d, in 30 day\(s\); tried again tomorrow/
+    /^Renewing the Bitrefill login failed: The login we use still works until \d{4}-\d\d-\d\d, 30 days from now\. I'll try again tomorrow\. .*\(Error: Bitrefill's registration failed: HTTP 503\)$/
   )
   assert.match(
     r.refused,
@@ -174,7 +175,7 @@ test("a login Bitrefill refuses renews the client at once; two at once register 
   })))
   assert.deepEqual(tokens, ["login-client-1", "login-client-1"])
   assert.equal(b.registered.length, 1)
-  assert.match(said[0]!, /^Bitrefill login renewed \(Bitrefill refused the newest client\)/)
+  assert.match(said[0]!, /^Bitrefill login renewed: .*\(Why now: Bitrefill refused the newest client\)$/)
 })
 
 test("a client whose secret has lapsed is gone, and isn't saved again by the next renewal", async () => {
@@ -207,12 +208,14 @@ test("what the admins hear when renewing fails names how long the newest lasts, 
   const now = Date.UTC(2027, 1, 1)
   const at = (iso: string) => Date.parse(iso) / 1000
   assert.equal(
-    renewalFailed("HTTP 503", { id: "c", secret: "s", expiresAt: at("2027-03-03T00:00:00Z") }, now),
-    "renewing the Bitrefill login failed (HTTP 503). The newest client lasts until 2027-03-03, in 30 day(s); tried again tomorrow (deploy/RUNBOOK.md)"
+    plain(renewalFailed("HTTP 503", { id: "c", secret: "s", expiresAt: at("2027-03-03T00:00:00Z") }, now)),
+    "Renewing the Bitrefill login failed: The login we use still works until 2027-03-03, 30 days from now. I'll try again tomorrow. What to do: Nothing yet. If it keeps failing, see deploy/RUNBOOK.md. (Error: HTTP 503)"
   )
+  const lapsed = renewalFailed("HTTP 503", { id: "c", secret: "s", expiresAt: at("2027-01-31T00:00:00Z") }, now)
+  assert.equal(lapsed.kind, "urgent")
   assert.equal(
-    renewalFailed("HTTP 503", { id: "c", secret: "s", expiresAt: at("2027-01-31T00:00:00Z") }, now),
-    "renewing the Bitrefill login failed (HTTP 503), and the newest client's secret expired on 2027-01-31: no card can be bought until it renews (deploy/RUNBOOK.md)"
+    plain(lapsed),
+    "Renewing the Bitrefill login failed: The login we use expired on 2027-01-31, so no card can be bought until it renews. What to do: Renew it by hand (deploy/RUNBOOK.md). (Error: HTTP 503)"
   )
 })
 
@@ -264,8 +267,8 @@ test("the price client registers itself the first time a lookup needs it, apart 
   assert.deepEqual(r.rows, ["bitrefill_price_clients"], "kept on its own; the seed from the .env stays the buyer's")
   assert.equal(r.buyer, "client-seed")
   assert.deepEqual(said, [
-    `Bitrefill's price client registered (the first login asked for): the new client lasts until ${
+    `Bitrefill's price client registered: The new one lasts until ${
       new Date(days(90) * 1000).toISOString().slice(0, 10)
-    }`
+    }. Nothing to do. (Why now: the first login asked for)`
   ])
 })

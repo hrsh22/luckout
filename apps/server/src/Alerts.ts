@@ -1,7 +1,124 @@
 import { Config, Context, Effect, Layer, Option, Redacted } from "effect"
 import { SqlClient } from "effect/sql"
 import { ChatRecord } from "./ChatRecord.ts"
-import { Cluster, ProgramId } from "./Solana.ts"
+import { Cluster } from "./Solana.ts"
+
+/**
+ * What an alert is about, which sets its mark: act now, look soon, sorted, an admin changed something, the
+ * Telegram Agent's AI, the site's security, or for the record.
+ */
+export type AlertKind = "urgent" | "warning" | "resolved" | "change" | "ai" | "security" | "info"
+
+export const MARKS: Record<AlertKind, string> = {
+  urgent: "🔴",
+  warning: "🟠",
+  resolved: "🟢",
+  change: "⚙️",
+  ai: "🟣",
+  security: "🛡️",
+  info: "🔵"
+}
+
+/** A button under an alert: a transaction or an account on Solscan, or a page of the web app ("/admin/…"). */
+export type AlertLink =
+  & { readonly label: string }
+  & ({ readonly tx: string } | { readonly account: string } | { readonly page: string })
+
+/**
+ * Something a human should hear about, in plain words: a short title, a sentence or two, what to do. Ids, addresses
+ * and error messages go in `details`, folded under the message, never in the sentence.
+ */
+export interface Alert {
+  readonly kind: AlertKind
+  /** A few words: "A customer's refund is waiting". */
+  readonly title: string
+  /** What happened. With `by`, it follows that admin's name: "set the fee payer's alert line to 0.025 SOL." */
+  readonly text: string
+  /** What a human should do about it, if anything. */
+  readonly todo?: string
+  /** The admin who did it, by account: shown as their Telegram name, or a short address. */
+  readonly by?: string
+  readonly details?: ReadonlyArray<readonly [label: string, value: string]>
+  readonly links?: ReadonlyArray<AlertLink>
+}
+
+/** An alert on one line, for the log (and tests): its title, text, what to do and details. */
+export const plain = (a: Alert, by = a.by) =>
+  [
+    `${a.title}:`,
+    by ? `${by} ${a.text}` : a.text,
+    ...(a.todo ? [`What to do: ${a.todo}`] : []),
+    ...(a.details?.length ? [`(${a.details.map(([k, v]) => `${k}: ${v}`).join("; ")})`] : [])
+  ].join(" ")
+
+/** "BoWQ…Wxg9" for an address; anything else as it is. */
+export const short = (id: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(id) ? `${id.slice(0, 4)}…${id.slice(-4)}` : id
+
+const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+
+/**
+ * Where this deployment is, said on each of its alerts unless it's production (staging and production are both on
+ * mainnet, and every deployment may alert the same chat).
+ */
+export const placeOf = (webOrigin: string, cluster: string) => {
+  const host = URL.canParse(webOrigin) ? new URL(webOrigin).host : webOrigin
+  const name = host === "luckout.wtf" || host === "www.luckout.wtf"
+    ? undefined
+    : host.startsWith("staging.")
+    ? "Staging"
+    : host
+  return name === undefined
+    ? cluster === "mainnet" ? undefined : cluster
+    : cluster === "mainnet"
+    ? name
+    : `${name}, ${cluster}`
+}
+
+/**
+ * An alert as Telegram HTML with its buttons. `name` is how the admin in `by` is shown; `place` tags any deployment
+ * but production; buttons to the web app only off localhost, where Telegram takes their links.
+ */
+export const render = (
+  a: Alert,
+  o: {
+    readonly name?: string | undefined
+    readonly place?: string | undefined
+    readonly web: string
+    readonly cluster: string
+  }
+) => {
+  const code = (v: string) => /^\S{16,}$/.test(v) ? `<code>${escape(v)}</code>` : escape(v)
+  const text = [
+    ...(o.place ? [`🧪 <i>${escape(o.place)}</i>`] : []),
+    `${MARKS[a.kind]} <b>${escape(a.title)}</b>`,
+    "",
+    (o.name ? `<b>${escape(o.name)}</b> ` : "") + escape(a.text),
+    ...(a.todo ? ["", `<b>What to do:</b> ${escape(a.todo)}`] : []),
+    ...(a.details?.length
+      ? ["", `<blockquote expandable>${a.details.map(([k, v]) => `${escape(k)}: ${code(v)}`).join("\n")}</blockquote>`]
+      : [])
+  ].join("\n")
+  const explorer = o.cluster === "mainnet" ? "" : o.cluster === "devnet" ? "?cluster=devnet" : undefined
+  const pages = /^https:\/\//.test(o.web) && !/localhost|127\.0\.0\.1/.test(o.web)
+  const buttons = (a.links ?? []).flatMap((l) => {
+    const url = "tx" in l
+      ? explorer === undefined ? undefined : `https://solscan.io/tx/${l.tx}${explorer}`
+      : "account" in l
+      ? explorer === undefined ? undefined : `https://solscan.io/account/${l.account}${explorer}`
+      : pages
+      ? `${o.web}${l.page}`
+      : undefined
+    return url ? [{ text: l.label, url }] : []
+  })
+  const rows = buttons.reduce<Array<Array<{ text: string; url: string }>>>(
+    (r, b, i) => (i % 2 === 0 ? r.push([b]) : r.at(-1)!.push(b), r),
+    []
+  )
+  return { text, ...(rows.length ? { reply_markup: { inline_keyboard: rows } } : {}) }
+}
+
+/** The admin panel's Purchases list, showing one checkout's cards (or one card, by its id). */
+export const purchasePage = (id: string) => `/admin/purchases?q=${encodeURIComponent(id)}`
 
 /**
  * Operator alerts and customer notices. Alerts are logged; with TELEGRAM_BOT_TOKEN set,
@@ -9,8 +126,8 @@ import { Cluster, ProgramId } from "./Solana.ts"
  * recorded, with what Telegram answered (ChatRecord.ts).
  */
 export class Alerts extends Context.Service<Alerts, {
-  /** Something a human must look at. The same text is logged and sent at most once an hour. */
-  admin(text: string): Effect.Effect<void>
+  /** Something a human should hear about. The same alert is logged and sent at most once an hour. */
+  admin(alert: Alert): Effect.Effect<void>
   /**
    * A short notice to the customer's linked Telegram chat, if any. Never Redemption Data. False only when
    * it's worth sending again: Telegram didn't answer, rate-limited us or failed itself. `about` names what it's
@@ -25,24 +142,24 @@ export class Alerts extends Context.Service<Alerts, {
       const record = yield* ChatRecord
       const token = yield* Config.option(Config.Redacted("TELEGRAM_BOT_TOKEN"))
       const adminChat = yield* Config.option(Config.String("ALERT_TELEGRAM_CHAT_ID"))
-      // Every deployment may alert the same chat, so each alert names its own: its cluster and the start of its program's
-      // address (staging and production are both on mainnet, each with its own program).
-      const where = `${yield* Cluster} ${(yield* ProgramId).toBase58().slice(0, 4)}`
+      const web = yield* Config.String("WEB_ORIGIN").pipe(Config.withDefault("http://localhost:3000"))
+      const cluster = yield* Cluster
+      const place = placeOf(web, cluster)
 
       /**
        * "sent" once Telegram took the message; "retry" when it didn't answer, rate-limited us or failed itself;
-       * "refused" for the rest (a chat that blocked the bot), or with no bot. A failure logs its HTTP status
-       * only: the URL holds the bot token.
+       * "refused" for the rest (a chat that blocked the bot, or HTML it couldn't read), or with no bot. A failure
+       * logs its HTTP status only: the URL holds the bot token.
        */
       const telegram = (
         chatId: string | number,
-        text: string,
+        message: { readonly text: string; readonly parse_mode?: "HTML"; readonly reply_markup?: unknown },
         meta: { readonly accountId?: string; readonly about?: string | undefined } = {}
       ): Effect.Effect<"sent" | "retry" | "refused"> =>
         Option.isNone(token)
           ? Effect.succeed("refused")
           : Effect.gen(function*() {
-            const payload = { chat_id: chatId, text, link_preview_options: { is_disabled: true } }
+            const payload = { chat_id: chatId, ...message, link_preview_options: { is_disabled: true } }
             const done = yield* record.sending({ method: "sendMessage", chatId: String(chatId), payload, ...meta })
             return yield* Effect.tryPromise({
               try: async () => {
@@ -85,21 +202,44 @@ export class Alerts extends Context.Service<Alerts, {
             )
           })
 
+      /** An admin by their Telegram name if they linked one ("@hrsh22"), else a short address. */
+      const nameOf = (by: string) =>
+        sql<{ telegram_name: string }>`SELECT telegram_name FROM telegram_links WHERE account_id = ${by}`.pipe(
+          Effect.map(([r]) =>
+            !r?.telegram_name
+              ? short(by)
+              : /^[A-Za-z0-9_]{5,32}$/.test(r.telegram_name)
+              ? `@${r.telegram_name}`
+              : r.telegram_name
+          ),
+          Effect.orElseSucceed(() => short(by))
+        )
+
       // ponytail: in-memory dedupe, resets on restart; fine for one process.
       const DEDUPE_MS = 60 * 60_000
       const lastSent = new Map<string, number>()
-      const admin = (text: string) =>
+      const admin = (alert: Alert) =>
         Effect.gen(function*() {
+          const line = plain(alert)
           const now = Date.now()
           for (const [t, at] of lastSent) if (at <= now - DEDUPE_MS) lastSent.delete(t)
           // A watcher raises the same alert every minute while its cause lasts: it's logged once an hour too,
           // so the log shows what else happened.
-          if (lastSent.has(text)) return
-          yield* Effect.logError(`ALERT [${where}] ${text}`)
+          if (lastSent.has(line)) return
+          yield* Effect.logError(`ALERT${place ? ` [${place}]` : ""} ${line}`)
           // Held while sending, so the same alert at the same moment isn't sent twice; only a delivered one counts.
-          lastSent.set(text, now)
+          lastSent.set(line, now)
           if (Option.isNone(adminChat)) return
-          if ((yield* telegram(adminChat.value, `⚠️ Luckout [${where}]: ${text}`)) !== "sent") lastSent.delete(text)
+          const name = alert.by === undefined ? undefined : yield* nameOf(alert.by)
+          const shown = render(alert, { name, place, web, cluster })
+          let sent = yield* telegram(adminChat.value, { ...shown, parse_mode: "HTML" })
+          // HTML or a button Telegram wouldn't take: the same alert as plain text, so it still arrives.
+          if (sent === "refused") {
+            sent = yield* telegram(adminChat.value, {
+              text: `${place ? `🧪 ${place}\n` : ""}${MARKS[alert.kind]} ${plain(alert, name)}`
+            })
+          }
+          if (sent !== "sent") lastSent.delete(line)
         })
 
       const customer = (accountId: string, text: string, about?: string) =>
@@ -107,7 +247,7 @@ export class Alerts extends Context.Service<Alerts, {
         sql<{ chat_id: string }>`SELECT chat_id::text AS chat_id FROM telegram_links WHERE account_id = ${accountId}`
           .pipe(
             Effect.flatMap((rows) =>
-              rows[0] ? telegram(rows[0].chat_id, text, { accountId, about }) : Effect.succeed("refused" as const)
+              rows[0] ? telegram(rows[0].chat_id, { text }, { accountId, about }) : Effect.succeed("refused" as const)
             ),
             Effect.map((d) => d !== "retry"),
             // Our own database failing isn't Telegram's: no retry loop over it.
