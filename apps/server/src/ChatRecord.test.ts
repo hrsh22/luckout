@@ -196,13 +196,16 @@ test("each completion is kept with what proves it, and the proof checks out from
     yield* record.attestation(check("n2", [nodeKey], 2_000), '{"report":2}')
     yield* record.attestation(check("n3", [nodeKey, other.address.toLowerCase()], 3_000), '{"report":3}')
     yield* record.attestation(check("n4", ["0xbad"], 4_000, false), '{"report":4}')
+    yield* record.attestation(check("n5", [nodeKey, nodeKey, nodeKey], 5_000), '{"report":5}')
     assert.deepEqual(
       (yield* sql<
         { nonce: string; report: string | null }
       >`SELECT nonce, report FROM agent_attestations ORDER BY nonce`)
         .map((r) => [r.nonce, r.report]),
-      [["n1", '{"report":1}'], ["n2", null], ["n3", '{"report":3}'], ["n4", null]]
+      [["n1", '{"report":1}'], ["n2", null], ["n3", '{"report":3}'], ["n4", null], ["n5", null]]
     )
+    const [shared] = yield* sql<{ keys: Array<string> }>`SELECT keys FROM agent_attestations WHERE nonce = 'n5'`
+    assert.deepEqual(shared?.keys, [nodeKey, gateway], "nodes sharing one key list it once")
 
     yield* record.incoming({ update_id: 1, message: { message_id: 1, date: 0, chat, from, text: "a $10 steam card" } })
     const request = JSON.stringify({ model: "m/x", messages: [{ role: "user", content: "a $10 steam card" }] })

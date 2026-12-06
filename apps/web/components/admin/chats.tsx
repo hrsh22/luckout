@@ -41,7 +41,7 @@ function ChatList({ initial }: { initial: string }) {
       body={data && (
         <>
           {data.length >= ADMIN_LIST_LIMIT ? `Latest ${ADMIN_LIST_LIMIT}` : data.length}{" "}
-          chats with the bot, newest first. Kept for a year.
+          {data.length === 1 ? "chat" : "chats"} with the bot, newest first. Kept for a year.
         </>
       )}
     >
@@ -76,7 +76,7 @@ function ChatRow({ c }: { c: AdminChat }) {
           </span>
         </span>
         {c.failed > 0 && <span className={`pill ${TONE.bad}`}>{c.failed} not delivered</span>}
-        <span className="text-sm text-ink-soft">{c.messages} messages</span>
+        <span className="text-sm text-ink-soft">{c.messages} {c.messages === 1 ? "message" : "messages"}</span>
         <span className="w-24 text-right text-sm text-muted">{ago(c.lastAt)}</span>
       </Link>
     </li>
