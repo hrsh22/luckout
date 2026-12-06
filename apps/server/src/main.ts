@@ -30,7 +30,7 @@ import { Bitrefill, NO_SUCH_VOUCHER } from "./Bitrefill.ts"
 import { Connect } from "./Connect.ts"
 import { DbLive } from "./Db.ts"
 import { CspReportsRoute } from "./CspReports.ts"
-import { Deposits, DepositsWebhook } from "./Deposits.ts"
+import { Deposits, DepositsWebhook, Watchlist } from "./Deposits.ts"
 import { edge } from "./Edge.ts"
 import { GuestClient, PriceClient } from "./GuestClient.ts"
 import { Lookups } from "./Lookups.ts"
@@ -494,7 +494,7 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
 const Services = Layer.mergeAll(Telegram.layer, Monitor, Admin.layer).pipe(
   // The bot makes 1Click Top-Ups as the app does.
   Layer.provideMerge(TopUp.layer),
-  Layer.provideMerge(Layer.mergeAll(Auth.layer, Purchases.layer, Deposits.layer)),
+  Layer.provideMerge(Layer.mergeAll(Auth.layer, Purchases.layer, Deposits.layer.pipe(Layer.provide(Watchlist.layer)))),
   // Swap builds on Solana (prepare, simulate), as Deposits does, which prices a new USDC account at Swap's SOL price.
   Layer.provideMerge(Layer.mergeAll(Sales.layer, Connect.layer, Swap.layer)),
   Layer.provideMerge(

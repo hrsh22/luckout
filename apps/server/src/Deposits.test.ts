@@ -5,22 +5,38 @@ import {
   getAssociatedTokenAddressSync
 } from "@solana/spl-token"
 import { Keypair, type PublicKey, Transaction } from "@solana/web3.js"
-import { Effect, Layer, ManagedRuntime } from "effect"
+import { NodeHttpServer } from "@effect/platform-node"
+import { ConfigProvider, Context, Effect, Layer, ManagedRuntime } from "effect"
+import { FetchHttpClient, HttpRouter } from "effect/http"
 import { SqlClient } from "effect/sql"
+import { createHmac } from "node:crypto"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { Alerts } from "./Alerts.ts"
 import { DbMemory } from "./Db.ts"
-import { Deposits } from "./Deposits.ts"
+import { Deposits, DepositsWebhook, Watchlist, WatchlistUnavailable } from "./Deposits.ts"
 import { Solana } from "./Solana.ts"
 import { Swap } from "./Swap.ts"
 import { solanaLayer, solanaWorld } from "./testing.ts"
 
 const USDC = 1_000_000n
 
-/** `env`: server settings over the test world's own. */
-const setup = (env: Record<string, string> = {}) => {
+/**
+ * `env`: server settings over the test world's own. `watch`: what Alchemy answers when the webhook's list changes;
+ * each change is kept in `watching`.
+ */
+const setup = (
+  env: Record<string, string> = {},
+  watch: (addresses: ReadonlyArray<string>) => Effect.Effect<void, WatchlistUnavailable> = () => Effect.void
+) => {
   const world = solanaWorld()
+  const watching: Array<ReadonlyArray<string>> = []
+  const watchlist = Layer.succeed(
+    Watchlist,
+    Watchlist.of({
+      add: (addresses) => Effect.andThen(Effect.sync(() => void watching.push(addresses)), watch(addresses))
+    })
+  )
   const told: Array<[string, string]> = []
   const alerted: Array<string> = []
   const alerts = Layer.succeed(
@@ -43,10 +59,10 @@ const setup = (env: Record<string, string> = {}) => {
   )
   // One database and one Deposits for the whole test, as in the server.
   const runtime = ManagedRuntime.make(
-    Deposits.layer.pipe(Layer.provideMerge(Layer.mergeAll(solana, DbMemory, alerts, swap)))
+    Deposits.layer.pipe(Layer.provideMerge(Layer.mergeAll(solana, DbMemory, alerts, swap, watchlist)))
   )
   const run = <A, E>(f: Effect.Effect<A, E, Deposits | Solana | SqlClient.SqlClient>) => runtime.runPromise(f)
-  return { world, told, alerted, run, done: () => runtime.dispose() }
+  return { world, told, alerted, watching, run, done: () => runtime.dispose() }
 }
 
 /** What the customer's wallet does with a prepared transaction: signs it, and hands it back. */
@@ -405,4 +421,137 @@ test("a customer who closed their own USDC account isn't given another at our co
   assert.equal(status.approved, true)
   assert.ok(before - lamportsOf(world, world.feePayer.publicKey) < RENT, "only the network fee")
   await done()
+})
+
+test("the sweep has the deposit webhook watch each approved Deposit Address's USDC account, once; a change Alchemy refused is tried again", async () => {
+  let refuse = true
+  const { world, watching, run, done } = setup(
+    {},
+    () => refuse ? Effect.fail(new WatchlistUnavailable({ message: "401" })) : Effect.void
+  )
+  try {
+    const wallet = await approved(run)
+    // Signed in, with a USDC account someone else opened, but never approved: nothing there can be moved, so nothing
+    // to watch.
+    const stranger = Keypair.generate()
+    await run(Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql`INSERT INTO known_accounts (account_id) VALUES (${stranger.publicKey.toBase58()})`
+    ))
+    const strangerUsdc = usdcOf(world, stranger.publicKey)
+    world.send(
+      [createAssociatedTokenAccountIdempotentInstruction(
+        world.owner.publicKey,
+        strangerUsdc,
+        stranger.publicKey,
+        world.mint
+      )],
+      [world.owner]
+    )
+    world.give(strangerUsdc, 2n * USDC)
+    const usdc = usdcOf(world, wallet.publicKey).toBase58()
+    const sweep = () => run(Effect.flatMap(Deposits, (d) => d.sweep))
+    await sweep()
+    // The sweep the server starts with may have asked too.
+    assert.ok(watching.length > 0 && watching.every((w) => w.length === 1 && w[0] === usdc), "only the approved one")
+    refuse = false
+    const refused = watching.length
+    await sweep()
+    await sweep()
+    assert.deepEqual(watching.slice(refused), [[usdc]], "tried again, then left alone once it went through")
+    const other = await approved(run)
+    await sweep()
+    assert.deepEqual(watching.slice(refused + 1), [[usdcOf(world, other.publicKey).toBase58()]], "only the new one")
+  } finally {
+    await done()
+  }
+})
+
+/** Alchemy's webhook API, faked at fetch: each change of the list, with the token it came with. */
+const fakeAlchemy = (status = 200) => {
+  const changes: Array<{ url: string; method: string; token: string | null; body: any }> = []
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init)
+    changes.push({
+      url: request.url,
+      method: request.method,
+      token: request.headers.get("x-alchemy-token"),
+      body: await request.json()
+    })
+    return status === 200 ? Response.json({}) : new Response("Unauthorized", { status })
+  }) as typeof globalThis.fetch
+  return { fetch, changes }
+}
+const watchlistWith = (env: Record<string, string>, alchemy: ReturnType<typeof fakeAlchemy>) =>
+  Effect.runPromise(
+    Layer.build(Watchlist.layer.pipe(
+      Layer.provide(Layer.succeed(FetchHttpClient.Fetch, alchemy.fetch)),
+      Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env })))
+    )).pipe(Effect.map((ctx) => Context.get(ctx, Watchlist)), Effect.scoped)
+  )
+const ALCHEMY = { ALCHEMY_WEBHOOK_ID: "wh_1", ALCHEMY_AUTH_TOKEN: "team-token", ALCHEMY_WEBHOOK_SIGNING_KEY: "key" }
+
+test("the watchlist adds addresses to the webhook 500 at a time, with the team's token, and removes none", async () => {
+  const alchemy = fakeAlchemy()
+  const watchlist = await watchlistWith(ALCHEMY, alchemy)
+  const addresses = Array.from({ length: 1001 }, () => Keypair.generate().publicKey.toBase58())
+  await Effect.runPromise(watchlist.add(addresses))
+  assert.deepEqual(
+    alchemy.changes.map((c) => [c.method, c.url, c.token, c.body.webhook_id, c.body.addresses_to_remove]),
+    [
+      ["PATCH", "https://dashboard.alchemy.com/api/update-webhook-addresses", "team-token", "wh_1", []],
+      ["PATCH", "https://dashboard.alchemy.com/api/update-webhook-addresses", "team-token", "wh_1", []],
+      ["PATCH", "https://dashboard.alchemy.com/api/update-webhook-addresses", "team-token", "wh_1", []]
+    ]
+  )
+  assert.deepEqual(alchemy.changes.flatMap((c) => c.body.addresses_to_add), addresses)
+  assert.deepEqual(alchemy.changes.map((c) => c.body.addresses_to_add.length), [500, 500, 1])
+})
+
+test("the watchlist fails on a refusal without the token in its message, and watches nothing unless all three settings are set", async () => {
+  const refused = fakeAlchemy(401)
+  const watchlist = await watchlistWith(ALCHEMY, refused)
+  const e = await Effect.runPromise(Effect.flip(watchlist.add(["x"])))
+  assert.ok(e instanceof WatchlistUnavailable)
+  assert.doesNotMatch(e.message, /team-token/)
+  const { ALCHEMY_WEBHOOK_SIGNING_KEY: _, ...noKey } = ALCHEMY
+  const { ALCHEMY_AUTH_TOKEN: __, ...noToken } = ALCHEMY
+  for (const env of [{}, noKey, noToken]) {
+    const alchemy = fakeAlchemy()
+    await Effect.runPromise((await watchlistWith(env, alchemy)).add(["x"]))
+    assert.deepEqual(alchemy.changes, [], `nothing sent with only ${Object.keys(env).join(", ") || "nothing"}`)
+  }
+})
+
+test("the webhook route sweeps soon on a delivery signed with our key, and refuses any other", async () => {
+  let nudged = 0
+  const deposits = Layer.succeed(
+    Deposits,
+    { nudge: Effect.sync(() => void nudged++) } as unknown as Deposits["Service"]
+  )
+  const { handler, dispose } = HttpRouter.toWebHandler(
+    DepositsWebhook.pipe(
+      Layer.provide([deposits, NodeHttpServer.layerHttpServices]),
+      Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ALCHEMY_WEBHOOK_SIGNING_KEY: "key" } })))
+    ),
+    { disableLogger: true }
+  )
+  try {
+    const body = JSON.stringify({ webhookId: "wh_1", type: "ADDRESS_ACTIVITY", event: {} })
+    const post = (signature: string) =>
+      handler(
+        new Request("http://api/webhooks/deposits", {
+          method: "POST",
+          body,
+          headers: { "x-alchemy-signature": signature }
+        })
+      )
+    const signed = createHmac("sha256", "key").update(body).digest("hex")
+    assert.equal((await post(signed)).status, 200)
+    assert.equal((await post(createHmac("sha256", "not-key").update(body).digest("hex"))).status, 401)
+    assert.equal((await post("")).status, 401)
+    assert.equal(nudged, 1, "only the signed one")
+  } finally {
+    await dispose()
+  }
 })
