@@ -42,6 +42,14 @@ fi
 previous=$(git rev-parse HEAD)
 git checkout -q -B "$branch" "$target"
 commit=$(git rev-parse HEAD)
+# The commit the running server was started from, written once it answered (below). When nothing it runs changed since
+# (.github/inputs.sh, "server-run": a change to the web, the docs or the tests), it keeps running: a restart would only
+# drop Telegram's connection and the purchases in progress for nothing.
+running="$(git rev-parse --git-dir)/luckout-running"
+if [ -s "$running" ] && bash .github/inputs.sh same server-run "$(cat "$running")" "$commit" 2>/dev/null; then
+  echo "$network $branch ${commit:0:7} (was ${previous:0:7}): the server is unchanged since $(cut -c1-7 "$running"), so it keeps running"
+  exit 0
+fi
 if ! pnpm install --frozen-lockfile --filter @luckout/server... >/dev/null; then
   # The running server still has the old code loaded. Put the old source back, so that if it restarts
   # by itself it doesn't start the new source on the old dependencies.
@@ -63,14 +71,26 @@ before=$(pm2 pid luckout-api | tail -n 1)
 # process went on answering /health while the deploy reported success.
 pm2 startOrReload deploy/ecosystem.config.cjs --update-env >/dev/null || failed "pm2 could not reload the server for $commit"
 pm2 save >/dev/null || failed "pm2 save failed, so after a reboot pm2 would bring back its old process list"
-started=$(pm2 pid luckout-api | tail -n 1)
-sleep 5
-# The port opens a few seconds before the server answers, and a request in that gap is never answered:
-# without a timeout this waited forever and held up every later deploy. Up to about two minutes in all.
-health=$(curl -fsS -m 10 --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/health") \
-  || failed "the server at $commit did not answer /health (pm2 logs luckout-api --lines 100)"
-# /health says a server answers, not which one. Node reads the source when it starts, so the answer comes
-# from this commit only if pm2 is running a process it started after the checkout, and still the same one.
-[ -n "$started" ] && [ "$started" != 0 ] && [ "$started" != "$before" ] && [ "$(pm2 pid luckout-api | tail -n 1)" = "$started" ] \
-  || failed "pm2 is not running one steady new process for $commit (pid before $before, after ${started:-none}): pm2 list"
-echo "$network $branch ${commit:0:7} (was ${previous:0:7}): health $health, served by pid $started, started by this deploy"
+# The port opens a few seconds before the server answers, and a request in that gap is never answered: each try has a
+# timeout, or one hung request held up every later deploy. Asked every second, for up to two and a half minutes.
+answers() {
+  curl -fsS -m 5 --retry 150 --retry-delay 1 --retry-max-time 150 --retry-all-errors -o /dev/null -w '%{http_code}' \
+    "http://127.0.0.1:$port/health"
+}
+# /health says a server answers, not which one. Node reads the source when it starts, so the answer comes from this
+# commit when pm2 runs a process it started after the checkout (any but the one before) that stayed the same while it
+# answered. pm2 may have started it again meanwhile, as when the RPC didn't answer its first read of the program's
+# Config: that one is new too, and is asked again. A server that keeps stopping fails the deploy.
+restarts=0
+while :; do
+  pid=$(pm2 pid luckout-api | tail -n 1)
+  health=$(answers) || failed "the server at $commit did not answer /health (pm2 logs luckout-api --lines 100)"
+  [ "$(pm2 pid luckout-api | tail -n 1)" != "$pid" ] || break
+  restarts=$((restarts + 1))
+  [ "$restarts" -lt 3 ] || failed "pm2 keeps starting the server at $commit again: pm2 logs luckout-api --lines 100"
+done
+[ -n "$pid" ] && [ "$pid" != 0 ] && [ "$pid" != "$before" ] \
+  || failed "pm2 is not running a new process for $commit (pid before $before, now ${pid:-none}): pm2 list"
+echo "$commit" > "$running"
+again=$([ "$restarts" = 0 ] || echo ", after pm2 started it $restarts more time(s)")
+echo "$network $branch ${commit:0:7} (was ${previous:0:7}): health $health, served by pid $pid, started by this deploy$again"

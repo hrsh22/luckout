@@ -270,7 +270,7 @@ A release goes in this order: the program (upgraded by hand, staging's first), t
 - **The web:**
   - Vercel's Instant Rollback brings back the previous production deployment. On the Hobby plan it only goes back one.
   - Fixing forward is safer when the server changed too.
-  - If a release's web never deployed, call the branch's Deploy Hook without echoing its URL: `read -rs HOOK && curl -fsS -X POST "$HOOK"; unset HOOK`.
+  - If a release's web never deployed, re-run the CI run's `web` job. A production build it left staged (built, not promoted) can be promoted by hand: Vercel, Deployments, the build, Promote.
 - **The last resort: a dump.** Restore it as in [Restoring from a dump](#restoring-from-a-dump). Everything recorded after it is lost from the database and has to be read back from the chain. Before a release, take one by hand: `(umask 077; pg_dump -h 127.0.0.1 -U <role> <db> | gzip > ~/backups/prerelease-$(date +%F).sql.gz)`.
 
 ## Restoring from a dump
