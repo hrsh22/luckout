@@ -7,7 +7,7 @@ import { test } from "node:test"
 import { Alerts } from "./Alerts.ts"
 import { Bitrefill, type InvoiceFacts } from "./Bitrefill.ts"
 import { DbMemory } from "./Db.ts"
-import { COSIGN_ALERT, invoiceWord, LOW_LINES, Monitor, refundReminders, refundWatch } from "./Monitor.ts"
+import { COSIGN_ALERT, invoiceWord, LOW_LINES, Monitor, refundReminders, refundWatch, setAlertLine } from "./Monitor.ts"
 import { decodeAccount, encode } from "./Program.ts"
 import { sealWith } from "./Seal.ts"
 import { CHECKOUT_OPEN_STEPS, OPEN_STEPS } from "./Purchases.ts"
@@ -306,6 +306,26 @@ test("the fee payer's SOL and the Pay Wallet's float: said when they drop and on
   )
   assert.deepEqual(r, { dropped: [1, 1], restarted: [1, 1], recovered: [1, 1], droppedAgain: [1, 2], dayLater: [1, 3] })
   assert.match(alerts.find((a) => a.startsWith("the Pay Wallet's float"))!, /down to 50 USDC/)
+})
+
+test("the alert lines an admin sets replace the built-in ones", async () => {
+  const world = healthyWorld()
+  setSol(world, world.feePayer.publicKey, LOW_LINES.feePayer / 2n)
+  setTokens(world, world.payWalletUsdc, 200n * USDC)
+  const lines = (feePayer: bigint, float: bigint) =>
+    Effect.andThen(setAlertLine("feePayer", Number(feePayer), "boss"), setAlertLine("float", Number(float), "boss"))
+  const said = (alerts: ReadonlyArray<string>) => alerts.map((a) => a.split(" ").slice(0, 3).join(" "))
+  assert.deepEqual(said(await round(world, Effect.void)), ["the fee payer"], "the built-in lines: 0.5 SOL and $100")
+  assert.deepEqual(
+    said(await round(world, lines(LOW_LINES.feePayer / 4n, 300n * USDC))),
+    ["the Pay Wallet's"],
+    "the fee payer's line moved under its SOL, the float's over its USDC"
+  )
+  assert.match(
+    (await round(world, lines(LOW_LINES.feePayer, 0n)))[0]!,
+    /has under 0\.5 SOL left/,
+    "the alert names the line in use"
+  )
 })
 
 test("the owner hears when customers' transactions we pay for reach 2,000 in a day, with the busiest account", async () => {

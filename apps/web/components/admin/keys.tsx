@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Sheet } from "@/components/ui/sheet"
 import { errorMessage, mutate } from "@/lib/api"
 import { explorer } from "@/lib/chain"
-import { toLamports, toMicro, usd } from "@/lib/format"
+import { dollars, solField, toLamports, toMicro, usd } from "@/lib/format"
 import { useSession } from "@/lib/session"
 import type { AdminOverview } from "@luckout/api"
 import { ArrowRight, Fuel, Plus } from "lucide-react"
@@ -33,6 +33,7 @@ const COPY = {
 
 export function KeyTile({ k, owner, ownerAddress }: { k: Key; owner: Owner; ownerAddress: string }) {
   const [open, setOpen] = useState<Move>()
+  const [alerting, setAlerting] = useState(false)
   const [balance, line] = [BigInt(k.balance), BigInt(k.alertBelow)]
   const low = balance < line
   // The bar is full at four times the alert line, so the line sits at a quarter.
@@ -56,7 +57,15 @@ export function KeyTile({ k, owner, ownerAddress }: { k: Key; owner: Owner; owne
         <span className="absolute top-[-3px] left-1/4 h-3.5 w-0.5 rounded-full bg-ink/30" aria-hidden="true" />
       </div>
       <p className="mt-2 text-xs text-muted">
-        Alert under {show(k.alertBelow)} · <AddressLink address={k.address} />
+        Alert under {show(k.alertBelow)}{" "}
+        <button
+          type="button"
+          className="font-semibold text-ink underline underline-offset-2"
+          onClick={() => setAlerting(true)}
+        >
+          Change
+        </button>{" "}
+        · <AddressLink address={k.address} />
       </p>
       <div className="mt-auto flex flex-wrap gap-2 pt-5">
         <Button size="sm" variant={low ? "primary" : "soft"} onClick={owner.asOwner(() => setOpen("fund"))}>
@@ -67,7 +76,68 @@ export function KeyTile({ k, owner, ownerAddress }: { k: Key; owner: Owner; owne
         </Button>
       </div>
       <KeySheet k={k} move={open} owner={owner} ownerAddress={ownerAddress} onClose={() => setOpen(undefined)} />
+      <AlertSheet k={k} open={alerting} onClose={() => setAlerting(false)} />
     </div>
+  )
+}
+
+const ALERT_PICKS = {
+  feePayer: [
+    { label: "0.1 SOL", micro: 100_000_000 },
+    { label: "0.25 SOL", micro: 250_000_000 },
+    { label: "0.5 SOL", micro: 500_000_000 }
+  ],
+  payWallet: [
+    { label: "$25", micro: 25_000_000 },
+    { label: "$50", micro: 50_000_000 },
+    { label: "$100", micro: 100_000_000 }
+  ]
+} as const
+
+/** Where the card says Low and the admins get an alert: any admin can move it, no wallet needed. */
+function AlertSheet({ k, open, onClose }: { k: Key; open: boolean; onClose: () => void }) {
+  const { token } = useSession()
+  const fee = k.role === "feePayer"
+  const [amount, setAmount] = useState("")
+  useEffect(() => {
+    if (open) setAmount((fee ? solField : dollars)(Number(k.alertBelow)))
+  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+  const units = (fee ? toLamports : toMicro)(amount)
+  const show = amountText(k)
+  const save = async () => {
+    try {
+      await mutate({ admin: [] }, (c) => c.admin.alertLine({ payload: { role: k.role, below: units } }), token)
+      toast.success(`${COPY[k.role].label}: alert under ${show(units)}`)
+      return true
+    } catch (e) {
+      toast.error(errorMessage(e))
+      return false
+    }
+  }
+  return (
+    <Sheet
+      open={open}
+      onOpenChange={(v) => !v && onClose()}
+      title={`When ${COPY[k.role].name} is low`}
+      description="Under this, the card says Low and the admins get an alert."
+    >
+      <div className="flex flex-col gap-5">
+        <AmountField
+          label={`Alert line in ${fee ? "SOL" : "USDC"}`}
+          value={amount}
+          onChange={setAmount}
+          sol={fee}
+          picks={ALERT_PICKS[k.role]}
+        />
+        <Button
+          size="lg"
+          disabled={!(units > 0) || String(units) === k.alertBelow}
+          onClick={async () => (await save()) && onClose()}
+        >
+          Alert under {units > 0 ? show(units) : "…"}
+        </Button>
+      </div>
+    </Sheet>
   )
 }
 
