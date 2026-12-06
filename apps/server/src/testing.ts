@@ -342,6 +342,7 @@ export const solanaWorld = (): SolanaWorld => {
     }
   }
   const chain = Chain.of({
+    lookEvery: "1 millis",
     // Read when run, as the RPC does: Solana.config is one Effect made at start and run on every read.
     accounts: (keys) =>
       Effect.sync(() => keys.map((k) => {
