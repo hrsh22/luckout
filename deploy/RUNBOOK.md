@@ -184,7 +184,7 @@ While sales are stopped or the program is paused, waiting checkouts keep their p
 The server moves USDC from each Deposit Address into its customer's Balance (`deposit_for`):
 
 - in a sweep every two minutes;
-- at once on Alchemy's webhook, if `ALCHEMY_WEBHOOK_SIGNING_KEY` is set.
+- within seconds on Alchemy's webhook, if it's set up (`ALCHEMY_WEBHOOK_ID`, `ALCHEMY_WEBHOOK_SIGNING_KEY` and `ALCHEMY_AUTH_TOKEN`). The sweep adds each newly approved Deposit Address's USDC account to it. When Alchemy refuses, the log says `the deposit webhook couldn't watch …` and the next sweep tries again. Until then, those deposits wait for the two-minute sweep.
 
 Less than 1 USDC waits until more arrives. Only customers in `known_accounts` (everyone who has signed in) are swept.
 

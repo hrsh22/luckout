@@ -91,7 +91,10 @@ The `.env` in the repo root on the site user (mode 600). On mainnet the server r
 - `SESSION_SECRET` and `REDEMPTION_KEY` (`openssl rand -hex 32` each; back up `REDEMPTION_KEY`: without it, stored codes can't be read)
 - `SOLANA_CLUSTER=mainnet`, `SOLANA_PROGRAM_ID`, `SOLANA_RPC_URL` (a paid RPC; never Reown's, which answers `getBlockHeight` with the slot), and the three keys above. `SOLANA_PRIORITY_MICROLAMPORTS` (default 10,000) raises the priority fee when mainnet is busy. `SOLANA_DAILY_COSIGNS` (default 50) is how many transactions a day the fee payer pays for each customer account. The owner hears of it when all accounts together pass 2,000 in a day.
 - `PRIVY_APP_ID`: the environment's Privy app. In Privy's dashboard, "Return user data in an identity token" must be on, and the site's domain allowed.
-- `ALCHEMY_WEBHOOK_SIGNING_KEY` (optional): Alchemy's Address Activity webhook to `https://<api>/webhooks/deposits` sweeps a deposit at once. Without it, the sweep every two minutes does the work.
+- Alchemy's Address Activity webhook (optional), so a deposit is swept within seconds. Without it, the sweep every two minutes does the work. In Alchemy's dashboard, under Webhooks, create one for Solana Mainnet that calls `https://<api>/webhooks/deposits`, with no addresses: the server adds each customer's USDC account after their approval, and all of them again after a restart. Each environment needs its own webhook. Set all three or none:
+  - `ALCHEMY_WEBHOOK_ID`, the webhook's id
+  - `ALCHEMY_WEBHOOK_SIGNING_KEY`, its signing key
+  - `ALCHEMY_AUTH_TOKEN`, the team's auth token from the top of the Webhooks page
 - Bitrefill: `BITREFILL_API_KEY` (reads the catalog), and a guest client ([below](#a-bitrefill-client-for-guest-checkout-adr-0012)).
 - `JUPITER_API_KEY` (USDT and ORE swaps; each environment its own), `ONECLICK_API_KEY` (Top-Ups from other chains)
 - `TELEGRAM_BOT_TOKEN`, `ALERT_TELEGRAM_CHAT_ID` (alerts reach a human), `NEAR_AI_API_KEY` (the bot's model)
