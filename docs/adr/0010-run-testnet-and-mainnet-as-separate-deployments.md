@@ -1,5 +1,7 @@
 # Run testnet and mainnet as separate deployments
 
+**Partly superseded by ADR-0015 (2026-11-27):** staging and production stay separate deployments that share nothing that moves money. The testnet deployment goes: tests and development run on a local validator, and devnet is only for trying the program. The hosted testnet is retired at the Solana release.
+
 Luckout moves real money on mainnet while the testnet demo stays open to anyone. Switching one deployment between the two networks was rejected: a single server and database flipping between test and real money could point a real purchase at the test contract, mix test orders into real accounting, or use a testnet key on mainnet. The wallet's network and the contract ids are also built into the web app at build time.
 
 So the deployments never share anything that could move money:
