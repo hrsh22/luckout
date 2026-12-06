@@ -53,7 +53,7 @@ const chainUnavailable = (e: { readonly message: string }) =>
     Effect.as(new ChainUnavailable({ message: "Solana isn't answering right now. Try again in a moment." }))
   )
 
-/** The program's public state, from its Config (ADR-0015): what the landing page, the shop and Fairness show. */
+/** The program's public state, from its Config (ADR-0015): what the landing page and the shop show. */
 export const readProgram = Effect.gen(function*() {
   const solana = yield* Solana
   const c = yield* solana.recentConfig
