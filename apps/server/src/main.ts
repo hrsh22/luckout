@@ -478,6 +478,8 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
         CurrentAccount.use((a) => admin.sendOwner(a.accountId, payload.transaction)).pipe(
           Effect.map((s) => new Submitted(s))
         ),
+      alertLine: ({ payload }) =>
+        Effect.flatMap(signedInAdmin, (by) => admin.setAlertLine(by, payload.role, payload.below)),
       withdraw: ({ payload }) =>
         Effect.flatMap(
           signedInAdmin,

@@ -794,6 +794,15 @@ export const AdminWithdraw = Schema.Union([
 ])
 export type AdminWithdraw = typeof AdminWithdraw.Type
 
+/**
+ * Where the admins hear our fee payer's SOL (lamports) or the Pay Wallet's USDC (micro-USDC) is low, and its card says
+ * Low: up to a million of either unit's whole (1,000 SOL, $1,000,000).
+ */
+export const AlertLine = Schema.Struct({
+  role: Schema.Literals(["feePayer", "payWallet"]),
+  below: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1_000_000_000_000 }))
+})
+
 /** Rows the admin's Purchases and Users pages get at most, newest first. */
 export const ADMIN_LIST_LIMIT = 300
 
@@ -904,6 +913,7 @@ export class AdminOverview extends Schema.Class<AdminOverview>("AdminOverview")(
     /** The Pay Wallet's USDC account, which the program pays and repays: a detail, never where to send (an exchange can strand USDC sent to it). */
     usdcAccount: Schema.optional(Schema.String),
     balance: Schema.String,
+    /** The admins hear when it drops under this (`alertLine` changes it). */
     alertBelow: Schema.String,
     /** What Withdraw can take: the fee payer keeps enough for its own fees, the Pay Wallet the refunds it owes. */
     withdrawable: Schema.String
@@ -1181,6 +1191,12 @@ export class AdminApi extends HttpApiGroup.make("admin").add(
     payload: Schema.Struct({ transaction: Schema.String.check(Schema.isMaxLength(4096)) }),
     success: Submitted,
     error: [NotFound, AdminInvalid]
+  }),
+  /** Changes where the admins hear our fee payer or the Pay Wallet is low. */
+  HttpApiEndpoint.post("alertLine", "/admin/alert-line", {
+    payload: AlertLine,
+    success: HttpApiSchema.NoContent,
+    error: [NotFound]
   }),
   /** Money back to the owner from our fee payer or the Pay Wallet; waits until it lands. */
   HttpApiEndpoint.post("withdraw", "/admin/withdraw", {

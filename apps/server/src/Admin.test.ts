@@ -675,6 +675,26 @@ test("the owner funds our fee payer and the Pay Wallet from their own wallet, on
     })
   ))
 
+test("an admin moves where the fee payer and the Pay Wallet count as low, the cards show it, and the admins hear who did", () =>
+  asOwner(() =>
+    Effect.gen(function*() {
+      const admin = yield* Admin
+      const lines = () => Effect.map(admin.overview, (o) => o.keys.map((k) => [k.role, k.alertBelow]))
+      assert.deepEqual(
+        yield* lines(),
+        [["feePayer", String(500_000_000)], ["payWallet", String(100 * USDC)]],
+        "0.5 SOL and $100 until one is set"
+      )
+      yield* admin.setAlertLine("boss", "feePayer", 250_000_000)
+      yield* admin.setAlertLine("boss", "payWallet", 40 * USDC)
+      assert.deepEqual(yield* lines(), [["feePayer", "250000000"], ["payWallet", String(40 * USDC)]])
+      assert.deepEqual(alerts.slice(-2), [
+        "boss set the fee payer's alert line to 0.25 SOL",
+        "boss set the Pay Wallet's alert line to $40.00"
+      ])
+    })
+  ))
+
 test("the owner names a new operator and Pay Wallet, and hands over to a proposed owner who accepts in their own wallet", () =>
   asOwner((w, sign) =>
     Effect.gen(function*() {
