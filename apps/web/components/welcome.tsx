@@ -1,11 +1,11 @@
 "use client"
 
-import { Avatar, shortAccount } from "@/components/avatar"
+import { Avatar } from "@/components/avatar"
 import { CheckoutEmailForm } from "@/components/checkout-email"
 import { AddFundsPanel } from "@/components/funds"
 import { HelpLink } from "@/components/help-link"
 import { ModePicker } from "@/components/mode-picker"
-import { useSignInWays, WayIcon, wayText } from "@/components/sign-in-ways"
+import { accountName, useSignInWays, WayIcon, wayText } from "@/components/sign-in-ways"
 import { Money } from "@/components/money"
 import { TelegramLink } from "@/components/telegram-link"
 import { Button } from "@/components/ui/button"
@@ -182,8 +182,8 @@ export function Welcome({ onDone }: { onDone: () => void }) {
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="card flex flex-col gap-2 p-6">
                   <span className="flex items-center gap-2 text-sm text-muted">
-                    <Avatar id={accountId} size={20} />
-                    {shortAccount(accountId)}
+                    <Avatar id={accountId} size={20} className="shrink-0" />
+                    <span className="min-w-0 truncate">{accountName(current, accountId)}</span>
                   </span>
                   <span className="font-display text-4xl font-extrabold">
                     <Money micro={account?.balance ?? 0} down />
