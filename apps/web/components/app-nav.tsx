@@ -221,10 +221,10 @@ function AccountMenu({ id }: { id: string }) {
               </div>
               <Menu.Item
                 className={item}
-                onClick={() => navigator.clipboard.writeText(id).then(() => toast.success("Deposit Address copied"))}
+                onClick={() => navigator.clipboard.writeText(id).then(() => toast.success("Account address copied"))}
               >
-                {/* The account's own address, the one Add funds shows: not the wallet they may sign in with. */}
-                <Copy size={18} className="text-muted" />Copy Deposit Address
+                {/* The account's own address, not the wallet they may sign in with. */}
+                <Copy size={18} className="text-muted" />Copy account address
                 <span className="ml-auto text-sm font-normal text-muted tabular-nums">{shortAccount(id)}</span>
               </Menu.Item>
               <Menu.Item className={item} onClick={() => router.push("/settings")}>

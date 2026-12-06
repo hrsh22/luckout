@@ -35,7 +35,7 @@ export const wayWho = (a: Linked) => {
 
 /**
  * The account as its owner knows it, wherever it's named (nav pill, menu, Welcome): the email, @handle or outside
- * wallet they sign in with, else the account's own address (their Deposit Address).
+ * wallet they sign in with, else the account's own address.
  */
 export const accountName = (current: Linked | undefined, id: string) => (current && wayWho(current)) || shortAccount(id)
 
