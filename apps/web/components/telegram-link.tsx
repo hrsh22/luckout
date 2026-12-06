@@ -31,30 +31,30 @@ export function TelegramLink() {
     void invalidate({ telegram: [] })
     return s
   }
+  /** Once Privy has the link (just made, or kept since sign-up): reading it again connects it here. */
+  const reread = () =>
+    synced().then(
+      (s) =>
+        s?.linked
+          ? void toast.success(`Telegram connected${s.telegramName ? ` to ${s.telegramName}` : ""}`)
+          : void toast.error("Telegram didn't connect. Try again."),
+      (e) => void toast.error(errorMessage(e))
+    ).finally(() => setBusy(false))
   const { linkTelegram } = useLinkAccount({
-    onSuccess: () =>
-      void synced().then(
-        (s) => toast.success(`Telegram connected${s?.telegramName ? ` to ${s.telegramName}` : ""}`),
-        (e) => toast.error(errorMessage(e))
-      ).finally(() => setBusy(false)),
+    onSuccess: () => void reread(),
     onError: (code) => {
+      // Privy holds one Telegram per account, and this one has it already.
+      if (code === "cannot_link_more_of_type") return void reread()
       setBusy(false)
       if (code === "linked_to_another_user") toast.error("That Telegram is linked to another account.")
       else if (code !== "exited_link_flow") toast.error(`Telegram didn't connect (${code}). Try again.`)
     }
   })
 
-  const connect = async () => {
+  const connect = () => {
     setBusy(true)
-    if (!user?.telegram) return linkTelegram()
-    // Privy still has it linked: reading it again connects it here.
-    try {
-      const s = await synced()
-      toast.success(`Telegram connected${s?.telegramName ? ` to ${s.telegramName}` : ""}`)
-    } catch (e) {
-      toast.error(errorMessage(e))
-    }
-    setBusy(false)
+    if (user?.telegram) void reread()
+    else linkTelegram()
   }
   const disconnect = async () => {
     setBusy(true)
@@ -109,7 +109,7 @@ export function TelegramLink() {
           </div>
         )
         : (
-          <Button loading={busy} onClick={() => void connect()} disabled={!s.botUrl}>
+          <Button loading={busy} onClick={connect} disabled={!s.botUrl}>
             {s.botUrl ? "Connect Telegram" : "Bot offline"}
           </Button>
         )}
