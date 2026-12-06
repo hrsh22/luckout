@@ -288,7 +288,8 @@ export class ChatRecord extends Context.Service<ChatRecord, {
         quietly(
           "a TEE check",
           Effect.gen(function*() {
-            const keys = [...a.modelKeys, a.gatewayKey]
+            // Model nodes can share one key: each key once.
+            const keys = [...new Set([...a.modelKeys, a.gatewayKey])]
             // The report is the evidence for its keys: kept when one of them has none yet.
             const covered = a.ok && report
               ? new Set(
