@@ -12,6 +12,7 @@ Pay the price, or add a little for a provably fair chance at cashback. Either wa
 **[Open the app](https://www.luckout.wtf)** · [Docs](https://www.luckout.wtf/docs) · [Is it fair?](https://www.luckout.wtf/fair) · [Telegram bot](https://t.me/luckoutbot)
 
 [![CI](https://github.com/hrsh22/luckout/actions/workflows/ci.yml/badge.svg)](https://github.com/hrsh22/luckout/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/hrsh22/luckout)](https://github.com/hrsh22/luckout/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 </div>
