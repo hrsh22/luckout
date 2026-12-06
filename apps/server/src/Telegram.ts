@@ -30,6 +30,7 @@ import {
 import { Alerts } from "./Alerts.ts"
 import { makeAttestation } from "./Attestation.ts"
 import { Bitrefill, MIN_PRICE } from "./Bitrefill.ts"
+import { ChatRecord } from "./ChatRecord.ts"
 import { accountOf, Deposits } from "./Deposits.ts"
 import { Purchases } from "./Purchases.ts"
 import { closedMessage, Sales } from "./Sales.ts"
@@ -622,8 +623,10 @@ export class Telegram extends Context.Service<Telegram, {
       const webOrigin = yield* Config.String("WEB_ORIGIN").pipe(Config.withDefault("http://localhost:3000"))
       const testnet = (yield* Cluster) !== "mainnet"
 
+      const record = yield* ChatRecord
       const bot = Option.isSome(token) ? new Bot(Redacted.value(token.value)) : undefined
-      bot?.api.config.use(noLinkPreviews)
+      // Every call that shows something in a chat is recorded (ADR-0019), as it goes out: inside noLinkPreviews.
+      bot?.api.config.use(record.calls, noLinkPreviews)
 
       const botName = bot
         ? yield* Effect.promise(() => bot.api.getMe().then((me) => me.username, () => undefined))
@@ -675,7 +678,13 @@ export class Telegram extends Context.Service<Telegram, {
       const ai = Option.isSome(aiKey)
         ? { apiKey: Redacted.value(aiKey.value), baseURL: aiBase, model: aiModel }
         : undefined
-      const tee = ai && makeAttestation(ai, (message) => void run(alerts.admin(message)))
+      const tee = ai &&
+        makeAttestation(
+          ai,
+          (message) => void run(alerts.admin(message)),
+          undefined,
+          (a, report) => void run(record.attestation(a, report))
+        )
       if (tee) yield* Effect.promise(tee.refresh).pipe(Effect.repeat(Schedule.spaced("1 hour")), Effect.forkScoped)
       const agent = ai && tee
         ? makeAgent({
@@ -689,7 +698,8 @@ export class Telegram extends Context.Service<Telegram, {
           testnet,
           web: webOrigin,
           ...ai,
-          verify: tee.verify
+          verify: tee.verify,
+          keep: (accountId, c) => void run(record.completion(accountId, c))
         })
         : undefined
       const attestation = Effect.suspend(() => {
@@ -708,6 +718,11 @@ export class Telegram extends Context.Service<Telegram, {
           .then((r) => r[0]?.account_id)
 
       bot.use(privateOnly)
+      // Everything that comes in is recorded before it's handled, what the bot ignores too (ADR-0019).
+      bot.use(async (ctx, next) => {
+        await run(record.incoming(ctx.update))
+        await next()
+      })
 
       // grammY handles updates one at a time, so slow work (the LLM, a purchase) runs detached:
       // one chat waiting never holds up another. Each chat's jobs still run in order.

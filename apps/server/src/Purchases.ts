@@ -833,7 +833,8 @@ export class Purchases extends Context.Service<Purchases, {
             : `your ${rows.length} cards`
           yield* alerts.customer(
             rows[0]!.account_id,
-            `The ${amount} still owed for ${what} is back in your Luckout balance.`
+            `The ${amount} still owed for ${what} is back in your Luckout balance.`,
+            `checkout:${checkoutId}`
           )
         })
       /**
@@ -1677,7 +1678,7 @@ export class Purchases extends Context.Service<Purchases, {
           : lines[0]!
         // Telegram didn't take it (no answer, or it limited us): the reconciler sends it again, as for a Top-Up's.
         return Effect.flatMap(
-          alerts.customer(accountId, text),
+          alerts.customer(accountId, text, `checkout:${rows[0]!.checkout_id}`),
           (sent) =>
             sent
               ? Effect.void

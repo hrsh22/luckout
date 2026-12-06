@@ -1,5 +1,7 @@
 # Buy as a guest through Bitrefill's MCP and pay each order from the Base Wallet
 
+**Partly superseded by ADR-0015 (2026-11-27):** guest orders through Bitrefill's MCP and Bitrefill Connections still hold. The Base Wallet and its Base Float are gone: the Pay Wallet, a key on our VM holding a small USDC float on Solana, pays each invoice in USDC on Solana (`usdc_solana`), and the program repays it from the Vault once the cards are delivered.
+
 Until now every real card was bought on our one Bitrefill account with an API key and paid from its USD store credit (ADR-0009). Bitrefill caps an account at 15 orders a day, so every customer shared those 15. Bitrefill also told us (2026-11-13/14) that it doesn't want all cards bought under one account, because support for a bad code then can't reach the buyer, and that it is reluctant to give its Business API to partners. It offered its MCP server instead, either as a guest or with the customer's own Bitrefill account.
 
 So, on mainnet (staging and production):

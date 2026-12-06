@@ -142,7 +142,7 @@ const deps = {
   web: "https://luckout.test",
   minLuckyCheckout: Effect.succeed(2_500_000),
   shopClosed: Effect.succeed(undefined),
-  verify: async () => true
+  verify: async () => ({ ok: true })
 } as never
 
 // An account that can afford the $15 test purchase, within its limits.
@@ -309,14 +309,17 @@ test("every completion's exact bytes are checked, and an unverified turn shows n
     { role: "assistant", content: "Tap Buy to confirm." }
   ])
   const checked: Array<{ id: string; request: string; response: string }> = []
+  const kept: Array<{ accountId: string; id: string; request: string; response: string; ok: boolean }> = []
   // The tool step verifies; the final reply doesn't.
   const verify = async (
     request: string,
     response: string,
     id: string
-  ) => (checked.push({ id, request, response }), id === "chat-1")
+  ) => (checked.push({ id, request, response }), { ok: id === "chat-1" })
+  const keep = (accountId: string, c: { id: string; request: string; response: string; verdict: { ok: boolean } }) =>
+    void kept.push({ accountId, id: c.id, request: c.request, response: c.response, ok: c.verdict.ok })
   const agent = makeAgent(
-    { ...(deps as object), verify, testnet: true, apiKey: "test", baseURL: model.url, model: "fake" } as never
+    { ...(deps as object), verify, keep, testnet: true, apiKey: "test", baseURL: model.url, model: "fake" } as never
   )
   const turn = await agent("alice.testnet", [], "buy me a 10 dollar test card on jackpot")
   model.close()
@@ -324,6 +327,11 @@ test("every completion's exact bytes are checked, and an unverified turn shows n
   assert.equal(turn.offer, undefined, "no Buy button")
   assert.match(turn.reply, /couldn't prove/)
   assert.deepEqual(turn.history, [], "the unverified turn isn't kept")
+  // Both completions are kept for the chat record with their exact bytes, the withheld one too (ADR-0019).
+  assert.deepEqual(
+    kept,
+    model.wire.map((w, i) => ({ accountId: "alice.testnet", ...w, ok: i === 0 }))
+  )
 })
 
 test("voucher codes never reach the model", async () => {

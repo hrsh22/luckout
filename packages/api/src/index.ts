@@ -1137,6 +1137,77 @@ export class AdminOrderLogins extends Schema.Class<AdminOrderLogins>("AdminOrder
   stats: LoginStats
 }) {}
 
+/** One Telegram chat as the admin's Chats page lists it (ADR-0019). */
+export class AdminChat extends Schema.Class<AdminChat>("AdminChat")({
+  chatId: Schema.String,
+  /** The account linked to it when it was last recorded, if any. */
+  accountId: Schema.optional(Schema.String),
+  /** Their @username, or their name in Telegram, from their latest message. */
+  name: Schema.optional(Schema.String),
+  /** Everything recorded both ways, and what the bot sent that Telegram didn't take. */
+  messages: Schema.Int,
+  failed: Schema.Int,
+  lastAt: Schema.String
+}) {}
+
+/** One thing in a chat's record: what came in, what the bot sent or changed, or one completion of the Agent's model. */
+export class AdminChatEntry extends Schema.Class<AdminChatEntry>("AdminChatEntry")({
+  key: Schema.String,
+  at: Schema.String,
+  from: Schema.Literals(["customer", "bot", "model"]),
+  /** What it was, in a few words: "Message", "Photo", "Tap", "Blocked the bot", "Buttons removed", "Tool calls"… */
+  what: Schema.String,
+  text: Schema.optional(Schema.String),
+  /** The buttons under a message the bot sent. */
+  buttons: Schema.optional(Schema.Array(Schema.String)),
+  /** Telegram's id for the message in the chat. */
+  messageId: Schema.optional(Schema.Number),
+  /** For the bot: whether Telegram took it; missing while no answer was recorded. */
+  delivered: Schema.optional(Schema.Boolean),
+  error: Schema.optional(Schema.String),
+  /** What a notice was about: "checkout:<id>", "swap:<id>". */
+  about: Schema.optional(Schema.String),
+  /** For the model: whether its signature verified against the attested TEE (an unverified reply was never shown). */
+  verified: Schema.optional(Schema.Boolean),
+  /** For the model: NEAR AI's id for it, which its proof is read by. */
+  completionId: Schema.optional(Schema.String)
+}) {}
+
+/** A chat's record, oldest first, up to ADMIN_LIST_LIMIT messages at a time. */
+export class AdminChatLog extends Schema.Class<AdminChatLog>("AdminChatLog")({
+  chatId: Schema.String,
+  accountId: Schema.optional(Schema.String),
+  name: Schema.optional(Schema.String),
+  entries: Schema.Array(AdminChatEntry),
+  /** Pass as `before` for what came before these; missing when these go back to the start. */
+  older: Schema.optional(Schema.String)
+}) {}
+
+/**
+ * One completion of the Agent's model with what proves it (ADR-0019): the exact request and response, whose SHA-256
+ * hashes NEAR AI's signature covers, the key the signature recovers to, the TEE check it was verified against, and the
+ * report that first bound that key to its TEE, exactly as NEAR AI sent it.
+ */
+export class AdminProof extends Schema.Class<AdminProof>("AdminProof")({
+  id: Schema.String,
+  at: Schema.String,
+  accountId: Schema.String,
+  chatId: Schema.optional(Schema.String),
+  verified: Schema.Boolean,
+  request: Schema.String,
+  response: Schema.String,
+  signature: Schema.optional(Schema.Struct({ text: Schema.String, signature: Schema.String })),
+  signer: Schema.optional(Schema.String),
+  attestation: Schema.optional(Schema.Struct({
+    nonce: Schema.String,
+    checkedAt: Schema.String,
+    model: Schema.String,
+    ok: Schema.Boolean,
+    checks: Schema.Array(Schema.Struct({ name: Schema.String, ok: Schema.Boolean }))
+  })),
+  evidence: Schema.optional(Schema.Struct({ nonce: Schema.String, checkedAt: Schema.String, report: Schema.String }))
+}) {}
+
 // Left out of /openapi.json: to anyone but an admin, these endpoints don't exist.
 export class AdminApi extends HttpApiGroup.make("admin").add(
   /** 204 for an admin, NotFound for everyone else: decides whether the menu shows the Admin link. */
@@ -1149,6 +1220,21 @@ export class AdminApi extends HttpApiGroup.make("admin").add(
     error: NotFound
   }),
   HttpApiEndpoint.get("users", "/admin/users", { success: Schema.Array(AdminUser), error: NotFound }),
+  /** The latest chats with the bot (ADR-0019), most recent first. */
+  HttpApiEndpoint.get("chats", "/admin/chats", { success: Schema.Array(AdminChat), error: NotFound }),
+  /** One chat's record; with `before`, what came before an earlier page. */
+  HttpApiEndpoint.get("chat", "/admin/chats/:chatId", {
+    params: { chatId: Schema.String },
+    query: { before: Schema.optional(Schema.String) },
+    success: AdminChatLog,
+    error: NotFound
+  }),
+  /** One completion of the Agent's model with its proof. */
+  HttpApiEndpoint.get("proof", "/admin/completions/:id", {
+    params: { id: Schema.String },
+    success: AdminProof,
+    error: NotFound
+  }),
   /** Stops or restarts new purchases on the server, at once, without the owner's wallet. */
   HttpApiEndpoint.post("sales", "/admin/sales", {
     payload: Schema.Struct({ open: Schema.Boolean }),

@@ -2,8 +2,8 @@
  * Deposits arrive by themselves (ADR-0015). Each customer's Deposit Address is their Privy wallet. A one-time approval,
  * which they sign and we pay for, opens its USDC account and their Customer account and makes the Vault's authority
  * that USDC account's delegate. From then on `deposit_for`, which anyone may call, moves what arrives there into their
- * own Balance and nowhere else. The server calls it in a sweep every two minutes and whenever the RPC's webhook says
- * something moved. Less than 1 USDC waits until more arrives.
+ * own Balance and nowhere else. The server calls it in a sweep every two minutes and whenever Alchemy's webhook says
+ * something moved at a USDC account it watches (Watchlist). Less than 1 USDC waits until more arrives.
  *
  * We open a customer's own USDC account only with that approval, and anyone else's only when a withdrawal pays for it:
  * its owner can close it and take back the rent our fee payer put down.
@@ -15,8 +15,15 @@ import {
   getAssociatedTokenAddressSync
 } from "@solana/spl-token"
 import { PublicKey, SYSVAR_RENT_PUBKEY, type TransactionInstruction } from "@solana/web3.js"
-import { Config, Context, Effect, Layer, Option, Redacted, Schedule } from "effect"
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { Config, Context, Data, Effect, Layer, Option, Redacted, Schedule } from "effect"
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse
+} from "effect/http"
 import { SqlClient } from "effect/sql"
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { Alerts } from "./Alerts.ts"
@@ -70,6 +77,65 @@ export interface DepositStatus {
   readonly waiting: number
 }
 
+export class WatchlistUnavailable extends Data.TaggedError("WatchlistUnavailable")<{ readonly message: string }> {}
+
+/** Alchemy takes at most this many addresses in one change of a webhook's list. */
+const WATCHLIST_BATCH = 500
+
+/**
+ * The USDC accounts Alchemy's Address Activity webhook watches: a deposit at one calls /webhooks/deposits (below)
+ * within seconds. Its id (ALCHEMY_WEBHOOK_ID) and the team's auth token (ALCHEMY_AUTH_TOKEN) come from Alchemy's
+ * Webhooks page; both go with ALCHEMY_WEBHOOK_SIGNING_KEY, or deliveries we'd refuse would only spend compute units.
+ * Without all three it watches nothing, and the two-minute sweep does the work alone.
+ */
+export class Watchlist extends Context.Service<Watchlist, {
+  /** Has the webhook watch these addresses too; one it already watches changes nothing. */
+  add(addresses: ReadonlyArray<string>): Effect.Effect<void, WatchlistUnavailable>
+}>()("luckout/Watchlist") {
+  static readonly layer = Layer.effect(
+    Watchlist,
+    Effect.gen(function*() {
+      const id = yield* Config.option(Config.String("ALCHEMY_WEBHOOK_ID"))
+      const token = yield* Config.option(Config.Redacted("ALCHEMY_AUTH_TOKEN"))
+      const key = yield* Config.option(Config.Redacted("ALCHEMY_WEBHOOK_SIGNING_KEY"))
+      const off = Watchlist.of({ add: () => Effect.void })
+      if (Option.isNone(id) || Option.isNone(token)) return off
+      if (Option.isNone(key)) {
+        yield* Effect.logWarning(
+          "ALCHEMY_WEBHOOK_ID is set without ALCHEMY_WEBHOOK_SIGNING_KEY: the webhook would call a route that isn't served, so it watches nothing"
+        )
+        return off
+      }
+      const http = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk, HttpClient.timeout("15 seconds"))
+      const change = (addresses: ReadonlyArray<string>) =>
+        http.execute(
+          HttpClientRequest.patch("https://dashboard.alchemy.com/api/update-webhook-addresses").pipe(
+            HttpClientRequest.setHeader("X-Alchemy-Token", Redacted.value(token.value)),
+            HttpClientRequest.bodyJsonUnsafe({
+              webhook_id: id.value,
+              addresses_to_add: addresses,
+              addresses_to_remove: []
+            })
+          )
+        )
+      return Watchlist.of({
+        add: (addresses) =>
+          Effect.forEach(
+            Array.from(
+              { length: Math.ceil(addresses.length / WATCHLIST_BATCH) },
+              (_, i) => addresses.slice(i * WATCHLIST_BATCH, (i + 1) * WATCHLIST_BATCH)
+            ),
+            change,
+            { discard: true }
+          ).pipe(
+            // Only the message: the request it came from carries the token.
+            Effect.mapError((e) => new WatchlistUnavailable({ message: e.message }))
+          )
+      })
+    })
+  ).pipe(Layer.provide(FetchHttpClient.layer))
+}
+
 export class Deposits extends Context.Service<Deposits, {
   /** The customer's one-time approval (with their account, opened on `mode`, if they have none yet), for them to sign. */
   approval(
@@ -105,6 +171,7 @@ export class Deposits extends Context.Service<Deposits, {
       const solana = yield* Solana
       const alerts = yield* Alerts
       const swap = yield* Swap
+      const watchlist = yield* Watchlist
       const program = solana.program
 
       // The mint never changes after the program starts, so a moment-old Config gives it without a read.
@@ -229,6 +296,9 @@ export class Deposits extends Context.Service<Deposits, {
           }
         })
 
+      // In memory, so a restart adds them all again, which changes nothing (ADR-0006).
+      const watched = new Set<string>()
+
       const sweep = Effect.gen(function*() {
         const config = yield* solana.config
         const rows = yield* sql<
@@ -243,11 +313,13 @@ export class Deposits extends Context.Service<Deposits, {
           }
         })
         const accounts = yield* solana.accounts(customers.map((c) => c.usdc))
+        const approvedUsdc: Array<string> = []
         for (const [i, c] of customers.entries()) {
           const a = accounts[i]
           if (!a || a.data.length < 165) continue
           const t = tokenAccount(a)
           const ours = t.delegate?.equals(program.vaultAuthority) ?? false
+          if (ours) approvedUsdc.push(c.usdc.toBase58())
           const movable = ours ? (t.amount < t.delegated ? t.amount : t.delegated) : 0n
           if (movable >= MIN_DEPOSIT) {
             yield* depositFor(c.wallet, c.usdc).pipe(
@@ -277,6 +349,21 @@ export class Deposits extends Context.Service<Deposits, {
               Effect.orDie
             )
           }
+        }
+        // Approved accounts the webhook doesn't watch yet: a customer's first sweep after their approval. After the
+        // deposits, so a slow answer from Alchemy holds none up. Marked before asking, so a sweep at the same time
+        // doesn't ask too; unmarked if it doesn't go through, for the next sweep to try again.
+        const unwatched = approvedUsdc.filter((u) => !watched.has(u))
+        if (unwatched.length > 0) {
+          unwatched.forEach((u) => watched.add(u))
+          yield* watchlist.add(unwatched).pipe(
+            Effect.onError(() => Effect.sync(() => unwatched.forEach((u) => watched.delete(u)))),
+            Effect.catch((e) =>
+              Effect.logWarning(
+                `the deposit webhook couldn't watch ${unwatched.length} more Deposit Addresses, so their deposits wait for the sweep: ${e.message}`
+              )
+            )
+          )
         }
       }).pipe(Effect.catchCause((cause) => Effect.logError("deposit sweep failed", cause)))
 
@@ -430,7 +517,7 @@ export class Deposits extends Context.Service<Deposits, {
 }
 
 /**
- * The RPC provider's webhook (Alchemy's Address Activity): something moved at a Deposit Address, so sweep soon. Signed
+ * Alchemy's Address Activity webhook: something moved at a USDC account it watches (Watchlist), so sweep soon. Signed
  * with ALCHEMY_WEBHOOK_SIGNING_KEY; without it the route isn't served and the two-minute sweep does the work alone.
  */
 export const DepositsWebhook = Layer.unwrap(Effect.gen(function*() {
