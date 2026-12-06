@@ -1,5 +1,7 @@
 # Take ORE through a Jupiter swap the customer signs
 
+**Partly superseded by ADR-0015 (2026-11-27):** the customer still signs one Jupiter swap that Luckout builds and checks. The 1Click step is gone: on Solana the swap and the deposit are one transaction, straight into the customer's Deposit Address.
+
 Customers asked to pay with ORE, a Solana token. NEAR Intents 1Click doesn't list it (none of its 233 tokens, checked 2026-11-24), and Bitrefill doesn't take it, so a Top-Up (ADR-0001) can't start from ORE as it is. Jupiter, Solana's swap aggregator, routes ORE to USDC with about $870k of liquidity. ORE also moves fast: it went from $77.41 to $70.84 within an hour that day. So whatever turns ORE into USDC must not let time pass between the price the customer sees and the swap.
 
 So a token 1Click doesn't take is paid through **one Solana transaction that Luckout builds and the customer's own wallet signs**. Everything after it is an ordinary Solana USDC Top-Up:

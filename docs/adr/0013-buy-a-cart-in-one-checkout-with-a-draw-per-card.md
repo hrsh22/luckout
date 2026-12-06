@@ -1,5 +1,7 @@
 # Buy a cart in one checkout, with a Draw per card
 
+**Partly superseded by ADR-0015 (2026-11-27):** a cart is still one Checkout with a Draw per card. On Solana a Buy is a Checkout of one card, so the single-card methods and `on_draw_many` are gone. One Checkout account holds up to 15 cards, and one Draw request serves the whole settle.
+
 Customers want to buy several cards at once, as they can on Bitrefill. Bitrefill's `buy-products` takes a cart of up to 15 items in one invoice, any mix of products (checked 2026-11-18). Its guest limits count cards, not invoices, so a 15-card cart uses a Checkout Email's whole day. The first version ran each card of a cart as its own purchase. The Base Wallet pays one invoice at a time (8 to 12 s each on staging), so the last card of a full cart arrived minutes after the first. Every card also took Free Reserve separately, and a cart was checked card by card against reserve that later cards might no longer find. To bound that, the server allowed only 3 Lucky Buys in progress per account, which is too few for a cart.
 
 So a cart becomes one **checkout**, and each of its cards stays a purchase of its own:

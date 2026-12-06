@@ -161,3 +161,5 @@ This replaces ADR-0010's testnet.
 - **One account per card:** fifteen rent deposits per Checkout, and a hand-made duplicate check.
 
 Accepted 2026-11-27. The same day, an independent review's fixes were folded in, along with the pre-build checks answered from primary docs and mainnet reads. Nothing is built yet. `docs/solana-migration.md` sets the order, and each phase starts on an explicit go.
+
+**Built.** Staging has run on Solana mainnet since 2026-11-28 and production since 2026-12-06. `docs/solana-migration.md` was removed once its phases were built; the release steps are the checklist in PR #255.
