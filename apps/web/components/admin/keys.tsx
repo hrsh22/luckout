@@ -3,6 +3,7 @@
 import type { Owner } from "@/components/admin/owner"
 import { AddressLink, Bar, sol } from "@/components/admin/shared"
 import { AmountField } from "@/components/amount-field"
+import { AddressBox } from "@/components/top-up"
 import { shortAccount } from "@/components/avatar"
 import { Button } from "@/components/ui/button"
 import { Sheet } from "@/components/ui/sheet"
@@ -31,13 +32,16 @@ const COPY = {
   }
 } as const
 
+/** The bar is full at four times the alert line, so the line sits at a quarter. */
+export const keyFill = (k: Pick<Key, "balance" | "alertBelow">) => {
+  const [balance, line] = [BigInt(k.balance), BigInt(k.alertBelow)]
+  return { low: balance < line, fill: line > 0n ? Number((balance * 1000n) / (line * 4n)) / 1000 : 1 }
+}
+
 export function KeyTile({ k, owner, ownerAddress }: { k: Key; owner: Owner; ownerAddress: string }) {
   const [open, setOpen] = useState<Move>()
   const [alerting, setAlerting] = useState(false)
-  const [balance, line] = [BigInt(k.balance), BigInt(k.alertBelow)]
-  const low = balance < line
-  // The bar is full at four times the alert line, so the line sits at a quarter.
-  const fill = line > 0n ? Number((balance * 1000n) / (line * 4n)) / 1000 : 1
+  const { low, fill } = keyFill(k)
   const show = amountText(k)
   return (
     <div className="card flex flex-col p-6">
@@ -52,9 +56,8 @@ export function KeyTile({ k, owner, ownerAddress }: { k: Key; owner: Owner; owne
       </div>
       <p className="mt-1 text-sm text-muted">{COPY[k.role].purpose}</p>
       <p className="font-display mt-5 text-4xl font-extrabold tracking-[-0.02em]">{show(k.balance)}</p>
-      <div className="relative mt-3">
-        <Bar value={fill} tone={low ? "warn" : "good"} />
-        <span className="absolute top-[-3px] left-1/4 h-3.5 w-0.5 rounded-full bg-ink/30" aria-hidden="true" />
+      <div className="mt-3">
+        <Bar value={fill} tone={low ? "warn" : "good"} mark={0.25} />
       </div>
       <p className="mt-2 text-xs text-muted">
         Alert under {show(k.alertBelow)}{" "}
@@ -68,7 +71,7 @@ export function KeyTile({ k, owner, ownerAddress }: { k: Key; owner: Owner; owne
         · <AddressLink address={k.address} />
       </p>
       <div className="mt-auto flex flex-wrap gap-2 pt-5">
-        <Button size="sm" variant={low ? "primary" : "soft"} onClick={owner.asOwner(() => setOpen("fund"))}>
+        <Button size="sm" variant={low ? "primary" : "soft"} onClick={() => setOpen("fund")}>
           <Plus />Fund
         </Button>
         <Button size="sm" variant="soft" disabled={BigInt(k.withdrawable) <= 0n} onClick={() => setOpen("withdraw")}>
@@ -142,7 +145,7 @@ function AlertSheet({ k, open, onClose }: { k: Key; open: boolean; onClose: () =
 }
 
 /** "1.5 SOL" for the fee payer's lamports, "$12.00" for the Pay Wallet's micro-USDC. */
-const amountText = (k: Key) => (v: string | number) => k.role === "feePayer" ? `${sol(v)} SOL` : usd(v)
+export const amountText = (k: Key) => (v: string | number) => k.role === "feePayer" ? `${sol(v)} SOL` : usd(v)
 
 const FUND_PICKS = {
   feePayer: [
@@ -157,7 +160,11 @@ const FUND_PICKS = {
   ]
 } as const
 
-function KeySheet({ k, move, owner, ownerAddress, onClose }: {
+/**
+ * Funding or withdrawing one key. Fund signs in the owner's wallet, or shows the key's address to send to from any other
+ * wallet (the Pay Wallet's own address: wallets send USDC to its USDC account, which set_pay_wallet makes that wallet's).
+ */
+export function KeySheet({ k, move, owner, ownerAddress, onClose }: {
   k: Key
   move: Move | undefined
   owner: Owner
@@ -166,8 +173,10 @@ function KeySheet({ k, move, owner, ownerAddress, onClose }: {
 }) {
   const { token } = useSession()
   const [amount, setAmount] = useState("")
+  const [elsewhere, setElsewhere] = useState(false)
   useEffect(() => {
     if (move) setAmount("")
+    setElsewhere(false)
   }, [move])
   const fee = k.role === "feePayer"
   const units = (fee ? toLamports : toMicro)(amount)
@@ -220,38 +229,106 @@ function KeySheet({ k, move, owner, ownerAddress, onClose }: {
       onOpenChange={(v) => !v && onClose()}
       title={`${funding ? "Fund" : "Withdraw from"} ${name}`}
       description={funding
-        ? (fee ? "SOL from the owner's wallet." : "USDC from the owner's USDC account.")
+        ? elsewhere
+          ? `${fee ? "SOL" : "USDC"} from any wallet.`
+          : fee
+          ? "SOL from the owner's wallet."
+          : "USDC from the owner's USDC account."
         : `${show(available)} available. It only goes to the owner.`}
     >
       <div className="flex flex-col gap-5">
-        <AmountField
-          label={`Amount in ${fee ? "SOL" : "USDC"}`}
-          value={amount}
-          onChange={setAmount}
-          sol={fee}
-          picks={funding
-            ? FUND_PICKS[k.role]
-            : [
-              { label: "Half", micro: Math.floor(available / 2) },
-              { label: `All ${show(available)}`, micro: available }
-            ]}
-        />
-        <div className="flex items-center gap-3 rounded-[1.25rem] bg-soft p-4 text-sm">
-          <Party {...from} />
-          <ArrowRight size={16} className="shrink-0 text-muted" aria-hidden="true" />
-          <Party {...to} />
-        </div>
-        <Button
-          size="lg"
-          disabled={!ok}
-          onClick={async () => (await (funding ? fund() : withdraw())) && onClose()}
-        >
-          {!funding && units > available
-            ? `Only ${show(available)} available`
-            : `${funding ? "Fund" : "Withdraw"} ${units > 0 ? show(units) : ""}`}
-        </Button>
+        {funding && (
+          <div role="radiogroup" aria-label="Send from" className="grid grid-cols-2 gap-1 rounded-full bg-soft p-1">
+            {[false, true].map((other) => (
+              <button
+                key={String(other)}
+                type="button"
+                role="radio"
+                aria-checked={elsewhere === other}
+                onClick={() => setElsewhere(other)}
+                className={`h-10 rounded-full text-sm font-semibold transition-colors ${
+                  elsewhere === other ? "bg-white text-ink shadow-card" : "text-muted hover:text-ink"
+                }`}
+              >
+                {other ? "Another wallet" : "Owner's wallet"}
+              </button>
+            ))}
+          </div>
+        )}
+        {funding && elsewhere
+          ? (
+            <>
+              <AddressBox address={k.address} label={`${COPY[k.role].label} address`} size={136} />
+              <p className="text-sm text-ink-soft">
+                Send only <b className="text-ink">{fee ? "SOL" : "USDC"} on Solana</b>{" "}
+                to this address. It shows here within a minute.
+              </p>
+            </>
+          )
+          : (
+            <KeyMove
+              k={k}
+              amount={amount}
+              setAmount={setAmount}
+              funding={funding}
+              available={available}
+              from={from}
+              to={to}
+              ok={ok || (funding && !owner.wallet)}
+              label={funding && !owner.wallet
+                ? "Connect the owner's wallet"
+                : !funding && units > available
+                ? `Only ${show(available)} available`
+                : `${funding ? "Fund" : "Withdraw"} ${units > 0 ? show(units) : ""}`}
+              onGo={async () => {
+                if (funding && !owner.wallet) return owner.connect()
+                if (await (funding ? fund() : withdraw())) onClose()
+              }}
+            />
+          )}
       </div>
     </Sheet>
+  )
+}
+
+/** The amount, where it goes, and the button. */
+function KeyMove({ k, amount, setAmount, funding, available, from, to, ok, label, onGo }: {
+  k: Key
+  amount: string
+  setAmount: (v: string) => void
+  funding: boolean
+  available: number
+  from: { label: string; address: string }
+  to: { label: string; address: string }
+  ok: boolean
+  label: string
+  onGo: () => Promise<unknown>
+}) {
+  const fee = k.role === "feePayer"
+  const show = amountText(k)
+  return (
+    <>
+      <AmountField
+        label={`Amount in ${fee ? "SOL" : "USDC"}`}
+        value={amount}
+        onChange={setAmount}
+        sol={fee}
+        picks={funding
+          ? FUND_PICKS[k.role]
+          : [
+            { label: "Half", micro: Math.floor(available / 2) },
+            { label: `All ${show(available)}`, micro: available }
+          ]}
+      />
+      <div className="flex items-center gap-3 rounded-[1.25rem] bg-soft p-4 text-sm">
+        <Party {...from} />
+        <ArrowRight size={16} className="shrink-0 text-muted" aria-hidden="true" />
+        <Party {...to} />
+      </div>
+      <Button size="lg" disabled={!ok} onClick={onGo}>
+        {label}
+      </Button>
+    </>
   )
 }
 

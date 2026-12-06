@@ -3,9 +3,10 @@
 import { shortAccount } from "@/components/avatar"
 import { errorMessage } from "@/lib/api"
 import { explorerAccount } from "@/lib/chain"
+import { Copy } from "lucide-react"
 import { motion } from "motion/react"
-import Link from "next/link"
-import { usePathname } from "next/navigation"
+import type { ReactNode } from "react"
+import { toast } from "sonner"
 
 export const ago = (iso: string) => {
   const min = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000))
@@ -18,16 +19,26 @@ export const ago = (iso: string) => {
     : `${Math.round(min / 1440)} days ago`
 }
 
-export function Bar({ value, tone }: { value: number; tone: "good" | "warn" | "ink" }) {
-  const bg = tone === "good" ? "bg-good" : tone === "warn" ? "bg-warn" : "bg-ink"
+/** A filled share, 0 to 1. `mark`: a tick at that share, such as where a key's alert line sits. */
+export function Bar({ value, tone, mark }: { value: number; tone: "good" | "warn" | "bad" | "ink"; mark?: number }) {
+  const bg = tone === "good" ? "bg-good" : tone === "warn" ? "bg-warn" : tone === "bad" ? "bg-bad" : "bg-ink"
   return (
-    <div className="h-2 overflow-hidden rounded-full bg-soft">
-      <motion.div
-        className={`h-full rounded-full ${bg}`}
-        initial={{ width: 0 }}
-        animate={{ width: `${Math.max(2, Math.min(100, value * 100))}%` }}
-        transition={{ duration: 0.6 }}
-      />
+    <div className="relative">
+      <div className="h-2 overflow-hidden rounded-full bg-soft">
+        <motion.div
+          className={`h-full rounded-full ${bg}`}
+          initial={{ width: 0 }}
+          animate={{ width: `${Math.max(2, Math.min(100, value * 100))}%` }}
+          transition={{ duration: 0.6 }}
+        />
+      </div>
+      {mark !== undefined && (
+        <span
+          className="absolute top-[-3px] h-3.5 w-0.5 rounded-full bg-ink/30"
+          style={{ left: `${mark * 100}%` }}
+          aria-hidden="true"
+        />
+      )}
     </div>
   )
 }
@@ -97,28 +108,63 @@ export const AddressLink = ({ address, full = false }: { address: string; full?:
   </a>
 )
 
-export function AdminTabs() {
-  const path = usePathname()
-  const tabs = [
-    ["/admin", "Control room"],
-    ["/admin/purchases", "Purchases"],
-    ["/admin/users", "Users"],
-    ["/admin/chats", "Chats"]
-  ] as const
+/** An admin page: its title, a line under it, what it offers on the right, then its sections. */
+export function AdminPage({ title, body, actions, children }: {
+  title: string
+  body?: ReactNode
+  actions?: ReactNode
+  children: ReactNode
+}) {
   return (
-    <nav aria-label="Admin" className="flex flex-wrap gap-2">
-      {tabs.map(([href, label]) => (
-        <Link
-          key={href}
-          href={href}
-          aria-current={path === href ? "page" : undefined}
-          className={`pill transition-colors ${
-            path === href ? "bg-ink! text-white" : "bg-white/60! text-muted hover:bg-white! hover:text-ink"
-          }`}
-        >
-          {label}
-        </Link>
-      ))}
-    </nav>
+    <div className="flex flex-col gap-8 lg:gap-10">
+      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+        <div className="min-w-0">
+          <h1 className="font-display text-4xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-5xl">
+            {title}
+          </h1>
+          {body && <p className="mt-2 text-ink-soft">{body}</p>}
+        </div>
+        {actions}
+      </header>
+      {children}
+    </div>
+  )
+}
+
+/** One part of a page, with its heading; `id` is where a link elsewhere in the panel lands. */
+export function Section({ id, title, body, children, className = "" }: {
+  id?: string
+  title: string
+  body?: ReactNode
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <section id={id} aria-labelledby={id && `${id}-title`} className={`flex scroll-mt-28 flex-col gap-4 ${className}`}>
+      <div>
+        <h2 id={id && `${id}-title`} className="font-display text-2xl font-extrabold sm:text-[28px]">{title}</h2>
+        {body && <p className="mt-1 text-sm text-muted">{body}</p>}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+/** Copies an address, with a toast. */
+export function CopyButton({ text, what = "Address" }: { text: string; what?: string }) {
+  return (
+    <button
+      type="button"
+      aria-label={`Copy ${what.toLowerCase()}`}
+      title={`Copy ${what.toLowerCase()}`}
+      onClick={() =>
+        navigator.clipboard.writeText(text).then(
+          () => toast.success(`${what} copied`),
+          () => toast.error("Couldn't copy. Select and copy it.")
+        )}
+      className="grid size-8 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-soft hover:text-ink"
+    >
+      <Copy size={15} aria-hidden="true" />
+    </button>
   )
 }
