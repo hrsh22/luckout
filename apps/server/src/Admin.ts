@@ -30,10 +30,18 @@ import {
 import { Config, Context, Effect, Layer, Option } from "effect"
 import { createHash } from "node:crypto"
 import { SqlClient } from "effect/sql"
-import { Alerts } from "./Alerts.ts"
+import { Alerts, purchasePage } from "./Alerts.ts"
 import { Bitrefill, type InvoiceFacts, paymentSeen, refundWord } from "./Bitrefill.ts"
 import { alertLines, setAlertLine } from "./Monitor.ts"
-import { GUEST_COUNTED_AT, OPEN_STEPS, PAYING_LIMITS, payingUse, retryPurchase, retryStep } from "./Purchases.ts"
+import {
+  GUEST_COUNTED_AT,
+  OPEN_STEPS,
+  PAYING_LIMITS,
+  payingUse,
+  retryPurchase,
+  retryStep,
+  STEP_WORDS
+} from "./Purchases.ts"
 import { Sales } from "./Sales.ts"
 import { SealKey, unsealWith } from "./Seal.ts"
 import { isSignature, maxCashback } from "./Program.ts"
@@ -395,7 +403,13 @@ export class Admin extends Context.Service<Admin, {
                  p.requested_mode, p.admitted, p.reference_price, p.draw, p.invoice_id, c.pay_tx, c.pay_amount, p.admit_tx, p.settle_tx,
                  CASE WHEN c.pay_tx IS NOT NULL THEN c.ordered_at END AS ordered_at, c.bitrefill
           FROM purchases p JOIN checkouts c ON c.id = p.checkout_id
-          ${id ? sql`WHERE p.id = ${id}` : accountId ? sql`WHERE p.account_id = ${accountId}` : sql``}
+          ${
+            id
+              ? sql`WHERE p.id = ${id} OR p.checkout_id = ${id}`
+              : accountId
+              ? sql`WHERE p.account_id = ${accountId}`
+              : sql``
+          }
           ORDER BY p.created_at DESC LIMIT ${ADMIN_LIST_LIMIT}`.pipe(
           Effect.map((rows) =>
             rows.map((r) => {
@@ -524,7 +538,16 @@ export class Admin extends Context.Service<Admin, {
       // back with its own fields changed; two saves at once must not both start from the same old copy.
       const retry = (id: string, by: string) =>
         retryPurchase(id).pipe(
-          Effect.flatMap((at) => alerts.admin(`${by} retried purchase ${id} at ${at}`)),
+          Effect.flatMap((at) =>
+            alerts.admin({
+              kind: "change",
+              title: "Purchase retried",
+              by,
+              text: `pressed Retry now on a purchase. It goes on with ${STEP_WORDS[at] ?? at}.`,
+              details: [["Purchase", id]],
+              links: [{ label: "Purchase", page: purchasePage(id) }]
+            })
+          ),
           Effect.provideService(SqlClient.SqlClient, sql)
         )
 
@@ -716,11 +739,14 @@ export class Admin extends Context.Service<Admin, {
             [],
             () => Effect.void
           )
-          yield* alerts.admin(
-            `${by} withdrew ${
-              solText(lamports)
-            } from the fee payer to the owner ${config.owner.toBase58()}: ${out.signature}`
-          )
+          yield* alerts.admin({
+            kind: "change",
+            title: "SOL out of the fee payer",
+            by,
+            text: `withdrew ${solText(lamports)} from the fee payer to the owner.`,
+            details: [["To", config.owner.toBase58()], ["Transaction", out.signature]],
+            links: [{ label: "Transaction", tx: out.signature }]
+          })
           return { signature: out.signature }
         }).pipe(
           Effect.catchTags({
@@ -731,11 +757,19 @@ export class Admin extends Context.Service<Admin, {
 
       const alertLine = (by: string, role: "feePayer" | "payWallet", below: number) =>
         setAlertLine(role === "feePayer" ? "feePayer" : "float", below, by).pipe(
-          Effect.andThen(alerts.admin(
-            role === "feePayer"
-              ? `${by} set the fee payer's alert line to ${solText(below)}`
-              : `${by} set the Pay Wallet's alert line to ${usdText(below)}`
-          )),
+          Effect.andThen(alerts.admin({
+            kind: "change",
+            title: "Alert line changed",
+            by,
+            text: role === "feePayer"
+              ? `set the fee payer's low-balance alert to ${
+                solText(below)
+              }. You'll hear from me when it drops below that.`
+              : `set the Pay Wallet's low-balance alert to ${
+                usdText(below)
+              }. You'll hear from me when it drops below that.`,
+            links: [{ label: "Admin", page: "/admin" }]
+          })),
           Effect.provideService(SqlClient.SqlClient, sql)
         )
 
@@ -748,9 +782,14 @@ export class Admin extends Context.Service<Admin, {
             WHERE id = ${id} AND pay_tx IS NOT NULL AND EXISTS (SELECT 1 FROM purchases WHERE checkout_id = ${id} AND step = 'failed')
             RETURNING invoice_id`.pipe(Effect.orDie)
           if (!row) return yield* new NotFound()
-          yield* alerts.admin(
-            `${by} marked Bitrefill's refund for invoice ${row.invoice_id ?? "?"} (checkout ${id}) received: ${tx}`
-          )
+          yield* alerts.admin({
+            kind: "change",
+            title: "Refund marked received",
+            by,
+            text: "marked Bitrefill's refund for a failed card as received.",
+            details: [["Checkout", id], ["Bitrefill invoice", row.invoice_id ?? "?"], ["Refund", tx]],
+            links: [{ label: "Purchase", page: purchasePage(id) }, { label: "Refund", tx }]
+          })
         })
 
       // The server's mark or an admin's: either way its transfer is noted as not this checkout's refund, so the watch
@@ -763,11 +802,15 @@ export class Admin extends Context.Service<Admin, {
             WHERE c.id = o.id
             RETURNING c.invoice_id, o.claimed_tx AS tx`.pipe(Effect.orDie)
           if (!row) return yield* new NotFound()
-          yield* alerts.admin(
-            `${by} cleared the refund mark on invoice ${
-              row.invoice_id ?? "?"
-            } (checkout ${id}): ${row.tx} isn't Bitrefill's refund for it`
-          )
+          yield* alerts.admin({
+            kind: "change",
+            title: "Refund mark cleared",
+            by,
+            text:
+              "said a transfer isn't Bitrefill's refund for a failed card after all, so the card is owed its refund again.",
+            details: [["Checkout", id], ["Bitrefill invoice", row.invoice_id ?? "?"], ["Not the refund", row.tx]],
+            links: [{ label: "Purchase", page: purchasePage(id) }, { label: "Transaction", tx: row.tx }]
+          })
         })
 
       return Admin.of({

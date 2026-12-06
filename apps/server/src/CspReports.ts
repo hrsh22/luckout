@@ -84,11 +84,15 @@ export const CspReportsRoute = Layer.unwrap(Effect.gen(function*() {
         const kind = kindOf(v)
         if (told.has(kind) || told.size >= MAX_KINDS) continue
         told.set(kind, now)
-        yield* alerts.admin(
-          `🛡️ The site's security policy blocked ${v.blocked || "something"} (${v.directive}) on ${
+        yield* alerts.admin({
+          kind: "security",
+          title: "The site blocked something",
+          text: `The site's security policy stopped ${v.blocked || "something"} from loading on ${
             v.page || "a page"
-          }. If the site needs it, add it to apps/web/lib/csp.ts. If not, someone may be trying to run code on the site: see deploy/RUNBOOK.md, "A CSP report".`
-        )
+          }. Either the site needs it, or someone is trying to run their code on the site.`,
+          todo: `If the site needs it, add it to apps/web/lib/csp.ts. If not, see deploy/RUNBOOK.md, "A CSP report".`,
+          details: [["Rule", v.directive], ...(v.source ? [["From", v.source] as const] : [])]
+        })
       }
       return HttpServerResponse.empty({ status: 204 })
     }).pipe(Effect.catch(() => Effect.succeed(HttpServerResponse.empty({ status: 204 }))))

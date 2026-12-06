@@ -4,7 +4,7 @@ import { ConfigProvider, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql"
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { Alerts } from "./Alerts.ts"
+import { Alerts, plain } from "./Alerts.ts"
 import { Bitrefill, type InvoiceFacts } from "./Bitrefill.ts"
 import { DbMemory } from "./Db.ts"
 import { COSIGN_ALERT, invoiceWord, LOW_LINES, Monitor, refundReminders, refundWatch, setAlertLine } from "./Monitor.ts"
@@ -81,7 +81,7 @@ const monitorWith = (
     Layer.succeed(Bitrefill, fakeBitrefill()),
     Layer.succeed(
       Alerts,
-      Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(t)), customer: () => Effect.succeed(true) })
+      Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(plain(t))), customer: () => Effect.succeed(true) })
     )
   )))
 
@@ -120,7 +120,7 @@ test("a purchase unfinished after 15 minutes raises an alert at every open step,
   for (const step of OPEN_STEPS) {
     const alerts = await round(healthy, purchaseAt(step, 20))
     assert.ok(
-      alerts.some((a) => a.includes("1 purchase(s) still unfinished after 15 minutes")),
+      alerts.some((a) => a.includes("1 purchase isn't finished after 15 minutes")),
       `${step}: ${JSON.stringify(alerts)}`
     )
   }
@@ -131,8 +131,8 @@ test("Solana being unreachable never hides the purchase alerts", async () => {
   const alerts = await round(healthy, Effect.all([purchaseAt("pay", 20), purchaseAt("stuck", 1)]), {
     chain: down(healthy)
   })
-  assert.ok(alerts.some((a) => a.includes("1 purchase(s) stuck")), JSON.stringify(alerts))
-  assert.ok(alerts.some((a) => a.includes("1 purchase(s) still unfinished after 15 minutes")), JSON.stringify(alerts))
+  assert.ok(alerts.some((a) => a.startsWith("A purchase is stuck")), JSON.stringify(alerts))
+  assert.ok(alerts.some((a) => a.includes("1 purchase isn't finished after 15 minutes")), JSON.stringify(alerts))
 })
 
 test("a Draw still unfinished after 10 minutes raises an alert; a younger one doesn't", async () => {
@@ -144,7 +144,7 @@ test("a Draw still unfinished after 10 minutes raises an alert; a younger one do
     )
   assert.deepEqual(await round(healthy, drawing(5)), [])
   assert.deepEqual(await round(healthy, Effect.all([drawing(11), drawing(5)])), [
-    "1 checkout(s) have a Draw still unfinished after 10 minutes"
+    "Draws are stuck: A checkout has waited over 10 minutes for a Draw. MagicBlock usually answers in a second. What to do: The server keeps asking. If this repeats, check MagicBlock's status."
   ])
 })
 
@@ -204,7 +204,7 @@ test("the Vault must hold every Balance, the reserve and the Proceeds: drained b
   assert.equal(alerts.length, 1)
   assert.match(
     alerts[0]!,
-    /^the Vault holds 1100 USDC, less than the program owes: 1120 \(Balances 120, reserve and Proceeds 1000, open Checkouts 0 less 0 advanced\)\. Pause the program/
+    /^The Vault holds less than it owes: It holds \$1100\.00, but .* add up to \$1120\.00\. .* What to do: Pause the program in Admin now, then investigate\. \(Balances: \$120\.00; Reserve and Proceeds: \$1000\.00; Open checkouts: \$0\.00; Less advanced: \$0\.00; Vault: \w+\)$/
   )
 })
 
@@ -266,7 +266,7 @@ test("an open Checkout's advance is its own money gone to the Pay Wallet, never 
   setTokens(world, p.vault, 1_089n * USDC)
   assert.match(
     (await round(world, seed))[0]!,
-    /less than the program owes: 1090 \(Balances 70, reserve and Proceeds 1000, open Checkouts 50 less 30 advanced\)/
+    /add up to \$1090\.00\. .*\(Balances: \$70\.00; Reserve and Proceeds: \$1000\.00; Open checkouts: \$50\.00; Less advanced: \$30\.00; /
   )
 })
 
@@ -281,8 +281,8 @@ test("the fee payer's SOL and the Pay Wallet's float: said when they drop and on
     yield* Effect.sleep("300 millis")
   }))
   const said = () => [
-    alerts.filter((a) => a.startsWith("the fee payer")).length,
-    alerts.filter((a) => a.startsWith("the Pay Wallet's float")).length
+    alerts.filter((a) => a.startsWith("The fee payer is running low")).length,
+    alerts.filter((a) => a.startsWith("The Pay Wallet is running low")).length
   ]
   const r = await Effect.runPromise(
     Effect.gen(function*() {
@@ -305,7 +305,15 @@ test("the fee payer's SOL and the Pay Wallet's float: said when they drop and on
     }).pipe(Effect.provide(DbMemory), Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))))
   )
   assert.deepEqual(r, { dropped: [1, 1], restarted: [1, 1], recovered: [1, 1], droppedAgain: [1, 2], dayLater: [1, 3] })
-  assert.match(alerts.find((a) => a.startsWith("the Pay Wallet's float"))!, /down to 50 USDC/)
+  assert.match(
+    alerts.find((a) => a.startsWith("The Pay Wallet is running low"))!,
+    /down to \$50\.00, under your \$100\.00 line/
+  )
+  assert.deepEqual(
+    alerts.filter((a) => / is topped up:/.test(a)).map((a) => a.split(":")[0]),
+    ["The fee payer is topped up", "The Pay Wallet is topped up"],
+    "back over its line, said once"
+  )
 })
 
 test("the alert lines an admin sets replace the built-in ones", async () => {
@@ -314,16 +322,20 @@ test("the alert lines an admin sets replace the built-in ones", async () => {
   setTokens(world, world.payWalletUsdc, 200n * USDC)
   const lines = (feePayer: bigint, float: bigint) =>
     Effect.andThen(setAlertLine("feePayer", Number(feePayer), "boss"), setAlertLine("float", Number(float), "boss"))
-  const said = (alerts: ReadonlyArray<string>) => alerts.map((a) => a.split(" ").slice(0, 3).join(" "))
-  assert.deepEqual(said(await round(world, Effect.void)), ["the fee payer"], "the built-in lines: 0.5 SOL and $100")
+  const said = (alerts: ReadonlyArray<string>) => alerts.map((a) => a.split(":")[0])
+  assert.deepEqual(
+    said(await round(world, Effect.void)),
+    ["The fee payer is running low"],
+    "the built-in lines: 0.5 SOL and $100"
+  )
   assert.deepEqual(
     said(await round(world, lines(LOW_LINES.feePayer / 4n, 300n * USDC))),
-    ["the Pay Wallet's"],
+    ["The Pay Wallet is running low"],
     "the fee payer's line moved under its SOL, the float's over its USDC"
   )
   assert.match(
     (await round(world, lines(LOW_LINES.feePayer, 0n)))[0]!,
-    /has under 0\.5 SOL left/,
+    /It has 0\.25 SOL left, under your 0\.5 SOL line/,
     "the alert names the line in use"
   )
 })
@@ -332,7 +344,7 @@ test("the owner hears when customers' transactions we pay for reach 2,000 in a d
   const many = (n: number): Array<[string, number]> => [["alice", 50], ["bob", n - 50]]
   assert.deepEqual(await round(healthy, Effect.void, { cosigns: many(COSIGN_ALERT - 1) }), [])
   assert.deepEqual(await round(healthy, Effect.void, { cosigns: many(COSIGN_ALERT) }), [
-    "the fee payer has paid for 2000 customer transactions today (UTC) across 2 accounts, the most (1950) for bob; that's unusual: check those accounts"
+    "Unusually many free transactions: The fee payer paid for 2000 customer transactions today (UTC), across 2 accounts. The most, 1950, were for one account. What to do: Check that account: it may be using up our SOL on purpose. (Busiest account: bob)"
   ])
 })
 
@@ -343,7 +355,7 @@ test("the owner hears when today's repayments to the Pay Wallet reach 80% of the
   assert.deepEqual(await round(world, Effect.void), [], "79.8%")
   patchConfig(world, { repaid_today: 400n * USDC })
   assert.deepEqual(await round(world, Effect.void), [
-    "today's repayments and advances to the Pay Wallet reached 400 of the 500 USDC daily cap; raise it in the admin panel"
+    "Today's repay cap is nearly used: Repayments and advances to the Pay Wallet reached $400.00 of the $500.00 daily cap. Past it, checkouts the float can't cover wait. What to do: If today is busy, raise the repay cap in Admin."
   ])
   patchConfig(world, { repay_day: today - 1n })
   assert.deepEqual(await round(world, Effect.void), [], "yesterday's repayments don't count")
@@ -368,7 +380,10 @@ const refundWorld = () => {
         solanaLayer({ ...world, chain }),
         Layer.succeed(
           Alerts,
-          Alerts.of({ admin: (t) => Effect.sync(() => void alerts.push(t)), customer: () => Effect.succeed(true) })
+          Alerts.of({
+            admin: (t) => Effect.sync(() => void alerts.push(plain(t))),
+            customer: () => Effect.succeed(true)
+          })
         ),
         DbMemory
       ))
@@ -418,7 +433,7 @@ test("Bitrefill's refund from the address we paid is found and said once; an own
     claimed_from: bitrefill.key.publicKey.toBase58()
   })
   assert.deepEqual(alerts, [
-    `Bitrefill's refund for invoice inv-1 (checkout ${r.co.id}) reached the Pay Wallet: $10.00 from the address we paid, in ${r.refund}. Recorded; nothing to do.`
+    `Bitrefill's refund arrived: $10.00 for a failed card is back in the Pay Wallet, from the address we paid. Nothing to do. (Checkout: ${r.co.id}; Bitrefill invoice: inv-1; Refund: ${r.refund}; From: ${bitrefill.key.publicKey.toBase58()})`
   ])
 })
 
@@ -533,10 +548,10 @@ test("two failed invoices of the same amount each take their own refund: the one
     claimed_from: exchange.key.publicKey.toBase58()
   }, "A owes $10: its failed card, of a $20 invoice")
   assert.equal(alerts.length, 2)
-  assert.match(alerts[0]!, /^Bitrefill's refund for invoice inv-b .* from the address we paid/)
+  assert.match(alerts[0]!, /^Bitrefill's refund arrived: .* from the address we paid\. .*Bitrefill invoice: inv-b;/)
   assert.equal(
     alerts[1],
-    `Bitrefill's refund for invoice inv-a (checkout ${r.a.id}) looks like it reached the Pay Wallet: $10.00 in ${r.toA}, but from ${exchange.key.publicKey.toBase58()}, not the address we paid. Recorded; check it, and clear the mark in the admin panel if it isn't the refund.`
+    `A refund may have arrived: $10.00 reached the Pay Wallet that looks like Bitrefill's refund for a failed card, but it came from an address we didn't pay. What to do: Check the transaction. If it isn't the refund, clear the mark on the purchase in Admin. (Checkout: ${r.a.id}; Bitrefill invoice: inv-a; Refund: ${r.toA}; From: ${exchange.key.publicKey.toBase58()})`
   )
 })
 
@@ -601,7 +616,7 @@ test("a refund still missing 3 days after we paid is said once, with what to ask
   assert.deepEqual([r.once, r.sixDays, alerts.length], [1, 1, 2])
   assert.equal(
     alerts[0],
-    `Bitrefill's refund for invoice inv-late (checkout ${r.late.id}) hasn't reached the Pay Wallet 3 days after we paid: $15.00, our payment ${r.late.payment}. Ask Bitrefill support for it (deploy/RUNBOOK.md). Said again in a week if it still hasn't come.`
+    `Bitrefill's refund is late: $15.00 for a failed card hasn't come back to the Pay Wallet 3 days after we paid. What to do: Ask Bitrefill support for it, naming the invoice (deploy/RUNBOOK.md). I'll remind you weekly until it's in. (Checkout: ${r.late.id}; Bitrefill invoice: inv-late; Our payment: ${r.late.payment})`
   )
 })
 
@@ -699,7 +714,7 @@ test("once Bitrefill says it refunded an invoice, a refund a little short of wha
   assert.ok(r.after.claimed_tx)
   assert.match(
     alerts.at(-1)!,
-    /^Bitrefill's refund for invoice inv-s \(checkout \S+\) reached the Pay Wallet: \$9\.50 \(\$0\.50 short of the \$10\.00 owed: Bitrefill says it refunded, so the rest is taken as its fee\) from the address we paid/
+    /^Bitrefill's refund arrived: \$9\.50 for a failed card is back in the Pay Wallet, from the address we paid\. That's \$0\.50 less than the \$10\.00 owed: Bitrefill says it refunded, so the rest counts as its fee\. Nothing to do\. \(Checkout: \S+; Bitrefill invoice: inv-s;/
   )
 })
 
@@ -729,7 +744,7 @@ test("a day after Bitrefill said it refunded with nothing matching here, the adm
   assert.deepEqual([r.early, r.once, alerts.length], [0, 1, 2])
   assert.equal(
     alerts[0],
-    `Bitrefill says it refunded invoice inv-e (checkout ${r.co.id}), but nothing matching has reached the Pay Wallet in a day: $12.00 owed, our payment ${r.co.payment}. The refund went somewhere else: ask Bitrefill support where, naming the invoice (deploy/RUNBOOK.md). Said again in a week if it still hasn't come.`
+    `Bitrefill's refund went missing: Bitrefill says it refunded $12.00 for a failed card over a day ago, but nothing matching reached the Pay Wallet. What to do: Ask Bitrefill support where they sent it, naming the invoice (deploy/RUNBOOK.md). I'll remind you weekly until it's in. (Checkout: ${r.co.id}; Bitrefill invoice: inv-e; Our payment: ${r.co.payment})`
   )
   assert.equal(alerts[1], alerts[0])
 })

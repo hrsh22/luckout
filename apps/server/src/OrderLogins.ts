@@ -59,8 +59,13 @@ export class OrderLogins extends Context.Service<OrderLogins, {
             newPerOwnerHour: s.newPerCustomerHour
           }
         },
-        paused: (failures, why, minutes) =>
-          `Bitrefill refused or didn't answer ${failures} order logins in a row (${why}): no new ones for ${minutes} min. Orders use the shared guest login meanwhile.`
+        paused: (failures, why, minutes) => ({
+          kind: "warning",
+          title: "Bitrefill order logins paused",
+          text:
+            `Bitrefill refused or didn't answer ${failures} order logins in a row, so I make no new ones for ${minutes} minutes. Orders use the shared guest login meanwhile.`,
+          details: [["Error", why]]
+        })
       })
       const key = (account: string) => `account:${account}`
 

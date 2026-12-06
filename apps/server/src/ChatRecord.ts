@@ -82,6 +82,9 @@ export const describeIncoming = (update: Json): { what: string; text?: string } 
   return { what: capital(kind) }
 }
 
+const unhtml = (s: string) =>
+  s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
+
 /** A call the bot made, as the record shows it. */
 export const describeOutgoing = (
   method: string,
@@ -90,7 +93,10 @@ export const describeOutgoing = (
   const buttons = (payload.reply_markup?.inline_keyboard as Array<Array<{ text: string }>> | undefined)?.flat().map((
     b
   ) => b.text)
-  const text = typeof payload.text === "string" && payload.text !== "" ? { text: payload.text } : {}
+  // Our alerts are HTML (Alerts.ts): shown as the text they read as.
+  const text = typeof payload.text === "string" && payload.text !== ""
+    ? { text: payload.parse_mode === "HTML" ? unhtml(payload.text) : payload.text }
+    : {}
   const shown = buttons?.length ? { buttons } : {}
   switch (method) {
     case "sendMessage":

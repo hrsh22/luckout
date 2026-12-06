@@ -39,7 +39,7 @@ test("a checkout the float and the repay cap can't cover waits uncharged while t
   assert.deepEqual(r.before, { calls: [], balance: 500 * USDC }, "nothing signed or charged while waiting")
   assert.match(
     w.alerts.join(" "),
-    /waits, uncharged: the Pay Wallet's float is \$7\.00 short of its \$12\.00, and today's repay cap has room to advance only \$5\.00 of that/
+    /A checkout is waiting for money: The Pay Wallet's float is \$7\.00 short of a \$12\.00 checkout, and today's repay cap can advance only \$5\.00 of that\. The customer isn't charged yet/
   )
   assert.equal(r.after, "settled")
   assert.equal(w.usdcOf(w.payees[0]!), 12_000_000n)
@@ -121,7 +121,7 @@ test("with a verifier, a payment that advances is signed by it too; if it refuse
   assert.deepEqual([no.advances(), no.float(), balanceOf(no)], [[], 5_000_000n, 500 * USDC])
   assert.match(
     no.alerts.join(" "),
-    /the verifier refused its payment's advance \(no payment of this invoice names this checkout\)/
+    /The verifier refused a payment: .*nothing was paid and the customer is refunded in full\..*Reason: no payment of this invoice names this checkout\)/
   )
 })
 
@@ -169,7 +169,7 @@ test("the verifier refuses a settlement: its cards wait for a human, the admins 
   assert.deepEqual(r.still, { step: "stuck", asked: r.asked }, "never sent again as it is")
   assert.match(
     w.alerts.join(" "),
-    /the verifier refused its settlement \(no payment of this invoice names this checkout\), so nothing was repaid/
+    /The verifier refused a settlement: .*the Pay Wallet wasn't repaid.*Reason: no payment of this invoice names this checkout\)/
   )
   assert.equal(r.back, "confirm")
   assert.equal(r.after, "settled")
@@ -236,7 +236,7 @@ test("one past today's repay cap waits uncharged; once the owner raises the cap 
     return { first: p.status, after: yield* settled(p.id) }
   }))
   assert.equal(r.first, "waiting")
-  assert.match(w.alerts.join(" "), /repay cap has room to advance only \$5\.00/)
+  assert.match(w.alerts.join(" "), /repay cap can advance only \$5\.00/)
   assert.equal(r.after, "settled")
   assert.deepEqual(w.advances(), [7 * USDC])
 })
@@ -300,7 +300,7 @@ test("a card Bitrefill fails after an advance is refunded from the Pay Wallet in
   assert.deepEqual([w.config().advanced, w.config().refunds_pending], [0n, 0n])
   assert.match(
     w.alerts.join("\n"),
-    /Bitrefill didn't deliver .* The server watches the Pay Wallet for Bitrefill's refund and says when it arrives/
+    /Bitrefill didn't deliver a card: .*I'll tell you when Bitrefill's refund reaches the Pay Wallet\./
   )
 })
 
@@ -363,9 +363,12 @@ test("a refund the Pay Wallet can't pay yet waits onchain and the customer sees 
   assert.deepEqual([w.float(), w.config().refunds_pending], [0n, 0n])
   assert.match(
     w.alerts.join("\n"),
-    /\$7\.00 of a failed card's refund had been advanced, and the Pay Wallet can't pay it yet/
+    /A customer's refund is waiting: .*the Pay Wallet can't pay its \$7\.00 refund yet/
   )
-  assert.match(w.alerts.join("\n"), /its pending refund of \$7\.00 is paid: \w+/)
+  assert.match(
+    w.alerts.join("\n"),
+    /A waiting refund is paid: The customer's \$7\.00 refund is paid from the Pay Wallet\. .*Transaction: \w+\)/
+  )
   assert.match(w.notices.join("\n"), /The \$7\.00 still owed for your Card 10 is back in your Luckout balance/)
 })
 
@@ -385,7 +388,7 @@ test("an admin takes the float back to the owner's USDC account, never the refun
   assert.deepEqual([w.float(), w.config().refunds_pending], [7_000_000n, 7_000_000n], "the refund's money stays")
   assert.match(
     w.alerts.join("\n"),
-    /boss withdrew \$3\.00 of the Pay Wallet's float to the owner's USDC account \w+: \w+/
+    /Money out of the Pay Wallet: boss withdrew \$3\.00 of the Pay Wallet's float to the owner\. \(To: \w+; Transaction: \w+\)/
   )
 })
 
@@ -562,7 +565,7 @@ test("a payment that fails moves nothing, its advance included: the charged chec
   assert.equal(r.co.step, "restock")
   assert.match(r.co.error ?? "", /^The payment failed, so nothing was paid/)
   assert.equal(r.charged, 490 * USDC, "charged once, at admission")
-  assert.match(w.alerts.join(" "), /its payment to Bitrefill failed \(Today's repay cap has no room for this advance\)/)
+  assert.match(w.alerts.join(" "), /Paying Bitrefill failed: .*Error: Today's repay cap has no room for this advance\)/)
   assert.equal(r.after, "settled")
   assert.deepEqual(
     w.payees.map((x) => w.usdcOf(x)),

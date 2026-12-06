@@ -8,7 +8,7 @@ import { Keypair, PublicKey, Transaction, type TransactionInstruction, Versioned
 import { ConfigProvider, Effect, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { SqlClient } from "effect/sql"
-import { Alerts } from "./Alerts.ts"
+import { Alerts, plain } from "./Alerts.ts"
 import { Bitrefill, type CardDelivery, type InvoiceFacts, matchOrders, type Order } from "./Bitrefill.ts"
 import { Connect } from "./Connect.ts"
 import { GuestClient } from "./GuestClient.ts"
@@ -411,7 +411,7 @@ export const world = (opts: {
       Layer.succeed(
         Alerts,
         Alerts.of({
-          admin: (t) => Effect.sync(() => void alerts.push(t)),
+          admin: (t) => Effect.sync(() => void alerts.push(plain(t))),
           customer: (_, t) => Effect.sync(() => (notices.push(t), telegramDown-- <= 0))
         })
       )

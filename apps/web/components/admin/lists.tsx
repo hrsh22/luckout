@@ -124,13 +124,17 @@ export const matches = (q: string, ...fields: ReadonlyArray<string | undefined>)
   fields.some((f) => f?.toLowerCase().includes(q.trim().toLowerCase()))
 
 export function AdminPurchases() {
-  const account = useSearchParams().get("account") ?? undefined
-  const [q, setQ] = useState("")
-  // A whole purchase id is asked of the server, so one older than the loaded list is still found.
+  const params = useSearchParams()
+  const account = params.get("account") ?? undefined
+  // An alert's button opens this list on its checkout or card ("?q=<id>").
+  const [q, setQ] = useState(params.get("q") ?? "")
+  // A whole purchase or checkout id is asked of the server, so one older than the loaded list is still found.
   const id = purchaseIdIn(q)
   const { data, gate, stale } = useAdminList((token) => purchases({ token, account, id }))
   const shown =
-    data?.filter((p) => matches(q, p.accountId, p.voucherName, stepLabel(p.step), modeName(p.mode), p.id)) ?? []
+    data?.filter((p) =>
+      matches(q, p.accountId, p.voucherName, stepLabel(p.step), modeName(p.mode), p.id, p.checkoutId, p.invoiceId)
+    ) ?? []
   // A full page may not be everything: say "latest", never "everything".
   const full = (data?.length ?? 0) >= ADMIN_LIST_LIMIT
   return (
