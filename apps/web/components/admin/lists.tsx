@@ -34,7 +34,7 @@ const purchases = readFamily(
 /** Not polled: each load reads every listed customer's account from Solana. */
 const users = readFamily((_token: string) => (c) => c.admin.users(), { keys: { admin: [] } })
 
-function useAdminList<A, E>(atom: (token: string) => Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
+export function useAdminList<A, E>(atom: (token: string) => Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
   const { accountId, token, ready } = useSession()
   const registry = useContext(RegistryContext)
   const q = useAtomValue(orIdle(token && atom(token)))
@@ -54,7 +54,7 @@ function useAdminList<A, E>(atom: (token: string) => Atom.Atom<AsyncResult.Async
   return { data, gate, stale, refresh: () => token && registry.refresh(atom(token)), refreshing: q.waiting }
 }
 
-function Page({ title, body, children }: { title: string; body?: ReactNode; children: ReactNode }) {
+export function Page({ title, body, children }: { title: string; body?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-8">
       <header className="flex flex-col gap-4">
@@ -69,7 +69,7 @@ function Page({ title, body, children }: { title: string; body?: ReactNode; chil
   )
 }
 
-function Filter(
+export function Filter(
   { value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }
 ) {
   return (
@@ -120,7 +120,7 @@ const stepTone = (step: string) =>
     ? TONE.warn
     : TONE.busy
 
-const matches = (q: string, ...fields: ReadonlyArray<string | undefined>) =>
+export const matches = (q: string, ...fields: ReadonlyArray<string | undefined>) =>
   fields.some((f) => f?.toLowerCase().includes(q.trim().toLowerCase()))
 
 export function AdminPurchases() {
@@ -320,6 +320,12 @@ function UserRow({ u }: { u: AdminUser }) {
                 )
               ],
               u.telegram !== undefined && !tgLogin && ["Telegram", u.telegram],
+              u.telegram !== undefined && [
+                "Bot chat",
+                <Link key="c" href={`/admin/chats?q=${encodeURIComponent(u.accountId)}`} className="underline">
+                  Chats with the bot
+                </Link>
+              ],
               ["Wallet", <AddressLink key="w" address={u.accountId} full />],
               u.privyId !== undefined && ["Privy ID", u.privyId],
               ["Balance", u.balance === undefined ? "didn't load" : `${dollars(u.balance)} USDC`],

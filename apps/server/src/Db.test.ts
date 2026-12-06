@@ -90,7 +90,7 @@ test("another deployment's database, or NEAR's, is refused before any migration 
   // This deployment's own, one migration behind: migrated.
   assert.deepEqual(await startOn("0041", { cluster: "mainnet", program: PRODUCTION }), {
     started: true,
-    last: 42,
+    last: 43,
     relays: null
   })
 })
@@ -100,7 +100,8 @@ test("another deployment's database, or NEAR's, is refused before any migration 
 const WRITTEN = {
   "0001_schema": "a404f9dbf594f1ab",
   "0041_drop_near_leftovers": "736dc392ea836bdd",
-  "0042_purchases_seen": "ce999214ca4db1c5"
+  "0042_purchases_seen": "ce999214ca4db1c5",
+  "0043_chat_record": "5c0f0a5c70e8c564"
 }
 
 test("a merged migration never changes: what it should have done goes in a new one", () => {

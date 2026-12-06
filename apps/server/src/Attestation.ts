@@ -136,13 +136,19 @@ const enclave = async (who: string, e: Enclave, nonce: string, now: number, gpus
   return [...checks, { name: `${who}: NVIDIA verified its GPUs`, ok: gpu.nonce === nonce && gpusOk(nras, nonce, now) }]
 }
 
-/** One full check, with a nonce no one has seen before. Throws only when a service can't be reached. */
-export const attest = async (ai: NearAi, now = Date.now()): Promise<Attested> => {
+/**
+ * One full check, with a nonce no one has seen before, and NEAR AI's report exactly as it came: the evidence that binds
+ * each signing key to its TEE, kept with the chat records (ChatRecord.ts). Throws only when a service can't be reached.
+ */
+export const attest = async (ai: NearAi, now = Date.now()): Promise<Attested & { readonly report: string }> => {
   const nonce = randomBytes(32).toString("hex")
-  const report = await json(
+  const res = await fetch(
     `${ai.baseURL}/attestation/report?model=${encodeURIComponent(ai.model)}&signing_algo=ecdsa&nonce=${nonce}`,
-    { headers: { authorization: `Bearer ${ai.apiKey}` } }
-  ) as { gateway_attestation: Enclave; model_attestations?: Array<Enclave> }
+    { headers: { authorization: `Bearer ${ai.apiKey}` }, signal: AbortSignal.timeout(30_000) }
+  )
+  if (!res.ok) throw new Error(`${new URL(ai.baseURL).host} answered ${res.status}`)
+  const raw = await res.text()
+  const report = JSON.parse(raw) as { gateway_attestation: Enclave; model_attestations?: Array<Enclave> }
   const nodes = report.model_attestations ?? []
   const checks = [
     { name: "The model runs on at least one attested TEE node", ok: nodes.length > 0 },
@@ -156,7 +162,8 @@ export const attest = async (ai: NearAi, now = Date.now()): Promise<Attested> =>
     nonce,
     modelKeys: nodes.map((n) => n.signing_address.toLowerCase()),
     gatewayKey: report.gateway_attestation.signing_address.toLowerCase(),
-    checks
+    checks,
+    report: raw
   }
 }
 
@@ -166,8 +173,8 @@ export interface Signature {
 }
 
 /**
- * Whether NEAR AI signed exactly this request and response with an attested key. The model's TEE
- * signs "model:request-hash:response-hash"; when the gateway rewrites the bytes, it signs without the model.
+ * The attested key that signed exactly this request and response (lowercase), or false. The model's TEE signs
+ * "model:request-hash:response-hash"; when the gateway rewrites the bytes, it signs without the model.
  */
 export const replySigned = async (
   sig: Signature,
@@ -179,7 +186,7 @@ export const replySigned = async (
   const byModel = sig.text === `${a.model}:${hashes}`
   if (!byModel && sig.text !== hashes) return false
   const signer = (await recoverMessageAddress({ message: sig.text, signature: sig.signature })).toLowerCase()
-  return byModel ? a.modelKeys.includes(signer) : signer === a.gatewayKey
+  return (byModel ? a.modelKeys.includes(signer) : signer === a.gatewayKey) && signer
 }
 
 /** A reply's signature lives on the node that served it, so a lookup can miss once or twice. */
@@ -198,16 +205,36 @@ const signatureOf = async (ai: NearAi, chatId: string): Promise<Signature> => {
   }
 }
 
-/** Keeps the latest check, says whether the Agent may chat, and verifies each reply against it. */
-export const makeAttestation = (ai: NearAi, alert: (message: string) => void, check = attest) => {
+/**
+ * What checking one completion found: whether an attested key signed it, NEAR AI's signature (missing when the lookup
+ * failed), the key that signed it, and the check (by its nonce) whose keys it was verified against.
+ */
+export interface Verdict {
+  readonly ok: boolean
+  readonly signature?: Signature
+  readonly signer?: string
+  readonly attestation?: string
+}
+
+/**
+ * Keeps the latest check, says whether the Agent may chat, and verifies each reply against it. `keep` gets every check
+ * that ran, with NEAR AI's report when there is one.
+ */
+export const makeAttestation = (
+  ai: NearAi,
+  alert: (message: string) => void,
+  check: (ai: NearAi) => Promise<Attested & { readonly report?: string }> = attest,
+  keep: (a: Attested, report?: string) => void = () => {}
+) => {
   let latest: Attested | undefined
   let running: Promise<Attested | undefined> | undefined
   const replies = { verified: 0, refused: 0 }
 
   const refresh = () =>
     running ??= check(ai)
-      .then((a) => {
+      .then(({ report, ...a }) => {
         latest = a
+        keep(a, report)
         if (!a.ok) {
           alert(
             `NEAR AI attestation failed (${
@@ -234,22 +261,25 @@ export const makeAttestation = (ai: NearAi, alert: (message: string) => void, ch
     /** Whether the Agent may chat: a passing check is on file, or one passes now. */
     ready: async () => passing() || passing(await refresh()),
     /** Whether this exact completion was signed inside the attested TEE; a key we haven't seen gets one fresh check. */
-    verify: async (request: string, response: string, chatId: string) => {
-      const ok = await signatureOf(ai, chatId)
-        .then(async (sig) => {
-          if (passing() && await replySigned(sig, request, response, latest!)) return true
-          const again = await refresh()
-          return passing(again) && replySigned(sig, request, response, again!)
+    verify: async (request: string, response: string, chatId: string): Promise<Verdict> => {
+      const verdict = await signatureOf(ai, chatId)
+        .then(async (signature): Promise<Verdict> => {
+          const against = async (a: Attested | undefined) => {
+            const signer = passing(a) && await replySigned(signature, request, response, a!)
+            return signer ? { ok: true, signature, signer, attestation: a!.nonce } : undefined
+          }
+          return await against(latest) ?? await against(await refresh()) ?? { ok: false, signature }
         })
-        .catch((
-          e: unknown
-        ) => (console.error("reply signature check failed:", e instanceof Error ? e.message : e), false))
+        .catch((e: unknown): Verdict => (
+          console.error("reply signature check failed:", e instanceof Error ? e.message : e), { ok: false }
+        ))
+      const ok = verdict.ok
       if (ok) replies.verified++
       else {
         replies.refused++
         alert("A NEAR AI reply didn't verify against the attested TEE keys, so the Agent withheld it")
       }
-      return ok
+      return verdict
     }
   }
 }

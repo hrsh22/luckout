@@ -99,7 +99,12 @@ export const AddressLink = ({ address, full = false }: { address: string; full?:
 
 export function AdminTabs() {
   const path = usePathname()
-  const tabs = [["/admin", "Control room"], ["/admin/purchases", "Purchases"], ["/admin/users", "Users"]] as const
+  const tabs = [
+    ["/admin", "Control room"],
+    ["/admin/purchases", "Purchases"],
+    ["/admin/users", "Users"],
+    ["/admin/chats", "Chats"]
+  ] as const
   return (
     <nav aria-label="Admin" className="flex flex-wrap gap-2">
       {tabs.map(([href, label]) => (

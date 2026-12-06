@@ -13,6 +13,7 @@ import { Data, Effect, Schema } from "effect"
 import { type LanguageModel, Tool, Toolkit } from "effect/ai"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import type { ChatCompletion, ChatCompletionMessageParam, ChatCompletionTool } from "openai/resources/chat/completions"
+import type { Verdict } from "./Attestation.ts"
 import type { Bitrefill } from "./Bitrefill.ts"
 import type { Account, Deposits } from "./Deposits.ts"
 import { guestLimitRefusal, type Purchases } from "./Purchases.ts"
@@ -313,6 +314,14 @@ export const typedByCustomer = (message: string, email: string) => {
 export const typedAddress = (message: string, address: string) =>
   address !== "" && message.split(/[^A-Za-z0-9._-]+/).some((word) => word.replace(/\.+$/, "") === address)
 
+/** One completion as the model's TEE signed it: NEAR AI's id, the exact bytes both ways, and its check. */
+export interface KeptCompletion {
+  readonly id: string
+  readonly request: string
+  readonly response: string
+  readonly verdict: Verdict
+}
+
 /** What a turn's tools leave under the reply: a button, and where to send money. */
 interface Turn {
   offer?: Offer | undefined
@@ -337,7 +346,12 @@ export const makeAgent = (deps: {
   baseURL: string
   model: string
   /** Whether NEAR AI signed exactly this request and response inside its attested TEE. */
-  verify: (request: string, response: string, chatId: string) => Promise<boolean>
+  verify: (request: string, response: string, chatId: string) => Promise<Verdict>
+  /**
+   * Keeps one completion for the account's chat record: its exact bytes and what checking its signature found
+   * (ChatRecord.ts). Called once its check is done, whether or not it passed.
+   */
+  keep?: (accountId: string, completion: KeptCompletion) => void
 }) => {
   /**
    * One completion. We send and keep the exact bytes, because the TEE signs their hashes: so plain HTTP with our own
@@ -749,7 +763,9 @@ export const makeAgent = (deps: {
       const signed: Array<Promise<boolean>> = []
       for (let step = 0; step < 6; step++) {
         const { request, response, completion: res } = yield* complete(messages)
-        signed.push(deps.verify(request, response, res.id))
+        const verdict = deps.verify(request, response, res.id)
+        signed.push(verdict.then((v) => v.ok))
+        void verdict.then((v) => deps.keep?.(accountId, { id: res.id, request, response, verdict: v }))
         const u = res.usage
         if (u) {
           console.log(

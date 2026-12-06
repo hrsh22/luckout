@@ -471,7 +471,7 @@ export class TopUp extends Context.Service<TopUp, {
               yield* sql`UPDATE intents_swaps SET told = array_append(told, ${notice.key}), retell = false
                                          WHERE deposit_address = ${r.deposit_address} AND NOT (${notice.key} = ANY(told)) RETURNING 1`
                 .pipe(Effect.orDie)
-            if (claimed && !(yield* alerts.customer(r.account_id, notice.text))) {
+            if (claimed && !(yield* alerts.customer(r.account_id, notice.text, `swap:${r.deposit_address}`))) {
               // Telegram didn't take it: unclaimed, and the swap stays tracked, so a later pass sends it again.
               yield* sql`UPDATE intents_swaps SET told = array_remove(told, ${notice.key}), retell = true
                          WHERE deposit_address = ${r.deposit_address}`.pipe(Effect.orDie)
