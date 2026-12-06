@@ -3,9 +3,11 @@ on:
   push:
     branches: [main, staging]
   pull_request:
+  # A full run on demand, reusing nothing: every check, and the program's verifiable builds, for any commit.
+  workflow_dispatch:
 
 # A new push to a PR cancels that PR's run still in progress. Pushes to main and staging each get
-# their own group (head_ref is empty there), so every one of their commits is still tested and deployed.
+# their own group (head_ref is empty there), so every one of their commits is still checked and deployed.
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
@@ -15,43 +17,71 @@ permissions:
   contents: read
 
 jobs:
-  apps:
+  # What this run must do, from what earlier runs already did. Both are keyed to the code itself (git tree hashes), never
+  # to a branch or commit, so only byte-identical code reuses a result:
+  # - tested: this exact tree already passed every check (the apps job leaves a marker), as when a PR's merge lands on
+  #   staging unchanged. This run then deploys without checking it again.
+  # - program-run: the run that built and tested this exact programs/ with this workflow. The tests use its build.
+  # Only runs on this repository's own branches count: a fork's PR runs our workflow as the PR changed it.
+  plan:
     runs-on: ubuntu-latest
-    # The server's Solana tests run the program and MagicBlock's on LiteSVM: the program job builds and fetches them.
-    needs: program
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tree: ${{ steps.plan.outputs.tree }}
+      program: ${{ steps.plan.outputs.program }}
+      tested: ${{ steps.plan.outputs.tested }}
+      program-run: ${{ steps.plan.outputs.program-run }}
+      verify: ${{ steps.plan.outputs.verify }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: program-for-tests
-          path: programs
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # dprint for everything but the program (dprint.json); the program job checks rustfmt.
-      - run: pnpm exec dprint check
-      - run: pnpm typecheck
-      # Live tests (Bitrefill, 1Click) run only with LIVE_TESTS=1, never here.
-      - run: pnpm test
-      - run: pnpm --filter @luckout/web build
+          fetch-depth: 2
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          program=$(git rev-parse HEAD:programs)-$(git rev-parse HEAD:.github/workflows/ci.yml)
+          # The run that left an unexpired artifact named $1 on this repository's own branches, newest first. A manual run
+          # reuses nothing, and a GitHub API failure only means checking again.
+          reuse() {
+            [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] || return 0
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$1&per_page=100" --jq '[.artifacts[]
+              | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)][0]
+              | .workflow_run.id // empty'
+          }
+          tested_run=$(reuse "tested-$tree") || tested_run=
+          program_run=$(reuse "program-$program") || program_run=
+          # The verifiable builds: on main, on a manual run, and whenever programs/ or this workflow changed. A PR's merge
+          # commit has its base as first parent; a push compares with where the branch was.
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            workflow_dispatch:* | push:refs/heads/main) base= ;;
+            pull_request:*) base=HEAD^1 ;;
+            *) base=$BEFORE; git fetch -q --depth=1 origin "$BEFORE" 2>/dev/null || base= ;;
+          esac
+          verify=true
+          if [ -n "$base" ] && [ "$(git rev-parse "$base:programs" "$base:.github/workflows/ci.yml")" = "$(git rev-parse HEAD:programs HEAD:.github/workflows/ci.yml)" ]; then
+            verify=false
+          fi
+          {
+            echo "tree=$tree"
+            echo "program=$program"
+            echo "tested=$([ -n "$tested_run" ] && echo true || echo false)"
+            echo "program-run=$program_run"
+            echo "verify=$verify"
+          } >> "$GITHUB_OUTPUT"
+          [ -z "$tested_run" ] || echo "Run $tested_run passed every check on this exact code: not checking it again." | tee -a "$GITHUB_STEP_SUMMARY"
+          [ -z "$program_run" ] || echo "Run $program_run built and tested this exact program: the tests use its build." | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # Known advisories in what we ship (devDependencies left out), at high or critical. Its own job, so a newly
-  # published advisory turns the commit red without holding up a deploy. Accepted ones are listed, each with
-  # its reason, under auditConfig in pnpm-workspace.yaml. It reads only the lockfile: nothing to install.
-  audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      # The registry's audit service being down isn't a finding.
-      - run: pnpm audit --prod --audit-level high --ignore-registry-errors
-
-  # The Solana program (ADR-0015, programs/): unit tests, and LiteSVM tests that run it with MagicBlock's real VRF
-  # program, queue and oracle account copied from mainnet (programs/fixtures.sh, ADR-0017).
+  # The Solana program (ADR-0015, programs/): rustfmt, unit tests, and LiteSVM tests that run it with MagicBlock's real
+  # VRF program, queue and oracle account copied from mainnet (programs/fixtures.sh, ADR-0017). The apps' tests run its
+  # build and those fixtures (the program-<hash> artifact). Skipped when plan found them already built and tested.
   program:
+    needs: plan
+    if: needs.plan.outputs.tested != 'true' && needs.plan.outputs.program-run == ''
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -77,7 +107,7 @@ jobs:
       - run: cargo test --locked
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: program-for-tests
+          name: program-${{ needs.plan.outputs.program }}
           path: |
             programs/target/deploy/luckout.so
             programs/luckout/tests/fixtures/magicblock_vrf.so
@@ -85,16 +115,117 @@ jobs:
             programs/luckout/tests/fixtures/magicblock_oracle.json
           if-no-files-found: error
 
+  # Formatting (dprint, for everything but the program, whose job checks rustfmt) and types; and, side by side, the web's
+  # build, so a web that wouldn't build never follows a deployed server.
+  checks:
+    needs: plan
+    if: needs.plan.outputs.tested != 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [types, web build]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - if: matrix.part == 'types'
+        run: pnpm exec dprint check && pnpm typecheck
+      - if: matrix.part == 'web build'
+        run: pnpm --filter @luckout/web build
+
+  # The apps' tests, side by side: the server's in four shards of its test files (node --test --test-shard), and the
+  # web's with the verifier's. They run the program's build on LiteSVM. Live tests (Bitrefill, 1Click) run only with
+  # LIVE_TESTS=1, never here.
+  tests:
+    needs: [plan, program]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tested != 'true' && (needs.program.result == 'success' || (needs.program.result == 'skipped' && needs.plan.outputs.program-run != '')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [server 1/4, server 2/4, server 3/4, server 4/4, web]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: program-${{ needs.plan.outputs.program }}
+          path: programs
+          run-id: ${{ needs.plan.outputs.program-run || github.run_id }}
+          github-token: ${{ github.token }}
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - env:
+          PART: ${{ matrix.part }}
+        run: |
+          case "$PART" in
+            web) pnpm --filter @luckout/web --filter @luckout/verifier test ;;
+            *) cd apps/server && node --test --test-shard="${PART#server }" ;;
+          esac
+
+  # One of the two checks branch protection requires (with program): every check above passed, or this exact code
+  # already had (plan). A skipped required check would count as passed, so this job always runs and decides itself.
+  # On a pass it leaves the marker later runs of the same code reuse.
+  apps:
+    needs: [plan, program, checks, tests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          PLAN: ${{ needs.plan.result }}
+          TESTED: ${{ needs.plan.outputs.tested }}
+          REUSED: ${{ needs.plan.outputs.program-run }}
+          PROGRAM: ${{ needs.program.result }}
+          CHECKS: ${{ needs.checks.result }}
+          TESTS: ${{ needs.tests.result }}
+        run: |
+          echo "plan $PLAN, program $PROGRAM, checks $CHECKS, tests $TESTS"
+          [ "$PLAN" = success ] || exit 1
+          [ "$TESTED" != true ] || exit 0
+          { [ "$PROGRAM" = success ] || { [ "$PROGRAM" = skipped ] && [ -n "$REUSED" ]; }; } && [ "$CHECKS" = success ] && [ "$TESTS" = success ]
+      - if: needs.plan.outputs.tested != 'true'
+        run: echo "${{ needs.plan.outputs.tree }}" > tested
+      - if: needs.plan.outputs.tested != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tested-${{ needs.plan.outputs.tree }}
+          path: tested
+          retention-days: 30
+
+  # Known advisories in what we ship (devDependencies left out), at high or critical. Its own job, so a newly
+  # published advisory turns the commit red without holding up a deploy. Accepted ones are listed, each with
+  # its reason, under auditConfig in pnpm-workspace.yaml. It reads only the lockfile: nothing to install.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      # The registry's audit service being down isn't a finding.
+      - run: pnpm audit --prod --audit-level high --ignore-registry-errors
+
   # The program built reproducibly, in the image pinned by digest below, so anyone can rebuild it byte for byte
-  # and compare it with the chain (`solana-verify verify-from-repo --mount-path programs`, adding
-  # `-- --features staging` or `-- --features production` for mainnet). One build per environment, each with its
-  # own program id (programs/luckout/src/lib.rs). Deploys use this job's build:
-  # gh run download <run id> -n luckout-so-<environment>-<commit>
+  # and compare it with the chain (`solana-verify verify-from-repo --mount-path programs -- --features staging`, or
+  # `production`). One build per environment, each with its own program id (programs/luckout/src/lib.rs). Program
+  # deploys use this job's build: gh run download <run id> -n luckout-so-<environment>-<commit>. It runs on main, when
+  # programs/ or this workflow changed, and on a manual run (Actions, CI, Run workflow) for any other commit.
   program-build:
+    needs: plan
+    if: needs.plan.outputs.verify == 'true'
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        environment: [devnet, staging, production]
+        environment: [staging, production]
     defaults:
       run:
         working-directory: programs
@@ -103,7 +234,7 @@ jobs:
       # Built from its pinned crate on every run, never restored from a cache: it builds the release and prints the hash
       # the upgrade is checked against.
       - run: cargo install solana-verify --version 0.5.2 --locked
-      - run: solana-verify build --library-name luckout --base-image solanafoundation/solana-verifiable-build@sha256:12fd4c0a0790f0fc41ef74b0cdb6bccc167ba6137eb1adb749bac649481c86bd ${{ matrix.environment != 'devnet' && format('-- --features {0}', matrix.environment) || '' }}
+      - run: solana-verify build --library-name luckout --base-image solanafoundation/solana-verifiable-build@sha256:12fd4c0a0790f0fc41ef74b0cdb6bccc167ba6137eb1adb749bac649481c86bd -- --features ${{ matrix.environment }}
       - run: echo "luckout.so (${{ matrix.environment }}) executable hash $(solana-verify get-executable-hash target/deploy/luckout.so)" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -115,7 +246,7 @@ jobs:
   # once its repository variable is "on", and the VM's forced command
   # fixes the branch per site, so this key can't deploy anything else (deploy/remote-deploy.sh).
   deploy:
-    if: github.event_name == 'push' && ((github.ref == 'refs/heads/main' && vars.DEPLOY_MAINNET == 'on') || (github.ref == 'refs/heads/staging' && vars.DEPLOY_STAGING == 'on'))
+    if: ${{ !cancelled() && needs.apps.result == 'success' && github.event_name == 'push' && ((github.ref == 'refs/heads/main' && vars.DEPLOY_MAINNET == 'on') || (github.ref == 'refs/heads/staging' && vars.DEPLOY_STAGING == 'on')) }}
     needs: apps
     runs-on: ubuntu-latest
     concurrency: deploy-${{ github.ref_name }}
@@ -131,7 +262,7 @@ jobs:
           KEY: ${{ github.ref == 'refs/heads/main' && secrets.MAINNET_DEPLOY_KEY || secrets.STAGING_DEPLOY_KEY }}
           TARGET: ${{ github.ref == 'refs/heads/main' && vars.MAINNET_SSH_TARGET || vars.STAGING_SSH_TARGET }}
           KNOWN_HOSTS: ${{ vars.VM_KNOWN_HOSTS }}
-          # The commit the jobs above tested: the VM refuses to deploy anything else.
+          # The commit the jobs above checked: the VM refuses to deploy anything else.
           SHA: ${{ github.sha }}
         run: |
           install -d -m 700 ~/.ssh
@@ -139,28 +270,53 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$TARGET" "$SHA"
 
-  # The web goes live only once the API it calls has: apps/web/vercel.json turns off Vercel's own deploys of
-  # main and staging, and this calls that branch's Vercel Deploy Hook. A hook URL lets anyone deploy, so it's a
-  # secret. Its own job, off the tailnet: the deploy job takes the tailnet's DNS, which doesn't resolve
-  # api.vercel.com there.
+  # The web goes live only once the API it calls has: apps/web/vercel.json turns off Vercel's own deploys, and this
+  # calls the branch's Vercel Deploy Hook (a hook URL lets anyone deploy, so it's a secret), then waits until the site
+  # serves the new web (/version), so a green run means both are live. Its own job, off the tailnet: the deploy job
+  # takes the tailnet's DNS, which doesn't resolve api.vercel.com there.
   web:
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging')
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
     needs: deploy
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
       - name: Deploy the web
         env:
           HOOK_MAIN: ${{ secrets.VERCEL_DEPLOY_HOOK_MAIN }}
           HOOK_STAGING: ${{ secrets.VERCEL_DEPLOY_HOOK_STAGING }}
         run: |
           case "$GITHUB_REF_NAME" in
-            main) hook=$HOOK_MAIN ;;
-            staging) hook=$HOOK_STAGING ;;
+            main) hook=$HOOK_MAIN site=https://www.luckout.wtf ;;
+            staging) hook=$HOOK_STAGING site=https://staging.luckout.wtf ;;
           esac
           if [ -z "$hook" ]; then
             echo "::error::No Vercel Deploy Hook secret for $GITHUB_REF_NAME, so the web was not deployed (deploy/README.md)"
             exit 1
           fi
+          # Live: the site's web was built from this commit, from a later one of this branch, or from one with the same
+          # web sources (those vercel.json's ignoreCommand compares: Vercel builds nothing when they're unchanged).
+          live() {
+            served=$(curl -fsS -m 10 "$site/version" | jq -r '.commit // empty' 2>/dev/null)
+            [ -n "$served" ] || return 1
+            git cat-file -e "$served^{commit}" 2>/dev/null || git fetch -q origin "$served" 2>/dev/null || return 1
+            git merge-base --is-ancestor HEAD "$served" ||
+              git diff --quiet "$served" HEAD -- apps/web packages package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json
+          }
+          if live; then
+            echo "$site already serves this commit's web ($served): nothing to build"
+            exit 0
+          fi
           # --retry retries transient errors, timeouts included; a second build of the same commit is harmless.
           curl -fsS -m 30 --retry 3 -X POST -o /dev/null "$hook"
-          echo "Vercel is building the web for $GITHUB_REF_NAME"
+          echo "Vercel is building the web for $GITHUB_REF_NAME; waiting until $site serves it"
+          for _ in $(seq 60); do
+            sleep 10
+            if live; then
+              echo "$site serves it ($served)"
+              exit 0
+            fi
+          done
+          echo "::error::$site didn't serve this commit's web within 10 minutes: see the deployment in Vercel"
+          exit 1

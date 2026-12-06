@@ -21,7 +21,7 @@ import {
   TransactionMessage,
   VersionedTransaction
 } from "@solana/web3.js"
-import { Clock, Config, Context, Data, Effect, Layer, Option, Redacted, Schedule } from "effect"
+import { Clock, Config, Context, Data, type Duration, Effect, Layer, Option, Redacted, Schedule } from "effect"
 import { createHmac, createPublicKey, randomBytes, timingSafeEqual, verify } from "node:crypto"
 import {
   base58,
@@ -126,6 +126,8 @@ export class Chain extends Context.Service<Chain, {
   submit(bytes: Uint8Array): Effect.Effect<void, SolanaUnavailable | Refused>
   /** What a landed transaction did; undefined while the chain hasn't got it. */
   landed(signature: string): Effect.Effect<Ran | undefined, SolanaUnavailable>
+  /** How long to wait between looks at a sent transaction: 500 ms unless given. LiteSVM lands it as it's sent. */
+  readonly lookEvery?: Duration.Input
   /** Runs bytes without landing them (signatures unchecked, on the newest blockhash); `watch`: accounts to read back as it leaves them. */
   simulate(bytes: Uint8Array, watch?: ReadonlyArray<PublicKey>): Effect.Effect<Simulated, SolanaUnavailable>
   balance(key: PublicKey): Effect.Effect<bigint, SolanaUnavailable>
@@ -574,7 +576,7 @@ export class Solana extends Context.Service<Solana, {
             if (tries % 4 === 0) {
               yield* chain.submit(bytes).pipe(Effect.catchTag("Refused", (r) => Effect.fail(rejected(r.error, r.logs))))
             }
-            yield* Effect.sleep("500 millis")
+            yield* Effect.sleep(chain.lookEvery ?? "500 millis")
           }
         })
 
