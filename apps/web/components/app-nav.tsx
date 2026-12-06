@@ -9,7 +9,7 @@ import { cartCount, openCart, useCart } from "@/lib/cart"
 import { CartDrawer } from "@/components/cart-drawer"
 import { AnimatePresence, motion } from "motion/react"
 import { Sheet } from "@/components/ui/sheet"
-import { useSignInWays, WayIcon, wayWho } from "@/components/sign-in-ways"
+import { accountName, useSignInWays, WayIcon } from "@/components/sign-in-ways"
 import { api, errorMessage } from "@/lib/api"
 import { cluster } from "@/lib/chain"
 import { useSession } from "@/lib/session"
@@ -189,10 +189,11 @@ function AccountMenu({ id }: { id: string }) {
       <Menu.Root>
         <Menu.Trigger
           className="flex h-10 min-w-0 items-center gap-2 rounded-full bg-soft py-1 pr-3 pl-1 font-semibold transition-colors hover:bg-[#ebe9f3] data-[popup-open]:bg-[#ebe9f3]"
-          aria-label={`Account ${id}`}
+          aria-label={`Account ${accountName(current, id)}`}
+          title={current ? wayName(current).who : id}
         >
           <Avatar id={id} size={32} />
-          <span className="hidden max-w-[9rem] truncate text-sm lg:block">{shortAccount(id)}</span>
+          <span className="hidden max-w-[11rem] truncate text-sm lg:block">{accountName(current, id)}</span>
           <ChevronDown size={16} className="text-muted" aria-hidden="true" />
         </Menu.Trigger>
         <Menu.Portal>
@@ -210,7 +211,7 @@ function AccountMenu({ id }: { id: string }) {
                 </span>
                 <div className="min-w-0">
                   <p className="truncate font-semibold" title={current ? wayName(current).who : id}>
-                    {current ? wayWho(current) || shortAccount(id) : shortAccount(id)}
+                    {accountName(current, id)}
                   </p>
                   <p className="truncate text-sm text-muted">
                     {current ? `Signed in with ${wayName(current).kind}` : `Solana ${cluster}`}
@@ -220,9 +221,10 @@ function AccountMenu({ id }: { id: string }) {
               </div>
               <Menu.Item
                 className={item}
-                onClick={() => navigator.clipboard.writeText(id).then(() => toast.success("Address copied"))}
+                onClick={() => navigator.clipboard.writeText(id).then(() => toast.success("Deposit Address copied"))}
               >
-                <Copy size={18} className="text-muted" />Copy address
+                {/* The account's own address, the one Add funds shows: not the wallet they may sign in with. */}
+                <Copy size={18} className="text-muted" />Copy Deposit Address
                 <span className="ml-auto text-sm font-normal text-muted tabular-nums">{shortAccount(id)}</span>
               </Menu.Item>
               <Menu.Item className={item} onClick={() => router.push("/settings")}>

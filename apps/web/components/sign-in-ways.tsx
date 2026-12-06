@@ -33,6 +33,12 @@ export const wayWho = (a: Linked) => {
   return a.type === "wallet" ? shortAccount(who) : who
 }
 
+/**
+ * The account as its owner knows it, wherever it's named (nav pill, menu, Welcome): the email, @handle or outside
+ * wallet they sign in with, else the account's own address (their Deposit Address).
+ */
+export const accountName = (current: Linked | undefined, id: string) => (current && wayWho(current)) || shortAccount(id)
+
 /** "Google · you@gmail.com" */
 export const wayText = (a: Linked) => [wayName(a).kind, wayWho(a)].filter(Boolean).join(" · ")
 
