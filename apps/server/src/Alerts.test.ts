@@ -2,6 +2,7 @@ import { ConfigProvider, Effect, Layer, Logger } from "effect"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { Alerts } from "./Alerts.ts"
+import { ChatRecord } from "./ChatRecord.ts"
 import { DbMemory } from "./Db.ts"
 import { SqlClient } from "effect/sql"
 
@@ -20,6 +21,7 @@ test("an alert Telegram didn't take is sent again next time; a delivered one isn
     return new Response("{}", { status: a })
   }) as typeof fetch
   const layer = Alerts.layer.pipe(
+    Layer.provideMerge(ChatRecord.layer),
     Layer.provide(DbMemory),
     Layer.provide(
       ConfigProvider.layer(
@@ -64,6 +66,7 @@ test("a customer notice reaches their linked chat (Postgres hands a BIGINT chat 
         yield* alerts.customer("alice.near", "Your $2.50 Top-Up is in your Luckout balance.")
         yield* alerts.customer("nobody.near", "not linked: nothing is sent")
       }).pipe(Effect.provide(Alerts.layer.pipe(
+        Layer.provideMerge(ChatRecord.layer),
         Layer.provideMerge(DbMemory),
         Layer.provide(
           ConfigProvider.layer(
@@ -103,6 +106,7 @@ test("a customer notice is worth sending again only when Telegram didn't answer,
         out.push(yield* alerts.customer("nobody.near", "not linked"))
         return out
       }).pipe(Effect.provide(Alerts.layer.pipe(
+        Layer.provideMerge(ChatRecord.layer),
         Layer.provideMerge(DbMemory),
         Layer.provide(
           ConfigProvider.layer(

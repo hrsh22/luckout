@@ -25,6 +25,7 @@ import { HttpApiBuilder } from "effect/http-api"
 import { SqlClient } from "effect/sql"
 import { createServer } from "node:http"
 import { Alerts } from "./Alerts.ts"
+import { ChatRecord } from "./ChatRecord.ts"
 import { Auth, AuthorizationLive, dropCookie, privyTokens, sessionToken, startSession } from "./Auth.ts"
 import { Bitrefill, NO_SUCH_VOUCHER } from "./Bitrefill.ts"
 import { Connect } from "./Connect.ts"
@@ -428,6 +429,7 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
     const purchases = yield* Purchases
     const lookups = yield* Lookups
     const orderLogins = yield* OrderLogins
+    const record = yield* ChatRecord
     const signedInAdmin = Effect.gen(function*() {
       const { accountId } = yield* CurrentAccount
       if (!admin.isAdmin(accountId)) return yield* new NotFound()
@@ -445,6 +447,9 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
             : admin.purchases(query.account, query.id)
         ),
       users: () => Effect.andThen(signedInAdmin, admin.users),
+      chats: () => Effect.andThen(signedInAdmin, record.chats),
+      chat: ({ params, query }) => Effect.andThen(signedInAdmin, record.chat(params.chatId, query.before)),
+      proof: ({ params }) => Effect.andThen(signedInAdmin, record.proof(params.id)),
       sales: ({ payload }) => Effect.flatMap(signedInAdmin, (by) => admin.setSales(payload.open, by)),
       lookups: () => Effect.andThen(signedInAdmin, lookups.view),
       setLookups: ({ payload }) => Effect.flatMap(signedInAdmin, (by) => lookups.save(payload, by)),
@@ -508,6 +513,8 @@ const Services = Layer.mergeAll(Telegram.layer, Monitor, Admin.layer).pipe(
   // logins come from a second client of their own.
   Layer.provideMerge(Layer.mergeAll(GuestClient.layer, PriceClient.layer)),
   Layer.provideMerge(Alerts.layer),
+  // Every Telegram message both ways, and the Agent's completions with their proofs (ADR-0019).
+  Layer.provideMerge(ChatRecord.layer),
   Layer.provideMerge(DbLive)
 )
 

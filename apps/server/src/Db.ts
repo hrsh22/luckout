@@ -258,6 +258,53 @@ export const migrationSteps = {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE known_accounts ADD COLUMN purchases_seen_at TIMESTAMPTZ`
     yield* sql`UPDATE known_accounts SET purchases_seen_at = activity_seen_at`
+  }),
+  "0043_chat_record": Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    // The chat record (ADR-0019, ChatRecord.ts). Every update from a private chat with the bot, and every call that
+    // shows something in one (a message, an edit, a tap's answer), with what came of it: `outcome` is null until
+    // Telegram answers, so a send that never got an answer still shows. `body` is sealed: the update, or the call's
+    // payload. `about` names what a notice was about (a checkout, a swap). Kept for a year, after an unlink too.
+    yield* sql`CREATE TABLE telegram_messages (
+      id BIGSERIAL PRIMARY KEY,
+      at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      chat_id BIGINT,
+      account_id TEXT,
+      incoming BOOLEAN NOT NULL,
+      kind TEXT NOT NULL,
+      message_id BIGINT,
+      body TEXT NOT NULL,
+      outcome TEXT,
+      error TEXT,
+      about TEXT)`
+    yield* sql`CREATE INDEX telegram_messages_chat ON telegram_messages (chat_id, id)`
+    yield* sql`CREATE INDEX telegram_messages_at ON telegram_messages (at)`
+    // Each hourly check of the Agent's TEE. `report` is NEAR AI's evidence as it came, kept when it holds a signing key
+    // no earlier passing check's report did: what proves a key that signed a reply was the TEE's.
+    yield* sql`CREATE TABLE agent_attestations (
+      nonce TEXT PRIMARY KEY,
+      checked_at TIMESTAMPTZ NOT NULL,
+      model TEXT NOT NULL,
+      ok BOOLEAN NOT NULL,
+      keys JSONB NOT NULL,
+      checks JSONB NOT NULL,
+      report TEXT)`
+    yield* sql`CREATE INDEX agent_attestations_checked ON agent_attestations (checked_at)`
+    // Every completion of the Agent's model: the exact bytes the TEE signed the hashes of (compressed, then sealed),
+    // NEAR AI's signature, the key it recovers to, and the check it was verified against.
+    yield* sql`CREATE TABLE agent_completions (
+      id TEXT PRIMARY KEY,
+      at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      account_id TEXT NOT NULL,
+      chat_id BIGINT,
+      request BYTEA NOT NULL,
+      response BYTEA NOT NULL,
+      verified BOOLEAN NOT NULL,
+      signature JSONB,
+      signer TEXT,
+      attestation TEXT)`
+    yield* sql`CREATE INDEX agent_completions_chat ON agent_completions (chat_id, at)`
+    yield* sql`CREATE INDEX agent_completions_at ON agent_completions (at)`
   })
 }
 const migrations = Migrator.fromRecord(migrationSteps)
