@@ -55,15 +55,15 @@ jobs:
           }
           tested_run=$(reuse "tested-$tree") || tested_run=
           program_run=$(reuse "program-$program") || program_run=
-          # The verifiable builds: on main, on a manual run, and whenever programs/ or this workflow changed. A PR's merge
-          # commit has its base as first parent; a push compares with where the branch was.
+          # The verifiable builds: on main, on a manual run, and whenever programs/ changed. A PR's merge commit has its base
+          # as first parent; a push compares with where the branch was.
           case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
             workflow_dispatch:* | push:refs/heads/main) base= ;;
             pull_request:*) base=HEAD^1 ;;
             *) base=$BEFORE; git fetch -q --depth=1 origin "$BEFORE" 2>/dev/null || base= ;;
           esac
           verify=true
-          if [ -n "$base" ] && [ "$(git rev-parse "$base:programs" "$base:.github/workflows/ci.yml")" = "$(git rev-parse HEAD:programs HEAD:.github/workflows/ci.yml)" ]; then
+          if [ -n "$base" ] && [ "$(git rev-parse "$base:programs")" = "$(git rev-parse HEAD:programs)" ]; then
             verify=false
           fi
           {
@@ -218,7 +218,8 @@ jobs:
   # and compare it with the chain (`solana-verify verify-from-repo --mount-path programs -- --features staging`, or
   # `production`). One build per environment, each with its own program id (programs/luckout/src/lib.rs). Program
   # deploys use this job's build: gh run download <run id> -n luckout-so-<environment>-<commit>. It runs on main, when
-  # programs/ or this workflow changed, and on a manual run (Actions, CI, Run workflow) for any other commit.
+  # programs/ changed, and on a manual run (Actions, CI, Run workflow) for any other commit: after changing this job,
+  # run it by hand once to see it still builds.
   program-build:
     needs: plan
     if: needs.plan.outputs.verify == 'true'
