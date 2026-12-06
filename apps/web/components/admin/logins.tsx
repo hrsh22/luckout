@@ -9,7 +9,7 @@ import { useSession } from "@/lib/session"
 import { type LoginStats, LookupSettings, OrderLoginSettings } from "@luckout/api"
 import { useAtomValue } from "@effect/atom-react"
 import { Result, Schema } from "effect"
-import { KeyRound, Truck } from "lucide-react"
+import { ChevronRight, KeyRound, Truck } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"
 import { toast } from "sonner"
 
@@ -116,21 +116,27 @@ function LoginsCard<S extends Settings>({ pool, view, onSave }: {
         ))}
       </dl>
 
-      <div className="grid gap-6 border-t border-line pt-6 lg:grid-cols-2">
-        {pool.groups.map((g) => (
-          <div key={g.title} className="flex flex-col gap-2">
-            <p className="text-sm font-semibold">{g.title}</p>
-            <dl className="flex flex-col gap-1.5 text-sm">
-              {g.fields.map((f) => (
-                <div key={f.key} className="flex justify-between gap-3">
-                  <dt className="text-muted">{f.label}</dt>
-                  <dd className="font-semibold tabular-nums">{String(at(s, f.key))}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-        ))}
-      </div>
+      <details className="group border-t border-line pt-5">
+        <summary className="flex list-none items-center gap-2 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+          <ChevronRight size={16} className="text-muted transition-transform group-open:rotate-90" aria-hidden="true" />
+          The numbers
+        </summary>
+        <div className="mt-4 grid gap-6 lg:grid-cols-2">
+          {pool.groups.map((g) => (
+            <div key={g.title} className="flex flex-col gap-2">
+              <p className="text-sm font-semibold">{g.title}</p>
+              <dl className="flex flex-col gap-1.5 text-sm">
+                {g.fields.map((f) => (
+                  <div key={f.key} className="flex justify-between gap-3">
+                    <dt className="text-muted">{f.label}</dt>
+                    <dd className="font-semibold tabular-nums">{String(at(s, f.key))}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          ))}
+        </div>
+      </details>
       <Button size="sm" variant="soft" className="self-start" onClick={() => setOpen(true)}>Change the numbers</Button>
       <LoginsSheet pool={pool} open={open} onClose={() => setOpen(false)} view={view} onSave={save} />
     </div>

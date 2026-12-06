@@ -47,3 +47,20 @@ export const timeline = (p: {
     " · "
   )
 }
+
+/** The Purchases page's status chips: each step in one group. Everything not yet settled, failed or stuck is open. */
+export type StepGroup = "open" | "stuck" | "settled" | "failed"
+export const STEP_GROUPS: ReadonlyArray<{ readonly id: StepGroup; readonly label: string }> = [
+  { id: "open", label: "In progress" },
+  { id: "stuck", label: "Stuck" },
+  { id: "settled", label: "Settled" },
+  { id: "failed", label: "Failed" }
+]
+export const stepGroup = (step: string): StepGroup =>
+  step === "settled"
+    ? "settled"
+    : step === "stuck"
+    ? "stuck"
+    : step === "failed" || step === "rejected"
+    ? "failed"
+    : "open"

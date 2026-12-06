@@ -68,8 +68,7 @@ export function UndeliveredList({ cards }: { cards: ReadonlyArray<UndeliveredCar
   return (
     <div className="card flex flex-col gap-5 p-7">
       <div>
-        <p className="font-semibold">Paid, not delivered</p>
-        <p className="mt-1 text-sm text-muted">
+        <p className="text-sm text-muted">
           Refunds are marked when they reach the Pay Wallet. None after {REFUND_DUE_DAYS} days? Ask Bitrefill (<a
             href={RUNBOOK}
             target="_blank"
