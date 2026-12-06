@@ -373,21 +373,33 @@ function SetUp({ d }: { d: DepositAddress }) {
   const { accountId, account } = useSession()
   const actions = useWalletActions()
   const [busy, setBusy] = useState(false)
+  // Once approved here, the new account reads a moment before the Deposit Address reads approved. Until it does (or
+  // 30 s pass), keep the card they tapped, still working: it isn't "another app replaced it".
+  const [settling, setSettling] = useState<{ readonly replaced: boolean }>()
+  useEffect(() => {
+    if (!settling) return
+    const t = setTimeout(() => (setSettling(undefined), setBusy(false)), 30_000)
+    return () => clearTimeout(t)
+  }, [settling])
   if (!accountId) return null
   // A new customer's account opens on the mode they chose in Welcome (or in Settings).
   const mode = account?.default_mode ?? pendingMode(accountId) ?? "normal"
+  const replaced = settling ? settling.replaced : !!account
   const approve = async () => {
     setBusy(true)
     const ok = await actions.approve(mode)
-    if (ok) setPendingMode(accountId, undefined)
+    if (ok) {
+      setPendingMode(accountId, undefined)
+      setSettling({ replaced })
+    }
     await invalidate({ depositAddress: [] })
-    setBusy(false)
+    if (!ok) setBusy(false)
   }
   const waiting = d.waiting > 0 && (
     <p className="text-[15px] font-medium">{usd(d.waiting)} USDC is waiting there. It moves in once you approve.</p>
   )
 
-  if (account) {
+  if (replaced) {
     return (
       <div className="flex flex-col gap-4">
         <p>
