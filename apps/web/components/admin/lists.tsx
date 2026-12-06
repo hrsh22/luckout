@@ -1,12 +1,10 @@
 "use client"
 
 import { ModeChip } from "@/components/purchase-view"
-import { AddressLink, AdminTabs, ago, LastFigures, stepLabel, TONE } from "@/components/admin/shared"
+import { AddressLink, AdminPage, ago, LastFigures, stepLabel, TONE } from "@/components/admin/shared"
 import { shortAccount } from "@/components/avatar"
-import { SignInCard } from "@/components/sign-in-card"
-import { NoPage } from "@/components/site-chrome"
 import { Button } from "@/components/ui/button"
-import { heldByAll, purchaseIdIn, timeline } from "@/lib/admin-lists"
+import { heldByAll, purchaseIdIn, STEP_GROUPS, type StepGroup, stepGroup, timeline } from "@/lib/admin-lists"
 import { errorMessage, failure } from "@/lib/api"
 import { explorer } from "@/lib/chain"
 import { dollars, limitsText, usd, usdDown, usdUp } from "@/lib/format"
@@ -23,7 +21,6 @@ import { useSearchParams } from "next/navigation"
 import { type ReactNode, useContext, useState } from "react"
 
 // The admin's read-only Purchases and Users pages: a glance at who bought what and who holds what.
-// Same gate as the Control room: the server answers admins only, everyone else sees "No page here".
 
 /** Read again every 30 seconds. */
 const purchases = readFamily(
@@ -35,16 +32,13 @@ const purchases = readFamily(
 const users = readFamily((_token: string) => (c) => c.admin.users(), { keys: { admin: [] } })
 
 export function useAdminList<A, E>(atom: (token: string) => Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
-  const { accountId, token, ready } = useSession()
+  const { token } = useSession()
   const registry = useContext(RegistryContext)
   const q = useAtomValue(orIdle(token && atom(token)))
   const data = dataOf(q)
   const error = failure(q)
-  const gate = ready && !accountId
-    ? <SignInCard title="Sign in to continue" body="Sign in with your admin account." />
-    : (error as { _tag?: string } | undefined)?._tag === "NotFound"
-    ? <NoPage />
-    : !data
+  // The frame (shell.tsx) already let only an admin in: here it's only loading, or what went wrong.
+  const gate = !data
     ? error
       ? <p role="alert" className="font-medium text-bad">{errorMessage(error)}</p>
       : <div className="skeleton h-96 rounded-[1.75rem]" aria-busy="true" />
@@ -52,21 +46,6 @@ export function useAdminList<A, E>(atom: (token: string) => Atom.Atom<AsyncResul
   // A failed refresh leaves the last rows on screen, and says so.
   const stale = data && error ? <LastFigures error={error} /> : undefined
   return { data, gate, stale, refresh: () => token && registry.refresh(atom(token)), refreshing: q.waiting }
-}
-
-export function Page({ title, body, children }: { title: string; body?: ReactNode; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-8">
-      <header className="flex flex-col gap-4">
-        <AdminTabs />
-        <div>
-          <h1 className="font-display text-5xl leading-[0.95] font-extrabold tracking-[-0.03em]">{title}</h1>
-          {body && <p className="mt-2 text-ink-soft">{body}</p>}
-        </div>
-      </header>
-      {children}
-    </div>
-  )
 }
 
 export function Filter(
@@ -80,6 +59,50 @@ export function Filter(
       placeholder={placeholder}
       aria-label={placeholder}
     />
+  )
+}
+
+/** A list's column labels, on screens wide enough for the rows to line up under them. */
+function Columns({ className, children }: { className: string; children: ReactNode }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={`hidden gap-x-4 px-4 text-xs font-semibold tracking-wide text-muted uppercase md:grid ${className}`}
+    >
+      {children}
+    </div>
+  )
+}
+
+/** Filter chips, each with its count; the first is "all". */
+function Chips<T extends string>({ chips, value, onChange }: {
+  chips: ReadonlyArray<{ id: T | undefined; label: string; n: number }>
+  value: T | undefined
+  onChange: (v: T | undefined) => void
+}) {
+  return (
+    <div role="radiogroup" aria-label="Show" className="flex flex-wrap gap-1.5">
+      {chips.map((c) => {
+        const on = c.id === value
+        return (
+          <button
+            key={c.label}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            onClick={() => onChange(c.id)}
+            className={`flex h-9 items-center gap-2 rounded-full px-3.5 text-sm font-semibold transition-colors ${
+              on
+                ? "bg-ink text-white"
+                : "bg-white text-ink-soft shadow-[inset_0_0_0_1.5px_var(--color-line)] hover:text-ink"
+            }`}
+          >
+            {c.label}
+            <span className={`tabular-nums ${on ? "text-white/70" : "text-muted"}`}>{c.n}</span>
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
@@ -124,17 +147,24 @@ export const matches = (q: string, ...fields: ReadonlyArray<string | undefined>)
   fields.some((f) => f?.toLowerCase().includes(q.trim().toLowerCase()))
 
 export function AdminPurchases() {
-  const account = useSearchParams().get("account") ?? undefined
-  const [q, setQ] = useState("")
-  // A whole purchase id is asked of the server, so one older than the loaded list is still found.
+  const params = useSearchParams()
+  const account = params.get("account") ?? undefined
+  // An alert's button opens this list on its checkout or card ("?q=<id>").
+  const [q, setQ] = useState(params.get("q") ?? "")
+  // A whole purchase or checkout id is asked of the server, so one older than the loaded list is still found.
   const id = purchaseIdIn(q)
+  const [group, setGroup] = useState<StepGroup>()
   const { data, gate, stale } = useAdminList((token) => purchases({ token, account, id }))
-  const shown =
-    data?.filter((p) => matches(q, p.accountId, p.voucherName, stepLabel(p.step), modeName(p.mode), p.id)) ?? []
+  const found =
+    data?.filter((p) =>
+      matches(q, p.accountId, p.voucherName, stepLabel(p.step), modeName(p.mode), p.id, p.checkoutId, p.invoiceId)
+    ) ?? []
+  const shown = group ? found.filter((p) => stepGroup(p.step) === group) : found
+  const counts = Map.groupBy(found, (p) => stepGroup(p.step))
   // A full page may not be everything: say "latest", never "everything".
   const full = (data?.length ?? 0) >= ADMIN_LIST_LIMIT
   return (
-    <Page
+    <AdminPage
       title="Purchases"
       body={account
         ? (
@@ -148,14 +178,34 @@ export function AdminPurchases() {
       {gate ?? (
         <>
           {stale}
-          <Filter value={q} onChange={setQ} placeholder="Filter by account, card, mode, step or id" />
-          <ul className="flex flex-col gap-2">
-            {shown.map((p) => <PurchaseRow key={p.id} p={p} />)}
-            {shown.length === 0 && <li className="text-muted">No purchases{q ? " match" : " yet"}.</li>}
-          </ul>
+          <div className="flex flex-col gap-3">
+            <Filter value={q} onChange={setQ} placeholder="Filter by account, card, mode, step or id" />
+            <Chips
+              chips={[
+                { id: undefined, label: "All", n: found.length },
+                ...STEP_GROUPS.map((g) => ({ id: g.id, label: g.label, n: counts.get(g.id)?.length ?? 0 }))
+              ]}
+              value={group}
+              onChange={setGroup}
+            />
+          </div>
+          <div className="flex flex-col gap-2">
+            <Columns className="md:grid-cols-[minmax(0,1fr)_11rem_6.5rem_5rem_7rem_5.5rem]">
+              <span>Card</span>
+              <span>Account</span>
+              <span>Mode</span>
+              <span className="text-right">Price</span>
+              <span>Step</span>
+              <span className="text-right">Started</span>
+            </Columns>
+            <ul className="flex flex-col gap-2">
+              {shown.map((p) => <PurchaseRow key={p.id} p={p} />)}
+              {shown.length === 0 && <li className="text-muted">No purchases{q || group ? " match" : " yet"}.</li>}
+            </ul>
+          </div>
         </>
       )}
-    </Page>
+    </AdminPage>
   )
 }
 
@@ -163,19 +213,23 @@ function PurchaseRow({ p }: { p: AdminPurchase }) {
   return (
     <li>
       <details className="group rounded-[1.25rem] bg-white shadow-card">
-        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 p-4 [&::-webkit-details-marker]:hidden">
-          <span className="min-w-0 flex-1 font-semibold">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 p-4 md:grid md:grid-cols-[minmax(0,1fr)_11rem_6.5rem_5rem_7rem_5.5rem] [&::-webkit-details-marker]:hidden">
+          <span className="min-w-0 flex-1 truncate font-semibold">
             {p.voucherName} {p.value}
             {p.currency ? ` ${p.currency}` : ""}
           </span>
-          <span className="truncate text-sm text-muted sm:max-w-56">{p.accountId}</span>
-          <ModeChip mode={p.mode} />
+          <span className="truncate text-sm text-muted" title={p.accountId}>{shortAccount(p.accountId)}</span>
+          <span>
+            <ModeChip mode={p.mode} />
+          </span>
           {/* What the customer's own list shows for it, rounded up as charged; the details below are exact. */}
-          <span className="w-20 text-right font-medium tabular-nums">
+          <span className="font-medium tabular-nums md:text-right">
             {usdUp(p.paid ?? p.maxPrice ?? p.referencePrice)}
           </span>
-          <span className={`pill ${stepTone(p.step)}`}>{stepLabel(p.step)}</span>
-          <span className="w-24 text-right text-sm text-muted">{ago(p.createdAt)}</span>
+          <span>
+            <span className={`pill ${stepTone(p.step)}`}>{stepLabel(p.step)}</span>
+          </span>
+          <span className="text-sm text-muted md:text-right">{ago(p.createdAt)}</span>
         </summary>
         <div className="border-t border-soft p-4">
           <Facts
@@ -226,7 +280,7 @@ export function AdminUsers() {
     []
   const held = heldByAll(data ?? [])
   return (
-    <Page
+    <AdminPage
       title="Users"
       body={data && (
         <>
@@ -244,13 +298,22 @@ export function AdminUsers() {
             <Filter value={q} onChange={setQ} placeholder="Filter by email, username or wallet" />
             <Button variant="soft" loading={refreshing} onClick={refresh}>Refresh</Button>
           </div>
-          <ul className="flex flex-col gap-2">
-            {shown.map((u) => <UserRow key={u.accountId} u={u} />)}
-            {shown.length === 0 && <li className="text-muted">No users{q ? " match" : " yet"}.</li>}
-          </ul>
+          <div className="flex flex-col gap-2">
+            <Columns className="md:grid-cols-[minmax(0,1fr)_11rem_6.5rem_6rem_6rem]">
+              <span>Customer</span>
+              <span>Also linked</span>
+              <span className="text-right">Delivered</span>
+              <span className="text-right">Balance</span>
+              <span className="text-right">Last buy</span>
+            </Columns>
+            <ul className="flex flex-col gap-2">
+              {shown.map((u) => <UserRow key={u.accountId} u={u} />)}
+              {shown.length === 0 && <li className="text-muted">No users{q ? " match" : " yet"}.</li>}
+            </ul>
+          </div>
         </>
       )}
-    </Page>
+    </AdminPage>
   )
 }
 
@@ -279,7 +342,7 @@ function UserRow({ u }: { u: AdminUser }) {
   return (
     <li>
       <details className="rounded-[1.25rem] bg-white shadow-card">
-        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 p-4 [&::-webkit-details-marker]:hidden">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 p-4 md:grid md:grid-cols-[minmax(0,1fr)_11rem_6.5rem_6rem_6rem] [&::-webkit-details-marker]:hidden">
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate font-semibold">{who ? loginValue(who) : shortAccount(u.accountId)}</span>
             <span className="truncate text-sm text-muted">
@@ -292,12 +355,15 @@ function UserRow({ u }: { u: AdminUser }) {
             ))}
             {u.telegram && !tgLogin && <span className="pill bg-lilac-soft! text-ink">TG {u.telegram}</span>}
           </span>
-          <span className="text-sm text-ink-soft">{u.delivered}/{u.purchases} delivered</span>
+          <span className="text-sm text-ink-soft md:text-right">
+            {u.delivered} of {u.purchases}
+            <span className="md:hidden">{" delivered"}</span>
+          </span>
           {/* As the customer's own balance shows, rounded down; the details below are exact. */}
-          <span className="w-24 text-right font-medium tabular-nums">
+          <span className="font-medium tabular-nums md:text-right">
             {u.balance === undefined ? "—" : usdDown(u.balance)}
           </span>
-          <span className="w-24 text-right text-sm text-muted">
+          <span className="text-sm text-muted md:text-right">
             {u.lastPurchaseAt ? ago(u.lastPurchaseAt) : "no buys"}
           </span>
         </summary>

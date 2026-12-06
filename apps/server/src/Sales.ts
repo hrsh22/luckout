@@ -59,13 +59,28 @@ export class Sales extends Context.Service<Sales, {
         const level = room.reopensAt !== undefined ? 2 : room.used >= ORDERS_PER_DAY - FEW_LEFT ? 1 : 0
         const was = told
         told = level
+        if (level === 0 && was === 2) {
+          return Effect.asVoid(alerts.admin({
+            kind: "resolved",
+            title: "The shop is open again",
+            text: "Bitrefill takes our orders again."
+          }))
+        }
         if (level <= was) return Effect.void
         return Effect.asVoid(alerts.admin(
           level === 2
-            ? `Bitrefill's daily order limit is reached: the shop reopens at ${
-              new Date(room.reopensAt!).toISOString().slice(11, 16)
-            } UTC.`
-            : `Bitrefill orders: ${room.used} of ${ORDERS_PER_DAY} used in the last 24 hours.`
+            ? {
+              kind: "warning",
+              title: "Bitrefill's daily order limit is reached",
+              text: `The shop is closed until ${
+                new Date(room.reopensAt!).toISOString().slice(11, 16)
+              } UTC, when Bitrefill takes orders again.`
+            }
+            : {
+              kind: "info",
+              title: "Bitrefill orders are running low",
+              text: `${room.used} of the ${ORDERS_PER_DAY} orders Bitrefill allows a day are used.`
+            }
         ))
       }
 
@@ -87,7 +102,13 @@ export class Sales extends Context.Service<Sales, {
       const setOpen = (open: boolean, by: string) =>
         Effect.gen(function*() {
           yield* writeSetting("sales", SalesSetting, { open }, by).pipe(Effect.provideService(SqlClient.SqlClient, sql))
-          yield* alerts.admin(open ? `${by} restarted sales` : `${by} stopped sales: no new purchases until restarted`)
+          yield* alerts.admin({
+            kind: "change",
+            title: open ? "Sales restarted" : "Sales stopped",
+            by,
+            text: open ? "restarted sales." : "stopped sales: no new purchases until someone restarts them.",
+            links: [{ label: "Admin", page: "/admin" }]
+          })
           return yield* status
         })
 

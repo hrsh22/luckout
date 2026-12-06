@@ -235,7 +235,7 @@ export const McpRoute = Layer.unwrap(Effect.gen(function*() {
               checks_passed: `${attested.checks.filter((c) => c.ok).length}/${attested.checks.length}`
             }
             : "not available",
-          page: `${web}/fair`
+          page: `${web}/docs/fairness`
         }
       }
     },

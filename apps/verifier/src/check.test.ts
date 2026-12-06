@@ -660,7 +660,9 @@ test("the Worker answers our server's token only, signs what passes with the ver
     assert.match(told[0]!, /^https:\/\/api\.telegram\.org\/botbot\/sendMessage /)
     assert.match(
       told[0]!,
-      new RegExp(`refused to sign a settle for Checkout ${checkout.toBase58()} \\(invoice ${paidInvoice.invoice_id}\\)`)
+      new RegExp(
+        `The verifier refused to sign.*co-sign a checkout's settlement.*Checkout: ${checkout.toBase58()}\\\\nBitrefill invoice: ${paidInvoice.invoice_id}\\\\n`
+      )
     )
 
     const down = await call(body, {

@@ -467,7 +467,7 @@ test("a card the customer reclaimed after 24 hours is recorded as reclaimed when
     "the refused settlement changed nothing; a fresh one settled the other card"
   )
   assert.equal(balanceOf(w), 490 * USDC, "the reclaimed card's money is back")
-  assert.match(w.alerts.join(" "), /was delivered but closed onchain as Reclaimed/)
+  assert.match(w.alerts.join(" "), /A delivered card was refunded: .*closed it as reclaimed/)
   assert.equal(w.checkout(r.co.address!), undefined)
 
   // One card alone: reclaiming it closed its Checkout, so there's nothing to sign.
@@ -529,7 +529,9 @@ test("a stuck card the customer reclaimed is closed as failed; if we had deliver
   assert.equal(balanceOf(w), 500 * USDC, "the customer has their money back")
   assert.match(
     w.alerts.at(-1) ?? "",
-    new RegExp(`purchase ${r.p.id} was delivered but closed onchain as Reclaimed; its voucher cost is ours`)
+    new RegExp(
+      `^A delivered card was refunded: .*closed it as reclaimed.* The card's cost is ours\\. \\(Purchase: ${r.p.id}\\)$`
+    )
   )
 })
 

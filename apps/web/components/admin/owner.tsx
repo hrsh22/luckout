@@ -10,7 +10,7 @@ import { useSession } from "@/lib/session"
 import { oneAtATime } from "@/lib/utils"
 import type { AdminOverview, OwnerAction } from "@luckout/api"
 import { useConnectWallet } from "@privy-io/react-auth"
-import { useSignTransaction, useWallets } from "@privy-io/react-auth/solana"
+import { useSignMessage, useSignTransaction, useWallets } from "@privy-io/react-auth/solana"
 import { CircleAlert, ShieldCheck, Wallet } from "lucide-react"
 import { toast } from "sonner"
 
@@ -30,6 +30,7 @@ export function useOwner(o: AdminOverview) {
   const { wallets } = useWallets()
   const { connectWallet } = useConnectWallet()
   const { signTransaction } = useSignTransaction()
+  const { signMessage } = useSignMessage()
   const wallet = wallets.find((w) => w.address === o.program.owner)
   const proposed = wallets.find((w) => w.address === o.program.pendingOwner)
   // Owner transactions go to the program this site was built for, never to one the server reports.
@@ -78,6 +79,17 @@ export function useOwner(o: AdminOverview) {
       }
     })
 
+  /**
+   * The owner's wallet signs `text` as it shows it (a withdrawal to another wallet, Admin.withdrawRequest): its
+   * signature, base64. Throws if the owner's wallet isn't here or the site is built for another program.
+   */
+  const signText = async (text: string) => {
+    if (elsewhere) throw new Error("Owner actions are off")
+    if (!wallet) throw new Error(`Connect ${shortAccount(o.program.owner)} first`)
+    const { signature } = await signMessage({ message: new TextEncoder().encode(text), wallet })
+    return toBase64(signature)
+  }
+
   /** Runs `f` (which opens what the action will do) once the owner's wallet is here; otherwise says why not. */
   const asOwner = (f: () => void) => () =>
     elsewhere
@@ -91,10 +103,13 @@ export function useOwner(o: AdminOverview) {
         action: { label: "Connect", onClick: connect }
       })
 
-  return { wallet, proposed, elsewhere, connect, sign, asOwner, wallets }
+  return { wallet, proposed, elsewhere, connect, sign, signText, asOwner, wallets }
 }
 
-/** Which connected wallet signs as the owner, or how to connect it; and an owner change waiting to be accepted. */
+/**
+ * What the owner must see on every page with owner actions: a site built for another program (owner actions are off),
+ * and an owner change waiting to be accepted. Which wallet signs, or connecting it, is the sidebar's.
+ */
 export function OwnerBanner({ o, owner }: { o: AdminOverview; owner: Owner }) {
   const pending = o.program.pendingOwner
   if (owner.elsewhere) {
@@ -112,7 +127,8 @@ export function OwnerBanner({ o, owner }: { o: AdminOverview; owner: Owner }) {
       </p>
     )
   }
-  if (pending && owner.proposed) {
+  if (!pending) return null
+  if (owner.proposed) {
     return (
       <div className="flex flex-col gap-4 rounded-[1.5rem] bg-lilac-soft p-5 sm:flex-row sm:items-center">
         <p className="flex flex-1 items-start gap-3 text-[15px]">
@@ -130,25 +146,21 @@ export function OwnerBanner({ o, owner }: { o: AdminOverview; owner: Owner }) {
       </div>
     )
   }
-  if (owner.wallet) {
-    return (
-      <div className="flex flex-col gap-3 rounded-[1.5rem] bg-good-soft p-5 text-good sm:flex-row sm:items-center">
-        <p className="flex flex-1 items-start gap-3 text-[15px] font-medium">
-          <ShieldCheck size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
-          <span>
-            Signing as owner in {owner.wallet.standardWallet.name} ({shortAccount(owner.wallet.address)}).
-            {pending && (
-              <>
-                {" "}
-                Proposed owner: <b>{shortAccount(pending)}</b>, waiting for it to accept.
-              </>
-            )}
-          </span>
-        </p>
-        {pending && (
+  return (
+    <div className="flex flex-col gap-4 rounded-[1.5rem] bg-lilac-soft p-5 sm:flex-row sm:items-center">
+      <p className="flex flex-1 items-start gap-3 text-[15px]">
+        <ShieldCheck size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
+        <span>
+          <AddressLink address={pending} /> is proposed as the new owner. Connect it here to accept.
+        </span>
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="light" onClick={owner.connect}>
+          <Wallet />Connect it
+        </Button>
+        {owner.wallet && (
           <Button
             variant="light"
-            size="sm"
             onClick={() =>
               void owner.sign(
                 { _tag: "propose_owner", newOwner: null },
@@ -160,28 +172,6 @@ export function OwnerBanner({ o, owner }: { o: AdminOverview; owner: Owner }) {
           </Button>
         )}
       </div>
-    )
-  }
-  const here = owner.wallets.map((w) => `${w.standardWallet.name} ${shortAccount(w.address)}`).join(", ")
-  return (
-    <div className="flex flex-col gap-4 rounded-[1.5rem] bg-lilac-soft p-5 sm:flex-row sm:items-center">
-      <p className="flex flex-1 items-start gap-3 text-[15px]">
-        <CircleAlert size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
-        <span>
-          Money moves and settings need the owner's wallet, <AddressLink address={o.program.owner} />{" "}
-          (keep a little SOL in it).
-          {here ? ` Connected: ${here}.` : ""}
-          {pending && (
-            <>
-              {" "}
-              Proposed owner <b>{shortAccount(pending)}</b>: connect it to accept.
-            </>
-          )}
-        </span>
-      </p>
-      <Button onClick={owner.connect}>
-        <Wallet />Connect the owner's wallet
-      </Button>
     </div>
   )
 }

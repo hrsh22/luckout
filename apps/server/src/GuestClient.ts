@@ -2,7 +2,7 @@ import { BitrefillUnavailable } from "@luckout/api"
 import { Config, Context, Effect, Layer, Option, Redacted, Schedule, Schema, Semaphore } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { SqlClient } from "effect/sql"
-import { Alerts } from "./Alerts.ts"
+import { type Alert, Alerts } from "./Alerts.ts"
 import { SealKey, sealWith, unsealWith } from "./Seal.ts"
 import { readSetting, writeSetting } from "./Settings.ts"
 
@@ -37,6 +37,7 @@ const Registered = Schema.Struct({
 })
 const Token = Schema.Struct({ access_token: Schema.String, expires_in: Schema.Number })
 
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const lapsed = (c: Client, now: number) => !!c.expiresAt && c.expiresAt * 1000 <= now
 const day = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0, 10)
 /** The newest client wants renewing: its end isn't known, or it's 60 days or less away. */
@@ -48,16 +49,32 @@ const why = (c: Client, now: number) =>
     : `the newest client ends in ${Math.max(0, Math.ceil((c.expiresAt * 1000 - now) / 86_400_000))} day(s)`
 
 /** What the admins hear when renewing failed: why, and how long the newest client still lasts. */
-export const renewalFailed = (reason: string, newest: Client, now: number) => {
-  const failed = `renewing the Bitrefill login failed (${reason})`
-  if (!newest.expiresAt) return `${failed}. Tried again tomorrow (deploy/RUNBOOK.md)`
+export const renewalFailed = (reason: string, newest: Client, now: number): Alert => {
+  const failed = { title: "Renewing the Bitrefill login failed", details: [["Error", reason]] } as const
+  if (!newest.expiresAt) {
+    return {
+      ...failed,
+      kind: "warning",
+      text: "I'll try again tomorrow.",
+      todo: "If it keeps failing, see deploy/RUNBOOK.md."
+    }
+  }
+  const days = Math.ceil((newest.expiresAt * 1000 - now) / 86_400_000)
   return lapsed(newest, now)
-    ? `${failed}, and the newest client's secret expired on ${
-      day(newest.expiresAt)
-    }: no card can be bought until it renews (deploy/RUNBOOK.md)`
-    : `${failed}. The newest client lasts until ${day(newest.expiresAt)}, in ${
-      Math.ceil((newest.expiresAt * 1000 - now) / 86_400_000)
-    } day(s); tried again tomorrow (deploy/RUNBOOK.md)`
+    ? {
+      ...failed,
+      kind: "urgent",
+      text: `The login we use expired on ${day(newest.expiresAt)}, so no card can be bought until it renews.`,
+      todo: "Renew it by hand (deploy/RUNBOOK.md)."
+    }
+    : {
+      ...failed,
+      kind: "warning",
+      text: `The login we use still works until ${day(newest.expiresAt)}, ${
+        days === 1 ? "1 day" : `${days} days`
+      } from now. I'll try again tomorrow.`,
+      todo: "Nothing yet. If it keeps failing, see deploy/RUNBOOK.md."
+    }
 }
 
 /** One set of our clients (see above): which setting keeps them, and whether the .env seeds them and customers connect through them. */
@@ -214,17 +231,23 @@ const clientsOf = (o: Clients) =>
           ).pipe(Effect.provideService(SqlClient.SqlClient, sql))
           clients = kept
           keepLogin(next.id, t)
-          yield* alerts.admin(
-            `${newest ? `${o.what} renewed` : `${o.what} registered`} (${reason}): the new client lasts until ${
-              day(next.expiresAt!)
-            }`
-          )
+          yield* alerts.admin({
+            kind: "info",
+            title: `${capital(o.what)} ${newest ? "renewed" : "registered"}`,
+            text: `The new one lasts until ${day(next.expiresAt!)}. Nothing to do.`,
+            details: [["Why now", reason]]
+          })
           return next
         }).pipe(Effect.tapError((e) =>
           alerts.admin(
             newest && o.fromEnv
               ? renewalFailed(e.message, newest, Date.now())
-              : `${newest ? "renewing" : "registering"} ${o.what} failed (${e.message}); tried again within the hour`
+              : {
+                kind: "warning",
+                title: `${newest ? "Renewing" : "Registering"} ${o.what} failed`,
+                text: "I'll try again within the hour.",
+                details: [["Error", e.message]]
+              }
           )
         ))
       }))

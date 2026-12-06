@@ -32,8 +32,15 @@ export default withMDX(
     // No AGENTS.md written into the app by `next dev`.
     agentRules: false,
     transpilePackages: ["@luckout/api"],
+    // Types are checked once, before anything deploys: CI's types part runs `pnpm typecheck`, which here is next typegen
+    // (the route types) and tsc. The build skips its own pass, about half of Vercel's build time.
+    typescript: { ignoreBuildErrors: true },
     // No "X-Powered-By: Next.js": it tells a stranger which framework advisories to try.
     poweredByHeader: false,
+    // The live-numbers page is gone; links already shared (README, submissions) land on the docs instead.
+    async redirects() {
+      return [{ source: "/fair", destination: "/docs/fairness", permanent: true }]
+    },
     // No Content-Security-Policy here: proxy.ts sends it. On Vercel a response header is also written onto the
     // request, over the one proxy.ts sets there for Next.js to read its nonce from, and every script lost its nonce.
     async headers() {

@@ -12,7 +12,7 @@ import { SqlClient } from "effect/sql"
 import { createHmac } from "node:crypto"
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { Alerts } from "./Alerts.ts"
+import { Alerts, plain } from "./Alerts.ts"
 import { DbMemory } from "./Db.ts"
 import { Deposits, DepositsWebhook, Watchlist, WatchlistUnavailable } from "./Deposits.ts"
 import { Solana } from "./Solana.ts"
@@ -42,7 +42,7 @@ const setup = (
   const alerts = Layer.succeed(
     Alerts,
     Alerts.of({
-      admin: (t) => Effect.sync(() => void alerted.push(t)),
+      admin: (t) => Effect.sync(() => void alerted.push(plain(t))),
       customer: (a, t) => Effect.sync(() => (told.push([a, t]), true))
     })
   )
@@ -247,7 +247,7 @@ test("a deposit that keeps failing alerts the admin, in the same words for the a
   await sweep()
   await sweep()
   assert.equal(about().length, 2)
-  assert.match(about()[0]!, /keep failing/)
+  assert.match(about()[0]!, /^A customer's deposits keep failing:/)
   assert.equal(new Set(about()).size, 1, "one text, so Alerts sends it at most once an hour")
   // It works again: the count starts over.
   setState(1)

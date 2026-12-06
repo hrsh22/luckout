@@ -118,7 +118,9 @@ export default function Home() {
               <p className="mt-4 max-w-[44ch] text-lg text-white/70">What lucky buyers pay, on average.</p>
               <p className="font-display mt-8 text-7xl font-extrabold text-gold">105.6%</p>
               <p className="text-white/70">of the price, in every lucky mode. That 5.6% is our only revenue.</p>
-              <Link href="/fair" className={`${buttonVariants({ variant: "light" })} mt-6`}>See the live numbers</Link>
+              <Link href="/docs/fairness" className={`${buttonVariants({ variant: "light" })} mt-6`}>
+                How it stays fair
+              </Link>
             </div>
             <ul className="grid gap-4 sm:grid-cols-2">
               <Point icon={ShieldCheck} title="Every Draw is public">

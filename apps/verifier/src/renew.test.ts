@@ -69,6 +69,7 @@ afterEach(() => void (globalThis.fetch = realFetch))
 const envWith = (kv: Kv, seed: Partial<Env> = {}): Env => ({
   PROGRAM_ID: "FM2mRU3R8jtCArHTK4fYiSseDmR9vjhJfPa9D5A2sv3F",
   BITREFILL_CLIENT_NAME: "Luckout verifier (staging)",
+  PLACE: "Staging",
   BITREFILL: kv,
   VERIFIER_SECRET_KEY: "",
   VERIFIER_TOKEN: "",
@@ -101,7 +102,7 @@ test("the secrets seed the client until KV holds one; the first daily check rene
   assert.equal((await currentClient(env)).id, "client-1", "KV wins over the secrets from then on")
   const ends = new Date(kv.client()!.expiresAt! * 1000).toISOString().slice(0, 10)
   assert.deepEqual(b.alerts, [
-    `🔑 Luckout verifier [FM2m]: renewed its Bitrefill login (its end isn't known); the new one lasts until ${ends}.`
+    `🧪 <i>Staging</i>\n🔵 <b>The verifier's Bitrefill login renewed</b>\n\nThe new one lasts until ${ends}. Nothing to do.\n\n<blockquote expandable>Why now: its end isn't known</blockquote>`
   ])
 
   kv.later(2 * 3_600_000)
@@ -137,7 +138,7 @@ test("a failed renewal keeps the current client, tells the admins how long it st
   assert.equal(b.alerts.length, 1)
   assert.match(
     b.alerts[0]!,
-    /^⚠️ Luckout verifier \[FM2m\]: couldn't renew its Bitrefill login \(it ends in 10 day\(s\)\): Bitrefill's registration failed: HTTP 503 server_error\. The current one lasts until \d{4}-\d\d-\d\d; it tries again tomorrow/
+    /^🧪 <i>Staging<\/i>\n🟠 <b>The verifier couldn't renew its Bitrefill login<\/b>\n\nThe current one lasts until \d{4}-\d\d-\d\d\. It tries again tomorrow\.\n\n<b>What to do:<\/b> .*\n\n<blockquote expandable>Why now: it ends in 10 day\(s\)\nError: Bitrefill's registration failed: HTTP 503 server_error<\/blockquote>$/
   )
 
   const refused = fakeBitrefill({ valid: ["client-old"], refuseNew: true })
@@ -147,7 +148,10 @@ test("a failed renewal keeps the current client, tells the admins how long it st
   await daily(env)
   assert.equal(refused.registered.length, 1)
   assert.equal(kv.client()!.id, "client-old", "a new client that doesn't log in isn't kept")
-  assert.match(refused.alerts[0]!, /couldn't renew its Bitrefill login .*: Bitrefill refused the new client's login\./)
+  assert.match(
+    refused.alerts[0]!,
+    /couldn't renew its Bitrefill login[^]*Error: Bitrefill refused the new client's login</
+  )
   for (const a of [...b.alerts, ...refused.alerts]) {
     assert.ok(!/secret-|client-/.test(a), "no client or secret in an alert")
   }
@@ -160,7 +164,7 @@ test("a login Bitrefill refuses (its secret lapsed) renews the client at once, b
   const b = fakeBitrefill()
   assert.equal((await logIn(env)).access_token, "login-client-1")
   assert.equal(kv.client()!.id, "client-1")
-  assert.match(b.alerts[0]!, /renewed its Bitrefill login \(Bitrefill refused the current one\)/)
+  assert.match(b.alerts[0]!, /Bitrefill login renewed[^]*Why now: Bitrefill refused the current one</)
 
   b.revoke("client-1")
   await assert.rejects(logIn(env), /renewing our Bitrefill client was tried within the hour/)

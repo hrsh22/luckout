@@ -1,10 +1,11 @@
 "use client"
 
-import { Avatar, shortAccount } from "@/components/avatar"
+import { Avatar } from "@/components/avatar"
 import { CheckoutEmailForm } from "@/components/checkout-email"
 import { AddFundsPanel } from "@/components/funds"
 import { HelpLink } from "@/components/help-link"
 import { ModePicker } from "@/components/mode-picker"
+import { accountName, useSignInWays, WayIcon, wayText } from "@/components/sign-in-ways"
 import { Money } from "@/components/money"
 import { TelegramLink } from "@/components/telegram-link"
 import { Button } from "@/components/ui/button"
@@ -31,7 +32,8 @@ const EMAIL = 2
  * signed in on (WelcomeGate); `onDone` closes it. Signing in is the first step on its progress bar, already done.
  */
 export function Welcome({ onDone }: { onDone: () => void }) {
-  const { accountId, account, token } = useSession()
+  const { accountId, account, token, signOut } = useSession()
+  const { current } = useSignInWays()
   const askEmail = dataOf(useCheckoutEmail(token))?.needed === true
   // A top-up sent from another chain: it lands by itself, so the last step says it's coming rather than "no funds".
   const coming = arriving(dataOf(useTransfers(token)) ?? []).reduce((sum, t) => sum + t.usdc, 0)
@@ -76,6 +78,19 @@ export function Welcome({ onDone }: { onDone: () => void }) {
 
   return (
     <div ref={top} className="mx-auto flex w-full max-w-[760px] scroll-mt-28 flex-col gap-6">
+      {/* Another way in than last time opens another, empty account: say which one this is, while it's still empty. */}
+      {step === 1 && current && (
+        <p className="flex items-center gap-2.5 text-sm text-ink-soft">
+          <WayIcon type={current.type} size="size-7" />
+          <span>
+            Signed in with {wayText(current)}. Not the account you expected?{" "}
+            <button type="button" className="font-semibold text-ink underline" onClick={() => void signOut()}>
+              Sign out
+            </button>{" "}
+            and use the way you used before.
+          </span>
+        </p>
+      )}
       <ol className={`grid gap-2 ${askEmail ? "grid-cols-5" : "grid-cols-4"}`} aria-label="Welcome steps">
         {STEPS.map((label, i) =>
           i === EMAIL && !askEmail ?
@@ -167,8 +182,8 @@ export function Welcome({ onDone }: { onDone: () => void }) {
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="card flex flex-col gap-2 p-6">
                   <span className="flex items-center gap-2 text-sm text-muted">
-                    <Avatar id={accountId} size={20} />
-                    {shortAccount(accountId)}
+                    <Avatar id={accountId} size={20} className="shrink-0" />
+                    <span className="min-w-0 truncate">{accountName(current, accountId)}</span>
                   </span>
                   <span className="font-display text-4xl font-extrabold">
                     <Money micro={account?.balance ?? 0} down />

@@ -9,12 +9,14 @@ import { cartCount, openCart, useCart } from "@/lib/cart"
 import { CartDrawer } from "@/components/cart-drawer"
 import { AnimatePresence, motion } from "motion/react"
 import { Sheet } from "@/components/ui/sheet"
+import { accountName, useSignInWays, WayIcon } from "@/components/sign-in-ways"
 import { api, errorMessage } from "@/lib/api"
 import { cluster } from "@/lib/chain"
 import { useSession } from "@/lib/session"
 import { Menu } from "@base-ui/react/menu"
 import { ACTIVE_PHASES, arriving, dataOf, useIsAdmin, useTransfers } from "@/lib/queries"
 import { usd } from "@/lib/format"
+import { wayName } from "@/lib/sign-ins"
 import type { Transfer, TransferPhase } from "@luckout/api"
 import { useExportWallet } from "@privy-io/react-auth/solana"
 import {
@@ -103,10 +105,10 @@ function Pending() {
           <Wallet size={16} />
           <span className="skeleton h-4 w-12 rounded-full" />
         </span>
-        <span className="flex h-10 items-center gap-2 rounded-full bg-soft py-1 pr-3 pl-1">
+        <span className="flex h-10 items-center gap-2 rounded-full bg-soft p-1 lg:pr-3">
           <span className="skeleton size-8 rounded-full" />
           <span className="skeleton hidden h-4 w-20 rounded-full lg:block" />
-          <ChevronDown size={16} className="text-muted" />
+          <ChevronDown size={16} className="hidden text-muted lg:block" />
         </span>
       </span>
       <span className="contents signed-in:hidden">
@@ -175,6 +177,7 @@ export function SignInButton({ size = "md", label = "Sign in", onDone, inline = 
 /** What's about the account itself. Shop, Purchases and Wallet are the nav's, on every screen size. */
 function AccountMenu({ id }: { id: string }) {
   const { signOut, token } = useSession()
+  const { current } = useSignInWays()
   const { exportWallet } = useExportWallet()
   const isAdmin = useIsAdmin(token)
   const router = useRouter()
@@ -185,28 +188,48 @@ function AccountMenu({ id }: { id: string }) {
     <>
       <Menu.Root>
         <Menu.Trigger
-          className="flex h-10 min-w-0 items-center gap-2 rounded-full bg-soft py-1 pr-3 pl-1 font-semibold transition-colors hover:bg-[#ebe9f3] data-[popup-open]:bg-[#ebe9f3]"
-          aria-label={`Account ${id}`}
+          className="flex h-10 min-w-0 items-center gap-2 rounded-full bg-soft p-1 font-semibold transition-colors hover:bg-[#ebe9f3] data-[popup-open]:bg-[#ebe9f3] lg:pr-3"
+          aria-label={`Account ${accountName(current, id)}`}
+          title={current ? wayName(current).who : id}
         >
           <Avatar id={id} size={32} />
-          <span className="hidden max-w-[9rem] truncate text-sm lg:block">{shortAccount(id)}</span>
-          <ChevronDown size={16} className="text-muted" aria-hidden="true" />
+          <span className="hidden max-w-[11rem] truncate text-sm lg:block">{accountName(current, id)}</span>
+          {/* Below lg it's the avatar alone, a round button like the cart beside it. */}
+          <ChevronDown size={16} className="hidden text-muted lg:block" aria-hidden="true" />
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Positioner sideOffset={10} align="end" className="z-40">
             <Menu.Popup className="w-72 origin-[var(--transform-origin)] rounded-[1.75rem] bg-white p-2 shadow-pop outline-none transition-[scale,opacity] duration-150 data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0">
+              {/* Who they are as they'd know it, and how they got in, so nobody has to remember (Settings has every way). */}
               <div className="flex items-center gap-3 px-3 pt-2 pb-3">
-                <Avatar id={id} size={40} />
+                <span className="relative shrink-0">
+                  <Avatar id={id} size={40} />
+                  {current && (
+                    <span className="absolute -right-1 -bottom-1 rounded-full bg-white p-0.5">
+                      <WayIcon type={current.type} size="size-5" />
+                    </span>
+                  )}
+                </span>
                 <div className="min-w-0">
-                  <p className="truncate font-semibold" title={id}>{shortAccount(id)}</p>
-                  <p className="text-sm text-muted">Solana {cluster}</p>
+                  <p className="truncate font-semibold" title={current ? wayName(current).who : id}>
+                    {accountName(current, id)}
+                  </p>
+                  <p className="truncate text-sm text-muted">
+                    {current ? `Signed in with ${wayName(current).kind}` : `Solana ${cluster}`}
+                    {current && cluster !== "mainnet" && ` · ${cluster}`}
+                  </p>
                 </div>
               </div>
               <Menu.Item
                 className={item}
-                onClick={() => navigator.clipboard.writeText(id).then(() => toast.success("Address copied"))}
+                onClick={() => navigator.clipboard.writeText(id).then(() => toast.success("Account address copied"))}
               >
-                <Copy size={18} className="text-muted" />Copy address
+                {/* The account's own address, not the wallet they may sign in with. */}
+                <Copy size={18} className="shrink-0 text-muted" />
+                <span className="flex flex-col py-1.5 leading-tight">
+                  Copy account address
+                  <span className="text-sm font-normal text-muted tabular-nums">{shortAccount(id)}</span>
+                </span>
               </Menu.Item>
               <Menu.Item className={item} onClick={() => router.push("/settings")}>
                 <Settings size={18} className="text-muted" />Settings

@@ -1,7 +1,7 @@
 import { LoginStats } from "@luckout/api"
 import { Clock, Deferred, Effect, Exit, type Schema } from "effect"
 import { SqlClient } from "effect/sql"
-import { Alerts } from "./Alerts.ts"
+import { type Alert, Alerts } from "./Alerts.ts"
 import type { BitrefillUnavailable } from "@luckout/api"
 import { readSetting, writeSetting } from "./Settings.ts"
 
@@ -90,7 +90,7 @@ export const loginPool = (o: {
   readonly limits: () => PoolLimits
   readonly alerts: Alerts["Service"]
   /** What the admins hear when new logins pause: "Bitrefill refused or didn't answer 3 price logins in a row (…)…". */
-  readonly paused: (failures: number, why: string, minutes: number) => string
+  readonly paused: (failures: number, why: string, minutes: number) => Alert
 }): Pool => {
   /** Each holder's login, the one used longest ago first (re-added on use). */
   const logins = new Map<string, Login>()
@@ -241,11 +241,11 @@ const fields = (s: object): Array<readonly [string, unknown]> =>
       ? Object.entries(v).map(([kk, vv]) => [`${k}.${kk}`, vv] as const)
       : [[k, v] as const]
   )
-/** What changed, for the admins: "perVisitor 20 → 25, shared.browse 16 → 12". */
+/** What changed, for the admins: "per visitor 20 → 25, shared browse 16 → 12". */
 export const changes = (was: object, now: object) => {
   const before = new Map(fields(was))
   return fields(now).filter(([k, v]) => before.get(k) !== v).map(([k, v]) =>
-    `${k} ${String(before.get(k))} → ${String(v)}`
+    `${k.replace(/\./g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()} ${String(before.get(k))} → ${String(v)}`
   )
 }
 
@@ -270,7 +270,15 @@ export const savedSettings = <A extends object, I>(o: {
           const was = current
           current = yield* writeSetting(o.key, o.schema, next, by).pipe(Effect.provideService(SqlClient.SqlClient, sql))
           const changed = changes(was, current)
-          if (changed.length > 0) yield* alerts.admin(`${by} changed ${o.name}: ${changed.join(", ")}`)
+          if (changed.length > 0) {
+            yield* alerts.admin({
+              kind: "change",
+              title: `${o.name} changed`,
+              by,
+              text: `changed ${changed.join(", ")}.`,
+              links: [{ label: "Admin", page: "/admin" }]
+            })
+          }
         })
     }
   })

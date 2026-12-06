@@ -531,6 +531,26 @@ const isAdmin = Atom.family((_token: string) =>
   )
 )
 export const useIsAdmin = (token: string | undefined) => dataOf(useAtomValue(orIdle(token && isAdmin(token)))) === true
+/**
+ * For the admin panel's frame: true for an admin, false only when the server says the page doesn't exist; any other
+ * failure (the API unreachable) stays one, so an admin offline isn't told "No page here".
+ */
+const adminCheck = Atom.family((_token: string) =>
+  Atom.withServerValueInitial(
+    Luckout.runtime.atom(
+      call((c) => c.admin.me()).pipe(Effect.as(true), Effect.catchTag("NotFound", () => Effect.succeed(false)))
+    )
+  )
+)
+export const useAdminCheck = (token: string | undefined) => {
+  const registry = useContext(RegistryContext)
+  const r = useAtomValue(orIdle(token && adminCheck(token)))
+  return {
+    admin: dataOf(r),
+    error: failure(r),
+    retry: () => token && registry.refresh(adminCheck(token))
+  }
+}
 
 /** Whether purchases can start: an admin may have stopped sales, the owner paused the program, or Bitrefill's order limit is reached. */
 const shopStatus = read((c) => c.status(), {

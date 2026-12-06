@@ -9,7 +9,7 @@
 Buy the gift cards you already buy, paid in USDC on Solana.<br />
 Pay the price, or add a little for a provably fair chance at cashback. Either way, the card is yours.
 
-**[Open the app](https://www.luckout.wtf)** · [Docs](https://www.luckout.wtf/docs) · [Is it fair?](https://www.luckout.wtf/fair) · [Telegram bot](https://t.me/luckoutbot)
+**[Open the app](https://www.luckout.wtf)** · [Docs](https://www.luckout.wtf/docs) · [Telegram bot](https://t.me/luckoutbot)
 
 [![CI](https://github.com/hrsh22/luckout/actions/workflows/ci.yml/badge.svg)](https://github.com/hrsh22/luckout/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/hrsh22/luckout)](https://github.com/hrsh22/luckout/releases)
@@ -24,13 +24,13 @@ Pay the price, or add a little for a provably fair chance at cashback. Either wa
 - **Sign in with Privy** by email or with a Solana wallet. Your account is your own Privy wallet, and its address is your Deposit Address.
 - **Add funds** as USDC on Solana; USDT and ORE through a Jupiter swap you sign; or from other chains through NEAR Intents 1Click ([add funds](https://www.luckout.wtf/docs/add-funds)). Our fee payer pays the Solana fees.
 - **The program holds the money.** Balances, Spending Limits, the Cashback Reserve and every Draw live in our Solana program (`programs/luckout`). A verifier outside our server co-signs every payment that repays our Pay Wallet, after checking Bitrefill and the chain itself (ADR-0018).
-- **Don't trust us, check.** Each Draw uses MagicBlock's VRF (ADR-0017), and its Draw Proof page recomputes the Cashback in your browser. `/fair` shows the live average against the promised 105.6%.
+- **Don't trust us, check.** Each Draw uses MagicBlock's VRF (ADR-0017), and its Draw Proof page recomputes the Cashback in your browser ([how it stays fair](https://www.luckout.wtf/docs/fairness)).
 - **Or just ask.** The Telegram agent finds and prepares cards; you confirm each with a tap. Its model runs in a TEE on NEAR AI Cloud that we verify, and every reply must carry the enclave's signature.
 
 ## Repository
 
 ```text
-apps/web        Next.js web app on Vercel: landing page, shop, wallet, Draw Proof, /fair, /docs, admin
+apps/web        Next.js web app on Vercel: landing page, shop, wallet, Draw Proof, /docs, admin
 apps/server     Effect server on our VM: HTTP API, purchases and their reconciler, deposits, Top-Ups and swaps,
                 Telegram agent, read-only MCP server for other agents
 apps/verifier   Cloudflare Worker that co-signs settlements and advances (ADR-0018)

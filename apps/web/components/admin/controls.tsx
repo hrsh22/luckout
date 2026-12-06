@@ -1,11 +1,73 @@
 "use client"
 
+import type { Owner } from "@/components/admin/owner"
 import { Button } from "@/components/ui/button"
 import { Sheet } from "@/components/ui/sheet"
+import { errorMessage, mutate } from "@/lib/api"
 import { toMicro, typedAmount } from "@/lib/format"
+import { useSession } from "@/lib/session"
+import type { AdminOverview } from "@luckout/api"
 import { isAddress, isSignature } from "@solana/kit"
 import { Pause, Play } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"
+import { toast } from "sonner"
+
+/** Stops or restarts new purchases on the server (any admin, no wallet), then re-reads what shows it. */
+export function useSetSales() {
+  const { token } = useSession()
+  return async (open: boolean) => {
+    try {
+      await mutate({ admin: [], shopStatus: [] }, (c) => c.admin.sales({ payload: { open } }), token)
+      toast.success(open ? "Sales restarted" : "Sales stopped")
+    } catch (e) {
+      toast.error(errorMessage(e))
+    }
+  }
+}
+
+/** Both stops for a loaded overview: Stop sales, and the program's pause with the sheet that asks first. */
+export function ShopSwitch({ o, owner }: { o: AdminOverview; owner: Owner }) {
+  const setSales = useSetSales()
+  const [pausing, setPausing] = useState(false)
+  return (
+    <>
+      <ShopControls
+        salesStopped={o.salesStopped}
+        paused={o.program.paused}
+        onSales={setSales}
+        onPause={owner.asOwner(() => setPausing(true))}
+        onResume={owner.asOwner(() =>
+          void owner.sign(
+            { _tag: "set_paused", paused: false },
+            "Resuming the program",
+            "The program takes new purchases again"
+          )
+        )}
+      />
+      <Sheet open={pausing} onOpenChange={setPausing} title="Pause the program?">
+        <div className="flex flex-col gap-5">
+          <ul className="flex flex-col gap-2 text-ink-soft">
+            <li>New Checkouts are refused; admitted ones still settle and draw.</li>
+            <li>Deposits, withdrawals and Reclaims keep working.</li>
+            <li>
+              <b className="text-ink">Stop sales</b> is the soft stop, no wallet needed.
+            </li>
+          </ul>
+          <Button
+            size="lg"
+            variant="danger"
+            onClick={async () => {
+              setPausing(false)
+              await owner.sign({ _tag: "set_paused", paused: true }, "Pausing the program", "The program is paused")
+            }}
+          >
+            <Pause />Pause the program
+          </Button>
+        </div>
+      </Sheet>
+    </>
+  )
+}
 
 /**
  * Two ways to stop new purchases: Stop sales (any admin, on the server, instant) and the program's

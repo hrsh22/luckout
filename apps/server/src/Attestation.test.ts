@@ -4,6 +4,7 @@ import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { privateKeyToAccount } from "viem/accounts"
+import { plain } from "./Alerts.ts"
 import {
   type Attested,
   bindsKeyAndNonce,
@@ -116,9 +117,9 @@ test("the Agent chats only while a passing check from the last two hours is on f
   })
   const alerts: Array<string> = []
   let next: () => Promise<Attested> = async () => result(false)
-  const tee = makeAttestation({ baseURL: "", apiKey: "", model: "m" }, (m) => alerts.push(m), () => next())
+  const tee = makeAttestation({ baseURL: "", apiKey: "", model: "m" }, (m) => alerts.push(plain(m)), () => next())
   assert.equal(await tee.ready(), false, "a failed check")
-  assert.match(alerts[0]!, /attestation failed \(x\)/)
+  assert.match(alerts[0]!, /^The AI proof failed: .* \(Failed checks: x\)$/)
   next = async () => result(true, now - 3 * 60 * 60_000)
   assert.equal(await tee.ready(), false, "a passing check that's too old")
   next = async () => result(true)
@@ -126,5 +127,10 @@ test("the Agent chats only while a passing check from the last two hours is on f
   next = async () => Promise.reject(new Error("NRAS down"))
   await tee.refresh()
   assert.equal(await tee.ready(), true, "an outage keeps the last passing check")
-  assert.match(alerts.at(-1)!, /NRAS down/)
+  assert.match(alerts.at(-1)!, /^Couldn't check the AI proof: .* \(Error: NRAS down\)$/)
+  assert.equal(
+    alerts.filter((a) => a.startsWith("The AI proof checks out again")).length,
+    1,
+    "said once it passes again"
+  )
 })

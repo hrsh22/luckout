@@ -5,41 +5,15 @@ import { ago, stepLabel } from "@/components/admin/shared"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { errorMessage, mutate } from "@/lib/api"
 import { useSession } from "@/lib/session"
-import type { AdminOverview, AttentionPurchase } from "@luckout/api"
-import { ArrowUpRight, Check, RotateCw } from "lucide-react"
+import type { AttentionPurchase } from "@luckout/api"
+import { ArrowUpRight, RotateCw } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
 
 const RUNBOOK = "https://github.com/hrsh22/luckout/blob/main/deploy/RUNBOOK.md#a-purchase-is-stuck"
 
-export function PurchasesCard({ p }: { p: AdminOverview["purchases"] }) {
-  return (
-    <div className="card flex flex-col gap-6 p-7">
-      <div>
-        <h2 className="font-display text-3xl font-extrabold">Purchases</h2>
-        <p className="mt-1 text-ink-soft">24 h: {p.today} started, {p.deliveredToday} delivered.</p>
-      </div>
-      {p.attentionTotal > p.attention.length && (
-        <p className="text-sm font-medium text-warn">
-          {p.attentionTotal} need attention; oldest {p.attention.length} shown. The rest are in Purchases.
-        </p>
-      )}
-      {p.attention.length === 0
-        ? (
-          <p className="flex items-center gap-3 rounded-[1.5rem] bg-good-soft p-5 font-medium text-good">
-            <Check size={20} aria-hidden="true" />Nothing needs attention.
-          </p>
-        )
-        : (
-          <ul className="flex flex-col gap-3">
-            {p.attention.map((a) => <AttentionRow key={a.id} a={a} />)}
-          </ul>
-        )}
-    </div>
-  )
-}
-
-function AttentionRow({ a }: { a: AttentionPurchase }) {
+/** A purchase that needs a look, with Retry now when that is safe, else the runbook. */
+export function AttentionRow({ a }: { a: AttentionPurchase }) {
   const { token } = useSession()
   const [busy, setBusy] = useState(false)
   const retry = async () => {

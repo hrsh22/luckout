@@ -6,10 +6,7 @@ import { EXAMPLE_DRAW_HREF } from "@/lib/site"
 import Link from "next/link"
 import { Suspense } from "react"
 
-const LINKS = [
-  { href: "/fair", label: "Fairness" },
-  { href: "/docs", label: "Docs" }
-]
+const LINKS = [{ href: "/docs", label: "Docs" }]
 
 export function SiteHeader() {
   return (
@@ -35,7 +32,6 @@ export function SiteFooter({ compact = false }: { compact?: boolean }) {
           Test cards only, on Solana {cluster}
         </span>
       )}
-      <Link className={link} href="/fair">Fairness</Link>
       <Link className={link} href="/docs">Docs</Link>
       {EXAMPLE_DRAW_HREF && <Link className={link} href={EXAMPLE_DRAW_HREF}>A Draw Proof</Link>}
       <Suspense fallback={null}>

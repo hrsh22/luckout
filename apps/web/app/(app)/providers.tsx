@@ -3,6 +3,7 @@
 import { SessionProvider, useSession } from "@/lib/session"
 import { Mark } from "@/components/brand"
 import { Welcome } from "@/components/welcome"
+import { LinkLanded } from "@/components/sign-in-ways"
 import { markWelcomed, welcomed } from "@/lib/onboarding"
 import { oauthReturnUrl } from "@/lib/sign-in-return"
 import { Dialog } from "@base-ui/react/dialog"
@@ -52,6 +53,7 @@ export function AppProviders({ children, nonce }: { children: React.ReactNode; n
         <SessionProvider>
           {children}
           <WelcomeGate />
+          <LinkLanded />
         </SessionProvider>
       </MotionConfig>
       <Toaster

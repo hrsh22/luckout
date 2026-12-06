@@ -143,7 +143,10 @@ test("three failed logins in a row stop new ones for pauseMinutes and tell the a
   assert.equal(r.again, undefined, "one try after the pause; failing again pauses again")
   assert.equal(r.back, "visitor-login-2")
   assert.equal(said.length, 1, "told once for the whole run of failures")
-  assert.match(said[0]!, /3 price logins in a row .*no new ones for 10 min/)
+  assert.match(
+    said[0]!,
+    /^Bitrefill price logins paused: .*3 price logins in a row, so I make no new ones for 10 minutes/
+  )
 })
 
 test("turned off, every lookup goes to the shared allowance, and the admins hear what changed", async () => {
@@ -161,7 +164,9 @@ test("turned off, every lookup goes to the shared allowance, and the admins hear
   assert.equal(r.off, undefined)
   assert.equal(r.saved.settings.enabled, false)
   assert.deepEqual(r.saved.defaults, DEFAULT_LOOKUPS)
-  assert.deepEqual(said, ["8gaYAu changed Bitrefill price lookups: enabled true → false, perVisitor 20 → 12"])
+  assert.deepEqual(said, [
+    "Bitrefill price lookups changed: 8gaYAu changed enabled true → false, per visitor 20 → 12."
+  ])
 })
 
 test("settings are kept in the database: a restart starts with the admins' numbers", async () => {

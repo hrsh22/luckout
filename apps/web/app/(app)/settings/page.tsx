@@ -5,6 +5,7 @@ import { BitrefillAccount, BitrefillLimits, CheckoutEmailForm } from "@/componen
 import { HelpLink } from "@/components/help-link"
 import { ModePicker } from "@/components/mode-picker"
 import { SignInCard } from "@/components/sign-in-card"
+import { SignInWays } from "@/components/sign-in-ways"
 import { TelegramLink } from "@/components/telegram-link"
 import { TwoStep } from "@/components/two-step"
 import { Button } from "@/components/ui/button"
@@ -20,7 +21,7 @@ import { toast } from "sonner"
 
 const title = "font-display text-5xl leading-[0.95] font-extrabold tracking-[-0.03em] sm:text-[64px]"
 
-/** How the account buys: default mode, two-step check, spending limits, the email for cards, Bitrefill and Telegram. Money is on the Wallet. */
+/** How the account buys: default mode, ways to sign in, two-step check, spending limits, the email for cards, Bitrefill and Telegram. Money is on the Wallet. */
 export default function SettingsPage() {
   const { accountId, account, ready, token } = useSession()
   const checkout = dataOf(useCheckoutEmail(token))
@@ -76,6 +77,8 @@ export default function SettingsPage() {
           label="Default mode"
         />
       </section>
+
+      <SignInWays />
 
       <TwoStep />
 

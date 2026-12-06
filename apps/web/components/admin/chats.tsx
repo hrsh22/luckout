@@ -1,7 +1,7 @@
 "use client"
 
-import { Filter, matches, Page, useAdminList } from "@/components/admin/lists"
-import { ago, TONE } from "@/components/admin/shared"
+import { Filter, matches, useAdminList } from "@/components/admin/lists"
+import { AdminPage, ago, TONE } from "@/components/admin/shared"
 import { shortAccount } from "@/components/avatar"
 import { Button } from "@/components/ui/button"
 import { api, errorMessage } from "@/lib/api"
@@ -36,7 +36,7 @@ function ChatList({ initial }: { initial: string }) {
   const [q, setQ] = useState(initial)
   const shown = data?.filter((c) => matches(q, c.chatId, c.name, c.accountId)) ?? []
   return (
-    <Page
+    <AdminPage
       title="Chats"
       body={data && (
         <>
@@ -58,7 +58,7 @@ function ChatList({ initial }: { initial: string }) {
           </ul>
         </>
       )}
-    </Page>
+    </AdminPage>
   )
 }
 
@@ -86,7 +86,7 @@ function ChatRow({ c }: { c: AdminChat }) {
 function ChatView({ chatId, before }: { chatId: string; before: string | undefined }) {
   const { data, gate, stale, refresh, refreshing } = useAdminList((token) => chatLog({ token, chatId, before }))
   return (
-    <Page
+    <AdminPage
       title={data?.name ?? `Chat ${chatId}`}
       body={
         <>
@@ -121,7 +121,7 @@ function ChatView({ chatId, before }: { chatId: string; before: string | undefin
           </ol>
         </>
       ))}
-    </Page>
+    </AdminPage>
   )
 }
 

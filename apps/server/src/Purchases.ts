@@ -24,7 +24,7 @@ import { PublicKey, type TransactionInstruction } from "@solana/web3.js"
 import { Cause, Config, Context, Deferred, Effect, Fiber, FiberSet, Layer, Option, Schedule, Semaphore } from "effect"
 import { SqlClient } from "effect/sql"
 import { createHmac, randomUUID } from "node:crypto"
-import { Alerts } from "./Alerts.ts"
+import { type Alert, Alerts, purchasePage } from "./Alerts.ts"
 import { Bitrefill, type Card, type InvoiceFacts, MIN_PRICE, ORDER_LIMIT, paymentSeen } from "./Bitrefill.ts"
 import { Connect } from "./Connect.ts"
 import {
@@ -109,6 +109,20 @@ type CheckoutStep =
   | "done"
   | "rejected"
   | "stuck"
+
+/** What a checkout or card is doing at each step, in the admins' alerts. */
+export const STEP_WORDS: Partial<Record<string, string>> = {
+  waiting: "waiting for the Pay Wallet's money",
+  admit: "charging the customer",
+  ordering: "ordering from Bitrefill",
+  restock: "waiting for the Pay Wallet's money",
+  pay: "paying Bitrefill",
+  delivery: "waiting for Bitrefill's delivery",
+  settle: "settling on Solana",
+  confirm: "confirming the card on Solana",
+  fail: "refunding the card on Solana",
+  draw: "the Draw"
+}
 
 /** One card. */
 interface Row {
@@ -512,10 +526,11 @@ export class Purchases extends Context.Service<Purchases, {
   /** The use-by date (ISO) on the last card of this voucher delivered in the last 60 days, if any. */
   useBy(voucherId: string): Effect.Effect<string | undefined>
   /**
-   * Admin `by` takes `amount` of the Pay Wallet's float back to the owner's USDC account, under the float's lock: never
-   * the refunds it owes or what checkouts on their way are yet to pay. Only admins get here (main.ts).
+   * Admin `by` takes `amount` of the Pay Wallet's float back to the owner's USDC account, or to wallet `to`'s once the
+   * owner signed for it (Admin.withdrawApproved), under the float's lock: never the refunds it owes or what checkouts on
+   * their way are yet to pay. Only admins get here (main.ts).
    */
-  withdrawFloat(by: string, amount: number): Effect.Effect<{ readonly signature: string }, AdminInvalid>
+  withdrawFloat(by: string, amount: number, to?: string): Effect.Effect<{ readonly signature: string }, AdminInvalid>
 }>()("luckout/Purchases") {
   static readonly layer = Layer.effect(
     Purchases,
@@ -719,7 +734,7 @@ export class Purchases extends Context.Service<Purchases, {
       })
       type Room = Effect.Success<typeof payRoom>
 
-      const withdrawFloat = (by: string, amount: number) =>
+      const withdrawFloat = (by: string, amount: number, toWallet?: string) =>
         Effect.gen(function*() {
           const [wallet, payer] = [solana.payWallet, solana.feePayer]
           if (!wallet || !payer) {
@@ -734,20 +749,36 @@ export class Purchases extends Context.Service<Purchases, {
               }, so ${room.float > 0 ? `up to ${usd(room.float)}` : "nothing"} can come back now`
             })
           }
-          const to = getAssociatedTokenAddressSync(config.usdc_mint, config.owner)
+          const holder = toWallet === undefined
+            ? config.owner
+            : yield* Effect.try({
+              try: () => new PublicKey(toWallet),
+              catch: () => new AdminInvalid({ message: `${toWallet} isn't a Solana address` })
+            })
+          // Off the curve too: a multisig's vault is a program address.
+          const to = getAssociatedTokenAddressSync(config.usdc_mint, holder, true)
           const out = yield* solana.send(
             [
-              createAssociatedTokenAccountIdempotentInstruction(payer, to, config.owner, config.usdc_mint),
+              createAssociatedTokenAccountIdempotentInstruction(payer, to, holder, config.usdc_mint),
               createTransferCheckedInstruction(config.pay_wallet, config.usdc_mint, to, wallet, BigInt(amount), 6)
             ],
             ["payWallet"],
             () => Effect.void
           )
-          yield* alerts.admin(
-            `${by} withdrew ${
-              usd(amount)
-            } of the Pay Wallet's float to the owner's USDC account ${to.toBase58()}: ${out.signature}`
-          )
+          yield* alerts.admin({
+            kind: "change",
+            title: "Money out of the Pay Wallet",
+            by,
+            text: `withdrew ${usd(amount)} of the Pay Wallet's float to ${
+              toWallet === undefined ? "the owner" : "another wallet, which the owner signed for"
+            }.`,
+            details: [
+              ...(toWallet === undefined ? [] : [["Wallet", holder.toBase58()] as const]),
+              ["To", to.toBase58()],
+              ["Transaction", out.signature]
+            ],
+            links: [{ label: "Transaction", tx: out.signature }]
+          })
           return { signature: out.signature }
         }).pipe(
           floatLock.withPermits(1),
@@ -796,12 +827,29 @@ export class Purchases extends Context.Service<Purchases, {
           const max = BigInt(card.admitted?.max_price ?? card.reference_price)
           return free > 0n ? { refund_pending: Number(free < max ? free : max) } : {}
         })
+      /** A card whose code the customer has, closed onchain as Failed or Reclaimed: they have their money back too. */
+      const deliveredAndRefunded = (id: string, status: string): Alert => ({
+        kind: "warning",
+        title: "A delivered card was refunded",
+        text: `A customer has their card's code, and the chain also closed it as ${
+          status === "Reclaimed" ? "reclaimed" : "failed"
+        }, so they got their money back too. The card's cost is ours.`,
+        details: [["Purchase", id]],
+        links: [{ label: "Purchase", page: purchasePage(id) }]
+      })
       const refundWaits = (checkoutId: string, amount: number) =>
-        alerts.admin(
-          `checkout ${checkoutId}: ${
-            usd(amount)
-          } of a failed card's refund had been advanced, and the Pay Wallet can't pay it yet. It's paid as soon as the float covers it, before anything else; topping up the Pay Wallet, or Bitrefill's refund arriving, pays it.`
-        )
+        alerts.admin({
+          kind: "urgent",
+          title: "A customer's refund is waiting",
+          text:
+            `A card failed after part of its price was advanced to the Pay Wallet, and the Pay Wallet can't pay its ${
+              usd(amount)
+            } refund yet.`,
+          todo:
+            "Top up the Pay Wallet: it pays this refund first, as soon as it can. Bitrefill's refund arriving pays it too.",
+          details: [["Checkout", checkoutId]],
+          links: [{ label: "Purchase", page: purchasePage(checkoutId) }, { label: "Fund it", page: "/admin" }]
+        })
 
       /** The transaction that paid a Checkout's pending refund, from the account's latest ones. */
       const refundTx = (address: PublicKey) =>
@@ -824,9 +872,22 @@ export class Purchases extends Context.Service<Purchases, {
           if (rows.length === 0) return
           const amount = usd(rows.reduce((s, r) => s + Number(r.refund_pending), 0))
           yield* alerts.admin(
-            `checkout ${checkoutId}: its pending refund of ${amount} is paid${
-              tx ? `: ${tx}` : ", though not by the server; check who paid it"
-            }`
+            tx
+              ? {
+                kind: "resolved",
+                title: "A waiting refund is paid",
+                text: `The customer's ${amount} refund is paid from the Pay Wallet.`,
+                details: [["Checkout", checkoutId], ["Transaction", tx]],
+                links: [{ label: "Purchase", page: purchasePage(checkoutId) }, { label: "Transaction", tx }]
+              }
+              : {
+                kind: "warning",
+                title: "A waiting refund was paid elsewhere",
+                text: `The customer's ${amount} refund is paid, but not by the server.`,
+                todo: "Check who paid it.",
+                details: [["Checkout", checkoutId]],
+                links: [{ label: "Purchase", page: purchasePage(checkoutId) }]
+              }
           )
           const what = rows.length === 1
             ? `your ${rows[0]!.voucher_name} ${rows[0]!.package_value}`
@@ -979,7 +1040,13 @@ export class Purchases extends Context.Service<Purchases, {
               ).pipe(
                 // Only once it went through: the chain's clock may lag ours, and this runs every half second.
                 Effect.andThen(
-                  alerts.admin(`checkout ${co.id}: MagicBlock never answered round ${round}; asked again`)
+                  alerts.admin({
+                    kind: "info",
+                    title: "A Draw was asked again",
+                    text: `MagicBlock never answered round ${round} of a Draw, so the server asked again.`,
+                    details: [["Checkout", co.id]],
+                    links: [{ label: "Purchase", page: purchasePage(co.id) }]
+                  })
                 ),
                 Effect.as(true),
                 Effect.catchTag(
@@ -1004,39 +1071,53 @@ export class Purchases extends Context.Service<Purchases, {
           yield* sql`UPDATE checkouts SET bitrefill = ${JSON.stringify(kept)}::jsonb WHERE id = ${co.id}`.pipe(
             Effect.orDie
           )
-          const once = (what: string, text: string) =>
+          const paid = co.pay_tx?.signature
+          const about = {
+            todo: "Ask Bitrefill support, naming the invoice (deploy/RUNBOOK.md).",
+            details: [
+              ["Checkout", co.id],
+              ["Bitrefill invoice", co.invoice_id ?? "?"],
+              ...(paid ? [["Our payment", paid] as const] : [])
+            ],
+            links: [
+              { label: "Purchase", page: purchasePage(co.id) },
+              ...(paid ? [{ label: "Our payment", tx: paid }] : [])
+            ]
+          } as const
+          const once = (what: string, alert: Alert) =>
             sql`UPDATE checkouts SET bitrefill_said = array_append(bitrefill_said, ${what})
                 WHERE id = ${co.id} AND NOT (${what} = ANY(bitrefill_said)) RETURNING id`.pipe(
               Effect.orDie,
-              Effect.flatMap((r) => r.length > 0 ? alerts.admin(text) : Effect.void)
+              Effect.flatMap((r) => r.length > 0 ? alerts.admin({ ...about, ...alert }) : Effect.void)
             )
-          const what = `checkout ${co.id}: invoice ${co.invoice_id}`
-          const paid = co.pay_tx?.signature
           if (
             paid && co.ordered_at && Date.now() - time(co.ordered_at) > UNSEEN_AFTER_MS && !paymentSeen(invoice, paid)
           ) {
-            yield* once(
-              "unseen",
-              `${what}: Bitrefill hasn't seen our payment ${paid}, ${
+            yield* once("unseen", {
+              kind: "warning",
+              title: "Bitrefill hasn't seen our payment",
+              text: `We paid a Bitrefill invoice ${
                 Math.round((Date.now() - time(co.ordered_at)) / 60_000)
-              } minutes after it landed. Ask Bitrefill support (deploy/RUNBOOK.md).`
-            )
+              } minutes ago, and Bitrefill still hasn't seen the payment.`
+            })
           }
           if (invoice.payment?.partial) {
-            yield* once(
-              "partial",
-              `${what}: Bitrefill took our payment as partial. Ask Bitrefill support (deploy/RUNBOOK.md).`
-            )
+            yield* once("partial", {
+              kind: "warning",
+              title: "Bitrefill took a payment as partial",
+              text: "Bitrefill says our payment for an invoice was short of its price."
+            })
           }
           // Emails are kept lower-case: a guest's card went to the email the checkout was placed under (its key) or another.
           if (
             co.buyer === "guest" && co.email_key &&
             recipients.some((r) => emailKey(r.trim().toLowerCase()) !== co.email_key)
           ) {
-            yield* once(
-              "recipient",
-              `${what}: a card is addressed to another email than the checkout's. Ask Bitrefill support (deploy/RUNBOOK.md).`
-            )
+            yield* once("recipient", {
+              kind: "security",
+              title: "A card went to another email",
+              text: "Bitrefill addressed a guest's card to an email other than the one on their checkout."
+            })
           }
         })
 
@@ -1132,9 +1213,13 @@ export class Purchases extends Context.Service<Purchases, {
                 // Charged long ago and still not paid for (Solana or Bitrefill kept failing): nothing was signed, so
                 // refund it now rather than order again, and a late card never races a Reclaim.
                 if (!co.pay_tx && overdue(co, all, WAIT_MINUTES)) {
-                  yield* alerts.admin(
-                    `checkout ${co.id} couldn't be ordered and paid for in time; refunding it in full`
-                  )
+                  yield* alerts.admin({
+                    kind: "warning",
+                    title: "A card couldn't be bought in time",
+                    text: "We couldn't order and pay for a card in time, so the customer is refunded in full.",
+                    details: [["Checkout", co.id], ...(co.error ? [["Last error", co.error] as const] : [])],
+                    links: [{ label: "Purchase", page: purchasePage(co.id) }]
+                  })
                   return yield* failAll(co, "We couldn't order and pay for this card in time")
                 }
                 // On the customer's own Bitrefill account if they connected it (a login Bitrefill stops taking is
@@ -1333,9 +1418,15 @@ export class Purchases extends Context.Service<Purchases, {
               if (result instanceof VerifierRefused) {
                 // Nothing was signed or paid: the customer gets it all back (failing cards needs no verifier), and a human looks.
                 const error = `The verifier refused the payment: ${result.reason}`
-                yield* alerts.admin(
-                  `checkout ${co.id}: the verifier refused its payment's advance (${result.reason}), so nothing was paid; refunding it in full`
-                )
+                yield* alerts.admin({
+                  kind: "urgent",
+                  title: "The verifier refused a payment",
+                  text:
+                    "It wouldn't co-sign paying Bitrefill for a checkout, so nothing was paid and the customer is refunded in full.",
+                  todo: "If the refusal is wrong, check the verifier.",
+                  details: [["Checkout", co.id], ["Reason", result.reason]],
+                  links: [{ label: "Purchase", page: purchasePage(co.id) }]
+                })
                 return yield* move(co, { step: "settle", error, pay_tx: null, advance: null }, { step: "fail", error })
               }
               if (result === "late") {
@@ -1371,9 +1462,15 @@ export class Purchases extends Context.Service<Purchases, {
                   },
                   { step: "restock", error, invoice_id: null }
                 )
-                yield* alerts.admin(
-                  `checkout ${co.id}: its payment to Bitrefill failed (${result.message}); it waits, charged, until the Pay Wallet's float and today's repay cap cover it`
-                )
+                yield* alerts.admin({
+                  kind: "warning",
+                  title: "Paying Bitrefill failed",
+                  text:
+                    "A checkout's payment to Bitrefill didn't go through. The customer is charged, and the checkout waits until the Pay Wallet's float and today's repay cap cover it.",
+                  todo: "Top up the Pay Wallet, or raise the repay cap.",
+                  details: [["Checkout", co.id], ["Error", result.message]],
+                  links: [{ label: "Purchase", page: purchasePage(co.id) }, { label: "Fund it", page: "/admin" }]
+                })
                 return false
               }
               const at = new Date().toISOString()
@@ -1427,11 +1524,19 @@ export class Purchases extends Context.Service<Purchases, {
                 }
               }
               if (misplaced.length > 0) {
-                yield* alerts.admin(
-                  `checkout ${co.id}: Bitrefill matched ${
-                    misplaced.join(", ")
-                  } to an order another card of it already has, on invoice ${co.invoice_id}. Left waiting so no code goes to two cards; if it lasts, compare the invoice's orders with Bitrefill support.`
-                )
+                yield* alerts.admin({
+                  kind: "warning",
+                  title: "Bitrefill mixed up a cart's cards",
+                  text:
+                    "Bitrefill matched a card to an order another card of the same checkout already has. It's left waiting, so no code goes to two cards.",
+                  todo: "If it lasts, compare the invoice's orders with Bitrefill support.",
+                  details: [
+                    ["Checkout", co.id],
+                    ["Bitrefill invoice", co.invoice_id ?? "?"],
+                    ["Cards", misplaced.join(", ")]
+                  ],
+                  links: [{ label: "Purchase", page: purchasePage(co.id) }]
+                })
               }
               // Every card still waiting is still on its way: asked again after the reconciler's backoff, not round settle at once.
               if (each.length === 0) {
@@ -1440,20 +1545,41 @@ export class Purchases extends Context.Service<Purchases, {
               if (undelivered.length > 0 && co.pay_tx) {
                 // We paid this invoice from the Pay Wallet: the customer is refunded in full (from the Pay Wallet, for money that
                 // had been advanced), and the money is ours to claim back.
-                yield* alerts.admin(
-                  `checkout ${co.id}: Bitrefill didn't deliver ${
-                    undelivered.join(", ")
-                  } on paid invoice ${co.invoice_id}; payment ${co.pay_tx.signature}. The server watches the Pay Wallet for Bitrefill's refund and says when it arrives.`
-                )
+                yield* alerts.admin({
+                  kind: "warning",
+                  title: "Bitrefill didn't deliver a card",
+                  text: `Bitrefill didn't deliver ${
+                    undelivered.length === 1 ? "a card" : `${undelivered.length} cards`
+                  } we paid for. The customer is refunded in full, and I'll tell you when Bitrefill's refund reaches the Pay Wallet.`,
+                  details: [
+                    ["Checkout", co.id],
+                    ["Bitrefill invoice", co.invoice_id ?? "?"],
+                    ["Our payment", co.pay_tx.signature],
+                    ["Cards", undelivered.join(", ")]
+                  ],
+                  links: [
+                    { label: "Purchase", page: purchasePage(co.id) },
+                    { label: "Our payment", tx: co.pay_tx.signature }
+                  ]
+                })
               }
               const moved = yield* move(co, { step: "settle" }, undefined, each)
               if (moved && blank.length > 0) {
                 // The customer sees only what else Bitrefill sent (its text or instructions), if anything. Never the data here.
-                yield* alerts.admin(
-                  `checkout ${co.id}: Bitrefill delivered ${
-                    blank.join(", ")
-                  } with no code or link we recognise on invoice ${co.invoice_id}. Check the card with Bitrefill support before the customer has to ask.`
-                )
+                yield* alerts.admin({
+                  kind: "warning",
+                  title: "A card came without a code",
+                  text: `Bitrefill delivered ${
+                    blank.length === 1 ? "a card" : `${blank.length} cards`
+                  } with no code or link we recognise.`,
+                  todo: "Check with Bitrefill support before the customer has to ask.",
+                  details: [
+                    ["Checkout", co.id],
+                    ["Bitrefill invoice", co.invoice_id ?? "?"],
+                    ["Cards", blank.join(", ")]
+                  ],
+                  links: [{ label: "Purchase", page: purchasePage(co.id) }]
+                })
               }
               return moved
             }
@@ -1526,9 +1652,20 @@ export class Purchases extends Context.Service<Purchases, {
                     due.map((c) => [c, { step: "stuck", error: why(c.step) }] as const)
                   )
                 ) {
-                  yield* alerts.admin(
-                    `checkout ${co.id}: the verifier refused its settlement (${outcome.reason}), so nothing was repaid. Check its invoice ${co.invoice_id} and payment; if the refusal is wrong, remove the verifier in the Admin panel and press Retry now.`
-                  )
+                  yield* alerts.admin({
+                    kind: "urgent",
+                    title: "The verifier refused a settlement",
+                    text:
+                      "It wouldn't co-sign settling a checkout, so the Pay Wallet wasn't repaid and its purchases are stuck.",
+                    todo:
+                      "Check the invoice and our payment. If the refusal is wrong, remove the verifier in Admin and press Retry now.",
+                    details: [
+                      ["Checkout", co.id],
+                      ["Bitrefill invoice", co.invoice_id ?? "?"],
+                      ["Reason", outcome.reason]
+                    ],
+                    links: [{ label: "Purchase", page: purchasePage(co.id) }]
+                  })
                 }
                 return false
               }
@@ -1562,7 +1699,14 @@ export class Purchases extends Context.Service<Purchases, {
                         step: "stuck",
                         error: `failing it was refused, delivered onchain: ${outcome.message}`
                       })
-                      yield* alerts.admin(`purchase ${c.id} is delivered onchain but we tried to fail it`)
+                      yield* alerts.admin({
+                        kind: "urgent",
+                        title: "A purchase disagrees with the chain",
+                        text: "The chain says a card was delivered, but the server tried to fail it.",
+                        todo: "Look at the purchase.",
+                        details: [["Purchase", c.id], ["Error", outcome.message]],
+                        links: [{ label: "Purchase", page: purchasePage(c.id) }]
+                      })
                     }
                     continue
                   }
@@ -1578,9 +1722,7 @@ export class Purchases extends Context.Service<Purchases, {
                     yield* refundWaits(co.id, owed.refund_pending)
                   }
                   if (confirm) {
-                    yield* alerts.admin(
-                      `purchase ${c.id} was delivered but closed onchain as ${status}; its voucher cost is ours`
-                    )
+                    yield* alerts.admin(deliveredAndRefunded(c.id, status))
                   }
                 }
                 yield* saveCheckout(co.id, { settle_tx: null, error: outcome.message })
@@ -2043,11 +2185,13 @@ export class Purchases extends Context.Service<Purchases, {
         if (real.length > 0 && bitrefill.guest) {
           const paid = yield* payingUse(sql)
           if (paid.daily + sum > PAYING_LIMITS.daily || paid.monthly + sum > PAYING_LIMITS.monthly) {
-            yield* alerts.admin(
-              `Luckout's paying address reached Bitrefill's limit (${usd(PAYING_LIMITS.daily)} a day, ${
+            yield* alerts.admin({
+              kind: "warning",
+              title: "Bitrefill's spending limit is reached",
+              text: `Our paying address hit Bitrefill's limit of ${usd(PAYING_LIMITS.daily)} a day or ${
                 usd(PAYING_LIMITS.monthly)
-              } a month); new checkouts are refused until it frees up`
-            )
+              } a month, so new checkouts are refused until it frees up.`
+            })
             return yield* invalid(
               "Luckout has bought as many cards as Bitrefill allows us for now. Please try again later."
             )
@@ -2179,13 +2323,21 @@ export class Purchases extends Context.Service<Purchases, {
         if ("again" in placed) return yield* sentBefore(placed.again)
         const after = yield* byKey
         if (placed.waiting) {
-          yield* alerts.admin(
-            `checkout ${after[0]!.checkout_id} waits, uncharged: the Pay Wallet's float is ${
-              usd(sum - Math.max(0, placed.waiting.float))
-            } short of its ${usd(sum)}, and today's repay cap has room to advance only ${
+          yield* alerts.admin({
+            kind: "warning",
+            title: "A checkout is waiting for money",
+            text: `The Pay Wallet's float is ${usd(sum - Math.max(0, placed.waiting.float))} short of a ${
+              usd(sum)
+            } checkout, and today's repay cap can advance only ${
               usd(placed.waiting.cap)
-            } of that. Raise the repay cap or top up the Pay Wallet, or it's cancelled after ${WAIT_MINUTES} minutes.`
-          )
+            } of that. The customer isn't charged yet; it's cancelled after ${WAIT_MINUTES} minutes.`,
+            todo: "Top up the Pay Wallet, or raise the repay cap.",
+            details: [["Checkout", after[0]!.checkout_id]],
+            links: [
+              { label: "Purchase", page: purchasePage(after[0]!.checkout_id) },
+              { label: "Fund it", page: "/admin" }
+            ]
+          })
         }
         return { checkoutId: after[0]!.checkout_id, ids: after.map((r) => r.id), go: !placed.waiting }
       })
@@ -2387,7 +2539,13 @@ export class Purchases extends Context.Service<Purchases, {
           const co = yield* loadCheckout(id)
           // A Draw needs nothing but MagicBlock's answer, which finishing or asking again gets: it's never given up.
           if (co.step === "draw") {
-            yield* alerts.admin(`checkout ${id}: a Draw is still unfinished after ${MAX_ATTEMPTS} tries`)
+            yield* alerts.admin({
+              kind: "warning",
+              title: "A Draw is taking long",
+              text: `A Draw still isn't finished after ${MAX_ATTEMPTS} tries. The server keeps asking MagicBlock.`,
+              details: [["Checkout", id]],
+              links: [{ label: "Purchase", page: purchasePage(id) }]
+            })
             yield* sql`UPDATE checkouts SET attempts = 0 WHERE id = ${id}`.pipe(Effect.orDie)
             return yield* advance(id, true)
           }
@@ -2395,9 +2553,14 @@ export class Purchases extends Context.Service<Purchases, {
           // customer is refunded in full now, rather than left "stuck" for a human until they can Reclaim.
           if (bitrefill.guest && co.step === "ordering" && !co.pay_tx) {
             if (!(yield* failAll(co, "We couldn't order this card from Bitrefill"))) return
-            yield* alerts.admin(
-              `checkout ${id} couldn't be ordered from Bitrefill in ${MAX_ATTEMPTS} attempts (nothing was paid); refunding it in full`
-            )
+            yield* alerts.admin({
+              kind: "warning",
+              title: "A card couldn't be ordered",
+              text:
+                `Bitrefill wouldn't take the order in ${MAX_ATTEMPTS} attempts. Nothing was paid, so the customer is refunded in full.`,
+              details: [["Checkout", id], ...(co.error ? [["Last error", co.error] as const] : [])],
+              links: [{ label: "Purchase", page: purchasePage(id) }]
+            })
             return yield* advance(id, true)
           }
           const gaveUp = (at: string) => `Gave up after ${MAX_ATTEMPTS} attempts at ${at}: ${co.error ?? ""}`
@@ -2407,11 +2570,16 @@ export class Purchases extends Context.Service<Purchases, {
           // Each card says the step it was at, so Retry now can send it back there where that's safe (GAVE_UP_AT).
           const each = open.map((c) => [c, { step: "stuck" as const, error: gaveUp(c.step) }] as const)
           if (!(yield* move(co, { step: "stuck", error: gaveUp(co.step) }, undefined, each))) return
-          yield* alerts.admin(
-            `checkout ${id} stuck after ${MAX_ATTEMPTS} attempts at ${co.step}: ${
-              co.error ?? "no failure was recorded"
-            }`
-          )
+          yield* alerts.admin({
+            kind: "urgent",
+            title: "A purchase is stuck",
+            text: `The server gave up after ${MAX_ATTEMPTS} tries at ${
+              STEP_WORDS[co.step] ?? co.step
+            }, so the customer waits for their card or refund.`,
+            todo: "Read the error in Purchases, then press Retry now (deploy/RUNBOOK.md).",
+            details: [["Checkout", id], ["Error", co.error ?? "none recorded"]],
+            links: [{ label: "Purchase", page: purchasePage(id) }]
+          })
           yield* notify(id)
         })
 
@@ -2514,9 +2682,7 @@ export class Purchases extends Context.Service<Purchases, {
               if (owed.refund_pending) yield* refundWaits(row.checkout_id, owed.refund_pending)
               // We had its code (say, settle kept failing at confirm): the customer has it and their money back.
               if (row.redemption !== null) {
-                yield* alerts.admin(
-                  `purchase ${row.id} was delivered but closed onchain as ${status}; its voucher cost is ours`
-                )
+                yield* alerts.admin(deliveredAndRefunded(row.id, status))
               }
               yield* tell(row.account_id, [yield* load(row.id)])
             }
