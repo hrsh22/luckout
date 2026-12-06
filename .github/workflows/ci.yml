@@ -274,11 +274,15 @@ jobs:
   # The web goes live only once the API it calls has: apps/web/vercel.json turns off Vercel's own deploys, and this
   # calls the branch's Vercel Deploy Hook (a hook URL lets anyone deploy, so it's a secret), then waits until the site
   # serves the new web (/version), so a green run means both are live. Its own job, off the tailnet: the deploy job
-  # takes the tailnet's DNS, which doesn't resolve api.vercel.com there.
+  # takes the tailnet's DNS, which doesn't resolve api.vercel.com there. Its environment (GitHub's Deployments list)
+  # records each time a branch's server and web are both live.
   web:
     if: ${{ !cancelled() && needs.deploy.result == 'success' }}
     needs: deploy
     runs-on: ubuntu-latest
+    environment:
+      name: ${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}
+      url: ${{ github.ref == 'refs/heads/main' && 'https://www.luckout.wtf' || 'https://staging.luckout.wtf' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -321,3 +325,51 @@ jobs:
           done
           echo "::error::$site didn't serve this commit's web within 10 minutes: see the deployment in Vercel"
           exit 1
+
+  # Releases. Each production deploy is a GitHub release, tagged with the day it went live (v2026.12.06, then
+  # v2026.12.06.2 for a second that day), whose notes list the PRs since the last one. Staging keeps one draft,
+  # "Next release", listing what it runs that production doesn't yet; a production release replaces it.
+  release:
+    if: ${{ !cancelled() && needs.web.result == 'success' }}
+    needs: web
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: release
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          releases=$(gh api "repos/$GH_REPO/releases?per_page=100")
+          last=$(jq -r '[.[] | select((.draft | not) and (.tag_name | test("^v[0-9]{4}\\.[0-9]{2}\\.[0-9]{2}(\\.[0-9]+)?$")))][0].tag_name // empty' <<< "$releases")
+          draft=$(jq -r '[.[] | select(.draft and .name == "Next release")][0].id // empty' <<< "$releases")
+          notes() {
+            gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$1" -f target_commitish="$SHA" \
+              ${last:+-f previous_tag_name="$last"} --jq .body
+          }
+          now=$(date -u '+%Y-%m-%d %H:%M UTC')
+          if [ "$GITHUB_REF_NAME" = main ]; then
+            day=v$(date -u +%Y.%m.%d)
+            tag=$day
+            for n in $(seq 2 20); do
+              gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1 || break
+              tag=$day.$n
+            done
+            body="Live on www.luckout.wtf and api.luckout.wtf since $now. The program is upgraded by hand (deploy/README.md); this commit's reproducible builds and their hashes are in [its CI run]($RUN)."
+            gh release create "$tag" --target "$SHA" --title "$tag" --latest --notes "$body"$'\n\n'"$(notes "$tag")"
+            [ -z "$draft" ] || gh api -X DELETE "repos/$GH_REPO/releases/$draft"
+            echo "Released $tag" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            # The draft has no tag yet, so its compare link ends at the commit.
+            body="On staging.luckout.wtf since $now, at $SHA. Not on production yet:"$'\n\n'"$(notes next | sed "s|\.\.\.next\$|...$SHA|")"
+            if [ -n "$draft" ]; then
+              gh api -X PATCH "repos/$GH_REPO/releases/$draft" -f body="$body" -f target_commitish="$SHA" >/dev/null
+            else
+              gh api "repos/$GH_REPO/releases" -f tag_name=next -f name="Next release" -F draft=true \
+                -f target_commitish="$SHA" -f body="$body" >/dev/null
+            fi
+            echo "Updated the draft Next release" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi

@@ -27,6 +27,8 @@ A merge into `staging` deploys staging's server, and a merge into `main` deploys
 
 **The web follows the API.** Vercel deploys no branch by itself, and builds no previews (`apps/web/vercel.json`): its one build at a time on Hobby is kept for `staging` and `main`. CI's `web` job, which runs only after the `deploy` job succeeds, calls that branch's Vercel Deploy Hook (the `VERCEL_DEPLOY_HOOK_MAIN` and `VERCEL_DEPLOY_HOOK_STAGING` secrets), so the web goes live only once the API it calls has, then waits until the site's `/version` names the new build: a green run means both are live. With `DEPLOY_MAINNET` or `DEPLOY_STAGING` off, that branch's web isn't deployed either: use Redeploy in Vercel, or `curl -X POST` the hook's URL. A hook URL is as good as a password.
 
+**Releases.** GitHub's Deployments list shows each time staging or production went live (CI's `web` job). Each production deploy is also a GitHub release, tagged with the day it went live (`v2026.12.06`, then `v2026.12.06.2` for a second that day), whose notes list the PRs since the last one. Staging keeps one draft release, **Next release**, listing what production doesn't have yet. `v2026.11.14` is the last NEAR release, retired 2026-12-05.
+
 **Vercel builds the web only when it changed** (`ignoreCommand` in `apps/web/vercel.json`): `apps/web`, `packages`, the root `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` or `tsconfig.base.json`. A `NEXT_PUBLIC_*` variable is baked in at build time, so after changing one in Vercel, Redeploy and untick **Use project's Ignore Build Step**.
 
 SSH (22) and CloudPanel (8443) are open only to our Tailscale tailnet; only 80 and 443 are public. The VM is `milesvm` (100.85.5.47, `tag:server`). CI joins as `tag:ci` and reaches only port 22.
