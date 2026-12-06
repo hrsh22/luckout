@@ -115,12 +115,16 @@ jobs:
             programs/luckout/tests/fixtures/magicblock_oracle.json
           if-no-files-found: error
 
-  # Formatting (dprint, for everything but the program, whose job checks rustfmt), types, and the web's build, so a web
-  # that wouldn't build never follows a deployed server.
+  # Formatting (dprint, for everything but the program, whose job checks rustfmt) and types; and, side by side, the web's
+  # build, so a web that wouldn't build never follows a deployed server.
   checks:
     needs: plan
     if: needs.plan.outputs.tested != 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [types, web build]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -129,13 +133,14 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec dprint check
-      - run: pnpm typecheck
-      - run: pnpm --filter @luckout/web build
+      - if: matrix.part == 'types'
+        run: pnpm exec dprint check && pnpm typecheck
+      - if: matrix.part == 'web build'
+        run: pnpm --filter @luckout/web build
 
-  # The apps' tests, side by side: the server's Purchases files, the rest of the server's, and the web's with the
-  # verifier's. They run the program's build on LiteSVM. Live tests (Bitrefill, 1Click) run only with LIVE_TESTS=1,
-  # never here.
+  # The apps' tests, side by side: the server's in four shards of its test files (node --test --test-shard), and the
+  # web's with the verifier's. They run the program's build on LiteSVM. Live tests (Bitrefill, 1Click) run only with
+  # LIVE_TESTS=1, never here.
   tests:
     needs: [plan, program]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tested != 'true' && (needs.program.result == 'success' || (needs.program.result == 'skipped' && needs.plan.outputs.program-run != '')) }}
@@ -146,7 +151,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [purchases, server, web]
+        part: [server 1/4, server 2/4, server 3/4, server 4/4, web]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -161,12 +166,12 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The server's half without Purchases is every test file `node --test` finds there, less those.
-      - run: |
-          case "${{ matrix.part }}" in
-            purchases) cd apps/server && node --test src/Purchases*.test.ts ;;
-            server) cd apps/server && node --test $(find . -path ./node_modules -prune -o -name '*.test.ts' ! -name 'Purchases*' -print) ;;
+      - env:
+          PART: ${{ matrix.part }}
+        run: |
+          case "$PART" in
             web) pnpm --filter @luckout/web --filter @luckout/verifier test ;;
+            *) cd apps/server && node --test --test-shard="${PART#server }" ;;
           esac
 
   # One of the two checks branch protection requires (with program): every check above passed, or this exact code
