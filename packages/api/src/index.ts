@@ -795,6 +795,22 @@ export const AdminWithdraw = Schema.Union([
 export type AdminWithdraw = typeof AdminWithdraw.Type
 
 /**
+ * Money from our fee payer (SOL) or the Pay Wallet (USDC) to any wallet `to`: only once the owner's own wallet signs the
+ * request's text (`withdrawRequest`, then `withdrawApproved`). `to` is a wallet's own address, never a token account.
+ */
+export const AdminWithdrawTo = Schema.Union([
+  Schema.TaggedStruct("feePayer", { lamports: Lamports, to: Address }),
+  Schema.TaggedStruct("payWallet", { amount: Amount, to: Address })
+])
+export type AdminWithdrawTo = typeof AdminWithdrawTo.Type
+
+/** A withdrawal waiting for the owner: the text its wallet signs (what moves, from where, to where, until when). */
+export class WithdrawApproval extends Schema.Class<WithdrawApproval>("WithdrawApproval")({
+  id: Schema.String,
+  message: Schema.String
+}) {}
+
+/**
  * Where the admins hear our fee payer's SOL (lamports) or the Pay Wallet's USDC (micro-USDC) is low, and its card says
  * Low: up to a million of either unit's whole (1,000 SOL, $1,000,000).
  */
@@ -1287,6 +1303,21 @@ export class AdminApi extends HttpApiGroup.make("admin").add(
   /** Money back to the owner from our fee payer or the Pay Wallet; waits until it lands. */
   HttpApiEndpoint.post("withdraw", "/admin/withdraw", {
     payload: AdminWithdraw,
+    success: Submitted,
+    error: [NotFound, AdminInvalid]
+  }),
+  /** Asks to send money from one of our keys to another wallet: the text the owner's wallet must sign, good for 10 minutes. */
+  HttpApiEndpoint.post("withdrawRequest", "/admin/withdraw/request", {
+    payload: AdminWithdrawTo,
+    success: WithdrawApproval,
+    error: [NotFound, AdminInvalid]
+  }),
+  /** Sends a requested withdrawal once the owner's wallet signed its text (`signature`, base64); waits until it lands. */
+  HttpApiEndpoint.post("withdrawApproved", "/admin/withdraw/approved", {
+    payload: Schema.Struct({
+      id: Schema.String.check(Schema.isMaxLength(64)),
+      signature: Schema.String.check(Schema.isMaxLength(128))
+    }),
     success: Submitted,
     error: [NotFound, AdminInvalid]
   }),

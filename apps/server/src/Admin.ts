@@ -6,6 +6,7 @@ import {
   AdminOverview,
   AdminPurchase,
   AdminUser,
+  type AdminWithdrawTo,
   AttentionPurchase,
   GUEST_LIMITS,
   NotFound,
@@ -28,7 +29,7 @@ import {
   TransactionInstruction
 } from "@solana/web3.js"
 import { Config, Context, Effect, Layer, Option } from "effect"
-import { createHash } from "node:crypto"
+import { createHash, createPublicKey, randomUUID, verify } from "node:crypto"
 import { SqlClient } from "effect/sql"
 import { Alerts } from "./Alerts.ts"
 import { Bitrefill, type InvoiceFacts, paymentSeen, refundWord } from "./Bitrefill.ts"
@@ -42,7 +43,8 @@ import { type RawAccount, Solana } from "./Solana.ts"
 // The admin panel's server side. Only accounts in ADMIN_ACCOUNTS get anything; everyone else is
 // told the page doesn't exist. The reserve, Proceeds, pausing, caps and funding our keys are transactions prepared
 // here for the owner to sign in their own wallet (ADR-0015), and the program checks the owner itself. The one move
-// signed here is a withdrawal from our own keys, and it only ever goes to the owner.
+// signed here is a withdrawal from our own keys: to the owner, or to another wallet once the owner's own wallet has
+// signed for exactly that withdrawal.
 
 /** Customers on the users list: each costs one account read per load. */
 const USERS_SHOWN = ADMIN_LIST_LIMIT
@@ -56,6 +58,21 @@ const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111")
 const USDC_DECIMALS = 6
 /** What a withdrawal leaves the fee payer: above rent, and its own fees for a while (0.01 SOL). */
 export const FEE_PAYER_KEEPS = 10_000_000n
+/** How long the owner has to sign a withdrawal to another wallet, which can be sent once. */
+const WITHDRAW_SIGN_WITHIN = 10 * 60_000
+/** Withdrawals waiting for the owner at most: more is someone asking over and over. */
+const WITHDRAWALS_WAITING = 20
+/** DER prefix of an Ed25519 public key, for node:crypto: the 32-byte key follows. */
+const ED25519_SPKI = Buffer.from("302a300506032b6570032100", "hex")
+/** Whether `signature` is `key`'s Ed25519 signature of `message`, as a wallet's signMessage makes it. */
+const signedBy = (key: PublicKey, message: Buffer, signature: Buffer) =>
+  signature.length === 64 &&
+  verify(
+    null,
+    message,
+    createPublicKey({ key: Buffer.concat([ED25519_SPKI, key.toBuffer()]), format: "der", type: "spki" }),
+    signature
+  )
 const solText = (lamports: bigint | number) => `${Number(lamports) / 1e9} SOL`
 const usdText = (micro: bigint | number) => `$${(Number(micro) / 1e6).toFixed(2)}`
 const most = (a: bigint) => String(a > 0n ? a : 0n)
@@ -122,10 +139,28 @@ export class Admin extends Context.Service<Admin, {
   /** Sends an owner transaction as the owner's wallet signed it (it pays its own fee), and waits until it lands. */
   sendOwner(by: string, transaction: string): Effect.Effect<{ readonly signature: string }, NotFound | AdminInvalid>
   /**
-   * Sends `lamports` from our fee payer to the owner's wallet, leaving it FEE_PAYER_KEEPS, and waits until it lands. The
-   * Pay Wallet's float comes back through Purchases, under its lock.
+   * Sends `lamports` from our fee payer to the owner's wallet, or to `to` once the owner signed for it
+   * (`withdrawApproved`), leaving it FEE_PAYER_KEEPS, and waits until it lands. The Pay Wallet's float comes back through
+   * Purchases, under its lock.
    */
-  withdrawFees(by: string, lamports: number): Effect.Effect<{ readonly signature: string }, NotFound | AdminInvalid>
+  withdrawFees(
+    by: string,
+    lamports: number,
+    to?: string
+  ): Effect.Effect<{ readonly signature: string }, NotFound | AdminInvalid>
+  /**
+   * Admin `by` asks to send money from one of our keys to the wallet `w.to`: the text the owner's own wallet must sign,
+   * good once, for 10 minutes. Nothing moves until `withdrawApproved`.
+   */
+  withdrawRequest(
+    by: string,
+    w: AdminWithdrawTo
+  ): Effect.Effect<{ readonly id: string; readonly message: string }, NotFound | AdminInvalid>
+  /**
+   * The owner's signature (base64) on the text of request `id`, which admin `by` asked for: the withdrawal to send, once,
+   * if the program's owner signed exactly that text, in time, and is still the owner.
+   */
+  withdrawApproved(by: string, id: string, signature: string): Effect.Effect<AdminWithdrawTo, NotFound | AdminInvalid>
   /** Admin `by` moves where the admins hear the fee payer (lamports) or the Pay Wallet (micro-USDC) is low. */
   setAlertLine(by: string, role: "feePayer" | "payWallet", below: number): Effect.Effect<void>
   /** A buffer holding a build for an upgrade: its hash, to check against CI's, and whether the program can take it. */
@@ -697,12 +732,13 @@ export class Admin extends Context.Service<Admin, {
           )
           : Effect.fail(new NotFound())
 
-      const withdrawFees = (by: string, lamports: number) =>
+      const withdrawFees = (by: string, lamports: number, to?: string) =>
         Effect.gen(function*() {
           if (!admins.has(by)) return yield* new NotFound()
           const payer = solana.feePayer
           if (!payer) return yield* new AdminInvalid({ message: "SOLANA_FEE_PAYER_SECRET_KEY isn't set" })
           const [config, balance] = yield* Effect.all([solana.config, solana.balance(payer)])
+          const dest = to === undefined ? config.owner : yield* keyOf(to)
           const room = balance - FEE_PAYER_KEEPS
           if (BigInt(lamports) > room) {
             return yield* new AdminInvalid({
@@ -712,14 +748,14 @@ export class Admin extends Context.Service<Admin, {
             })
           }
           const out = yield* solana.send(
-            [SystemProgram.transfer({ fromPubkey: payer, toPubkey: config.owner, lamports: BigInt(lamports) })],
+            [SystemProgram.transfer({ fromPubkey: payer, toPubkey: dest, lamports: BigInt(lamports) })],
             [],
             () => Effect.void
           )
           yield* alerts.admin(
-            `${by} withdrew ${
-              solText(lamports)
-            } from the fee payer to the owner ${config.owner.toBase58()}: ${out.signature}`
+            `${by} withdrew ${solText(lamports)} from the fee payer to ${
+              to === undefined ? `the owner ${dest.toBase58()}` : `${dest.toBase58()}, which the owner signed for`
+            }: ${out.signature}`
           )
           return { signature: out.signature }
         }).pipe(
@@ -728,6 +764,90 @@ export class Admin extends Context.Service<Admin, {
             ProgramRejected: (e) => Effect.fail(new AdminInvalid({ message: e.message }))
           })
         )
+
+      // Withdrawals to another wallet, waiting for the owner's signature: kept here only (one server process), each sent
+      // once. A restart forgets them, and the admin asks again.
+      const waiting = new Map<
+        string,
+        { by: string; w: AdminWithdrawTo; message: Buffer; owner: string; until: number }
+      >()
+
+      const withdrawRequest = (by: string, w: AdminWithdrawTo) =>
+        Effect.gen(function*() {
+          if (!admins.has(by)) return yield* new NotFound()
+          const to = yield* keyOf(w.to)
+          const fee = w._tag === "feePayer"
+          const name = fee ? "the fee payer" : "the Pay Wallet"
+          const from = fee ? solana.feePayer : solana.payWallet
+          if (!from) {
+            return yield* new AdminInvalid({
+              message: `${fee ? "SOLANA_FEE_PAYER_SECRET_KEY" : "SOLANA_PAY_WALLET_SECRET_KEY"} isn't set`
+            })
+          }
+          if (to.equals(from)) return yield* new AdminInvalid({ message: `That's ${name} itself` })
+          const [config, there, balance] = yield* Effect.all([
+            solana.config,
+            solana.account(to),
+            fee ? solana.balance(from) : Effect.succeed(0n)
+          ])
+          // A wallet is an address nobody has used yet, or one the System Program keeps. A token account (an exchange's
+          // deposit address can be one) or a program's account would hold the money where no wallet reaches it.
+          if (there && !there.owner.equals(SystemProgram.programId)) {
+            return yield* new AdminInvalid({
+              message: `${w.to} isn't a wallet: another program keeps it. Paste the wallet's own address.`
+            })
+          }
+          if (fee && BigInt(w.lamports) > balance - FEE_PAYER_KEEPS) {
+            return yield* new AdminInvalid({
+              message: `The fee payer keeps ${solText(FEE_PAYER_KEEPS)} for its own fees: ${
+                balance > FEE_PAYER_KEEPS ? `up to ${solText(balance - FEE_PAYER_KEEPS)}` : "nothing to withdraw"
+              }`
+            })
+          }
+          const now = Date.now()
+          for (const [id, p] of waiting) if (p.until < now) waiting.delete(id)
+          if (waiting.size >= WITHDRAWALS_WAITING) {
+            return yield* new AdminInvalid({
+              message: "Too many withdrawals are waiting for the owner. Try in 10 minutes."
+            })
+          }
+          const id = randomUUID()
+          const until = now + WITHDRAW_SIGN_WITHIN
+          // What the owner's wallet shows before it signs: everything that decides where the money goes.
+          const message = [
+            `Luckout: withdraw from ${name}`,
+            "",
+            `Amount: ${fee ? solText(w.lamports) : `${usdText(w.amount)} USDC`}`,
+            `From: ${from.toBase58()}`,
+            `To: ${to.toBase58()}`,
+            `Program: ${solana.program.id.toBase58()} (${solana.cluster})`,
+            `Asked by: ${by}`,
+            `Sign by: ${new Date(until).toISOString()}`,
+            `Request: ${id}`
+          ].join("\n")
+          waiting.set(id, { by, w, message: Buffer.from(message), owner: config.owner.toBase58(), until })
+          return { id, message }
+        }).pipe(Effect.catchTag("SolanaUnavailable", (e) => Effect.fail(new AdminInvalid({ message: e.message }))))
+
+      const withdrawApproved = (by: string, id: string, signature: string) =>
+        Effect.gen(function*() {
+          if (!admins.has(by)) return yield* new NotFound()
+          const p = waiting.get(id)
+          if (!p || p.by !== by) {
+            return yield* new AdminInvalid({ message: "That withdrawal isn't waiting any more. Ask again." })
+          }
+          // Once, whatever comes of it: a wrong signature means asking again, never trying another.
+          waiting.delete(id)
+          if (Date.now() > p.until) return yield* new AdminInvalid({ message: "That withdrawal expired. Ask again." })
+          const config = yield* solana.config
+          if (config.owner.toBase58() !== p.owner) {
+            return yield* new AdminInvalid({ message: "The program's owner changed since. Ask again." })
+          }
+          if (!signedBy(config.owner, p.message, Buffer.from(signature, "base64"))) {
+            return yield* new AdminInvalid({ message: "That isn't the owner's signature on this withdrawal." })
+          }
+          return p.w
+        }).pipe(Effect.catchTag("SolanaUnavailable", (e) => Effect.fail(new AdminInvalid({ message: e.message }))))
 
       const alertLine = (by: string, role: "feePayer" | "payWallet", below: number) =>
         setAlertLine(role === "feePayer" ? "feePayer" : "float", below, by).pipe(
@@ -782,6 +902,8 @@ export class Admin extends Context.Service<Admin, {
         ownerTransaction,
         sendOwner,
         withdrawFees,
+        withdrawRequest,
+        withdrawApproved,
         setAlertLine: alertLine,
         buffer: (by, address) => admins.has(by) ? upgradable(address) : Effect.fail(new NotFound())
       })

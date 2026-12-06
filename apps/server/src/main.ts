@@ -15,7 +15,8 @@ import {
   ProgramInfo,
   PurchaseInvalid,
   Submitted,
-  Voucher
+  Voucher,
+  WithdrawApproval
 } from "@luckout/api"
 import { Admin } from "./Admin.ts"
 import { OneClick } from "./OneClick.ts"
@@ -492,7 +493,21 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
             payload._tag === "feePayer"
               ? admin.withdrawFees(by, payload.lamports)
               : purchases.withdrawFloat(by, payload.amount)
-        ).pipe(Effect.map((s) => new Submitted(s)))
+        ).pipe(Effect.map((s) => new Submitted(s))),
+      withdrawRequest: ({ payload }) =>
+        Effect.flatMap(signedInAdmin, (by) => admin.withdrawRequest(by, payload)).pipe(
+          Effect.map((r) => new WithdrawApproval(r))
+        ),
+      // Only what the owner signed for moves, and only once (Admin.withdrawApproved).
+      withdrawApproved: ({ payload }) =>
+        Effect.flatMap(signedInAdmin, (by) =>
+          admin.withdrawApproved(by, payload.id, payload.signature).pipe(
+            Effect.flatMap((w) =>
+              w._tag === "feePayer"
+                ? admin.withdrawFees(by, w.lamports, w.to)
+                : purchases.withdrawFloat(by, w.amount, w.to)
+            )
+          )).pipe(Effect.map((s) => new Submitted(s)))
     })
   }))
 

@@ -10,7 +10,7 @@ import { useSession } from "@/lib/session"
 import { oneAtATime } from "@/lib/utils"
 import type { AdminOverview, OwnerAction } from "@luckout/api"
 import { useConnectWallet } from "@privy-io/react-auth"
-import { useSignTransaction, useWallets } from "@privy-io/react-auth/solana"
+import { useSignMessage, useSignTransaction, useWallets } from "@privy-io/react-auth/solana"
 import { CircleAlert, ShieldCheck, Wallet } from "lucide-react"
 import { toast } from "sonner"
 
@@ -30,6 +30,7 @@ export function useOwner(o: AdminOverview) {
   const { wallets } = useWallets()
   const { connectWallet } = useConnectWallet()
   const { signTransaction } = useSignTransaction()
+  const { signMessage } = useSignMessage()
   const wallet = wallets.find((w) => w.address === o.program.owner)
   const proposed = wallets.find((w) => w.address === o.program.pendingOwner)
   // Owner transactions go to the program this site was built for, never to one the server reports.
@@ -78,6 +79,17 @@ export function useOwner(o: AdminOverview) {
       }
     })
 
+  /**
+   * The owner's wallet signs `text` as it shows it (a withdrawal to another wallet, Admin.withdrawRequest): its
+   * signature, base64. Throws if the owner's wallet isn't here or the site is built for another program.
+   */
+  const signText = async (text: string) => {
+    if (elsewhere) throw new Error("Owner actions are off")
+    if (!wallet) throw new Error(`Connect ${shortAccount(o.program.owner)} first`)
+    const { signature } = await signMessage({ message: new TextEncoder().encode(text), wallet })
+    return toBase64(signature)
+  }
+
   /** Runs `f` (which opens what the action will do) once the owner's wallet is here; otherwise says why not. */
   const asOwner = (f: () => void) => () =>
     elsewhere
@@ -91,7 +103,7 @@ export function useOwner(o: AdminOverview) {
         action: { label: "Connect", onClick: connect }
       })
 
-  return { wallet, proposed, elsewhere, connect, sign, asOwner, wallets }
+  return { wallet, proposed, elsewhere, connect, sign, signText, asOwner, wallets }
 }
 
 /**

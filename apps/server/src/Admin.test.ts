@@ -6,7 +6,7 @@ import { Effect, Exit, Layer } from "effect"
 import { OpenApi } from "effect/http-api"
 import { SqlClient } from "effect/sql"
 import assert from "node:assert/strict"
-import { createHash } from "node:crypto"
+import { createHash, createPrivateKey, sign } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { Admin, FEE_PAYER_KEEPS } from "./Admin.ts"
@@ -672,6 +672,77 @@ test("the owner funds our fee payer and the Pay Wallet from their own wallet, on
         /keeps 0\.01 SOL for its own fees: up to/
       )
       assert.equal(sol(feePayer), BigInt(all), "nothing moved")
+    })
+  ))
+
+/** What a wallet's signMessage returns for `text`, base64: `key`'s Ed25519 signature of its bytes. */
+const signText = (key: Keypair, text: string) =>
+  sign(
+    null,
+    Buffer.from(text),
+    createPrivateKey({
+      key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), key.secretKey.subarray(0, 32)]),
+      format: "der",
+      type: "pkcs8"
+    })
+  ).toString("base64")
+
+test("our keys' money goes to another wallet only once the owner's wallet signs that very withdrawal, and only once", () =>
+  asOwner((w) =>
+    Effect.gen(function*() {
+      const admin = yield* Admin
+      const sol = (k: PublicKey) => w.svm.getBalance(address(k.toBase58())) ?? 0n
+      const elsewhere = Keypair.generate().publicKey
+      const ask = { _tag: "feePayer" as const, lamports: 1_000_000_000, to: elsewhere.toBase58() }
+
+      assert.equal((yield* Effect.flip(admin.withdrawRequest(alice, ask)))._tag, "NotFound")
+      const first = yield* admin.withdrawRequest("boss", ask)
+      assert.match(first.message, /^Luckout: withdraw from the fee payer\n/)
+      for (const line of ["Amount: 1 SOL", `To: ${elsewhere.toBase58()}`, `From: ${w.feePayer.publicKey.toBase58()}`]) {
+        assert.ok(first.message.includes(line), line)
+      }
+
+      // Another admin can't send it; a key that isn't the owner's can't sign for it, and then it's gone.
+      const approve = (id: string, signature: string, by = "boss") =>
+        Effect.flip(admin.withdrawApproved(by, id, signature)).pipe(Effect.map((e) => e.message))
+      assert.match(yield* approve(first.id, signText(w.owner, first.message), "luckout"), /isn't waiting any more/)
+      assert.match(yield* approve(first.id, signText(w.feePayer, first.message)), /isn't the owner's signature/)
+      assert.match(yield* approve(first.id, signText(w.owner, first.message)), /isn't waiting any more/)
+
+      // The owner's signature on another request's text doesn't count.
+      const second = yield* admin.withdrawRequest("boss", ask)
+      assert.match(yield* approve(second.id, signText(w.owner, first.message)), /isn't the owner's signature/)
+
+      const third = yield* admin.withdrawRequest("boss", ask)
+      const approved = yield* admin.withdrawApproved("boss", third.id, signText(w.owner, third.message))
+      assert.deepEqual(approved, ask)
+      yield* admin.withdrawFees("boss", approved.lamports, approved.to)
+      assert.equal(sol(elsewhere), 1_000_000_000n)
+      assert.match(
+        alerts.at(-1) ?? "",
+        new RegExp(`boss withdrew 1 SOL from the fee payer to ${elsewhere.toBase58()}, which the owner signed for`)
+      )
+      assert.match(yield* approve(third.id, signText(w.owner, third.message)), /isn't waiting any more/, "once")
+
+      // Ten minutes to sign.
+      const late = yield* admin.withdrawRequest("boss", ask)
+      const now = Date.now
+      Date.now = () => now() + 11 * 60_000
+      try {
+        assert.match(yield* approve(late.id, signText(w.owner, late.message)), /expired/)
+      } finally {
+        Date.now = now
+      }
+
+      // Only to a wallet: not our key itself, nor a token account, and the fee payer keeps its own fees.
+      const refused = (a: Parameters<typeof admin.withdrawRequest>[1]) =>
+        Effect.flip(admin.withdrawRequest("boss", a)).pipe(Effect.map((e) => e.message))
+      assert.match(yield* refused({ ...ask, to: w.feePayer.publicKey.toBase58() }), /That's the fee payer itself/)
+      assert.match(
+        yield* refused({ _tag: "payWallet", amount: USDC, to: w.payWalletUsdc.toBase58() }),
+        /isn't a wallet: another program keeps it/
+      )
+      assert.match(yield* refused({ ...ask, lamports: Number(sol(w.feePayer.publicKey)) }), /keeps 0\.01 SOL/)
     })
   ))
 
