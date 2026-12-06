@@ -118,10 +118,7 @@ export default function WalletPage() {
       <AwayBanner part="wallet" />
       <InTransit />
       <DepositNotices />
-      {/* A readable width on wide screens, rather than rows a whole screen wide. */}
-      <div className="max-w-[860px]">
-        <ActivityList />
-      </div>
+      <ActivityList />
 
       <AddFundsSheet open={adding} onOpenChange={setAdding} />
       <WithdrawSheet open={withdrawing} onOpenChange={setWithdrawing} />

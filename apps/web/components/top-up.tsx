@@ -161,7 +161,7 @@ const usePreview = (token: string | undefined, assetId: string | undefined, micr
 
 function Preview({ q, stale, error }: { q: TopUpQuote | undefined; stale: boolean; error: unknown }) {
   if (error) return <p role="alert" className="text-sm font-medium text-bad">{errorMessage(error)}</p>
-  if (!q) return <span className="skeleton h-[66px] rounded-2xl" />
+  if (!q) return <span className="skeleton-card h-[66px] rounded-2xl" />
   const chain = chainLabel(q.chain)
   return (
     <div

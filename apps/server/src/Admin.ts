@@ -15,8 +15,18 @@ import {
   type ShopStatus,
   UndeliveredCard
 } from "@luckout/api"
-import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token"
-import { PublicKey, SYSVAR_CLOCK_PUBKEY, SYSVAR_RENT_PUBKEY, TransactionInstruction } from "@solana/web3.js"
+import {
+  createAssociatedTokenAccountIdempotentInstruction,
+  createTransferCheckedInstruction,
+  getAssociatedTokenAddressSync
+} from "@solana/spl-token"
+import {
+  PublicKey,
+  SystemProgram,
+  SYSVAR_CLOCK_PUBKEY,
+  SYSVAR_RENT_PUBKEY,
+  TransactionInstruction
+} from "@solana/web3.js"
 import { Config, Context, Effect, Layer, Option } from "effect"
 import { createHash } from "node:crypto"
 import { SqlClient } from "effect/sql"
@@ -30,9 +40,9 @@ import { isSignature, maxCashback } from "./Program.ts"
 import { type RawAccount, Solana } from "./Solana.ts"
 
 // The admin panel's server side. Only accounts in ADMIN_ACCOUNTS get anything; everyone else is
-// told the page doesn't exist. Nothing here moves money: the reserve, Proceeds, pausing and caps are
-// transactions prepared here for the owner to sign in their own wallet (ADR-0015), and the program checks
-// the owner itself.
+// told the page doesn't exist. The reserve, Proceeds, pausing, caps and funding our keys are transactions prepared
+// here for the owner to sign in their own wallet (ADR-0015), and the program checks the owner itself. The one move
+// signed here is a withdrawal from our own keys, and it only ever goes to the owner.
 
 /** Customers on the users list: each costs one account read per load. */
 const USERS_SHOWN = ADMIN_LIST_LIMIT
@@ -42,6 +52,12 @@ const ATTENTION_SHOWN = 20
 const UNDELIVERED_SHOWN = 50
 
 const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111")
+/** USDC's decimals, which a checked transfer states. */
+const USDC_DECIMALS = 6
+/** What a withdrawal leaves the fee payer: above rent, and its own fees for a while (0.01 SOL). */
+export const FEE_PAYER_KEEPS = 10_000_000n
+const solText = (lamports: bigint | number) => `${Number(lamports) / 1e9} SOL`
+const most = (a: bigint) => String(a > 0n ? a : 0n)
 
 /** An upgradeable loader account: a buffer (tag 1) or a program's data (tag 3), with its authority and the build it holds. */
 const loaderAccount = (a: RawAccount | undefined, tag: 1 | 3) => {
@@ -104,6 +120,11 @@ export class Admin extends Context.Service<Admin, {
   ): Effect.Effect<{ readonly transaction: string; readonly token: string }, NotFound | AdminInvalid>
   /** Sends an owner transaction as the owner's wallet signed it (it pays its own fee), and waits until it lands. */
   sendOwner(by: string, transaction: string): Effect.Effect<{ readonly signature: string }, NotFound | AdminInvalid>
+  /**
+   * Sends `lamports` from our fee payer to the owner's wallet, leaving it FEE_PAYER_KEEPS, and waits until it lands. The
+   * Pay Wallet's float comes back through Purchases, under its lock.
+   */
+  withdrawFees(by: string, lamports: number): Effect.Effect<{ readonly signature: string }, NotFound | AdminInvalid>
   /** A buffer holding a build for an upgrade: its hash, to check against CI's, and whether the program can take it. */
   buffer(by: string, address: string): Effect.Effect<AdminBuffer, NotFound | AdminInvalid>
   /** Admin `by` saw Bitrefill's refund for checkout `id`'s undelivered cards reach the Pay Wallet, in transaction `tx`. */
@@ -251,7 +272,8 @@ export class Admin extends Context.Service<Admin, {
                 role: "feePayer" as const,
                 address: solana.feePayer.toBase58(),
                 balance: String(feePayerSol),
-                alertBelow: String(LOW_LINES.feePayer)
+                alertBelow: String(LOW_LINES.feePayer),
+                withdrawable: most(feePayerSol - FEE_PAYER_KEEPS)
               }]
               : []),
             {
@@ -262,7 +284,8 @@ export class Admin extends Context.Service<Admin, {
                   .toBase58(),
               usdcAccount: config.pay_wallet.toBase58(),
               balance: String(payWallet ? payWallet.data.readBigUInt64LE(64) : 0n),
-              alertBelow: String(LOW_LINES.float)
+              alertBelow: String(LOW_LINES.float),
+              withdrawable: most((payWallet ? payWallet.data.readBigUInt64LE(64) : 0n) - config.refunds_pending)
             }
           ],
           purchases: {
@@ -555,6 +578,34 @@ export class Admin extends Context.Service<Admin, {
                 ? [payout(config.pay_wallet, action.amount)]
                 : [open(owner), payout(usdc(owner), action.amount)]
               break
+            // Only to what the panel showed, and only if it's ours: the owner's wallet checks the same before signing.
+            case "fund_fee_payer":
+              if (!solana.feePayer || action.to !== solana.feePayer.toBase58()) {
+                return yield* new AdminInvalid({ message: `${action.to} isn't our fee payer` })
+              }
+              ixs = [
+                SystemProgram.transfer({
+                  fromPubkey: owner,
+                  toPubkey: solana.feePayer,
+                  lamports: BigInt(action.lamports)
+                })
+              ]
+              break
+            case "fund_pay_wallet":
+              if (action.to !== config.pay_wallet.toBase58()) {
+                return yield* new AdminInvalid({ message: `${action.to} isn't the Pay Wallet's USDC account` })
+              }
+              ixs = [
+                createTransferCheckedInstruction(
+                  usdc(owner),
+                  config.usdc_mint,
+                  config.pay_wallet,
+                  owner,
+                  BigInt(action.amount),
+                  USDC_DECIMALS
+                )
+              ]
+              break
             case "set_operator":
               ixs = [ix({}, { operator: yield* key(action.operator) })]
               break
@@ -631,6 +682,38 @@ export class Admin extends Context.Service<Admin, {
           )
           : Effect.fail(new NotFound())
 
+      const withdrawFees = (by: string, lamports: number) =>
+        Effect.gen(function*() {
+          if (!admins.has(by)) return yield* new NotFound()
+          const payer = solana.feePayer
+          if (!payer) return yield* new AdminInvalid({ message: "SOLANA_FEE_PAYER_SECRET_KEY isn't set" })
+          const [config, balance] = yield* Effect.all([solana.config, solana.balance(payer)])
+          const room = balance - FEE_PAYER_KEEPS
+          if (BigInt(lamports) > room) {
+            return yield* new AdminInvalid({
+              message: `The fee payer keeps ${solText(FEE_PAYER_KEEPS)} for its own fees: ${
+                room > 0n ? `up to ${solText(room)}` : "nothing to withdraw"
+              }`
+            })
+          }
+          const out = yield* solana.send(
+            [SystemProgram.transfer({ fromPubkey: payer, toPubkey: config.owner, lamports: BigInt(lamports) })],
+            [],
+            () => Effect.void
+          )
+          yield* alerts.admin(
+            `${by} withdrew ${
+              solText(lamports)
+            } from the fee payer to the owner ${config.owner.toBase58()}: ${out.signature}`
+          )
+          return { signature: out.signature }
+        }).pipe(
+          Effect.catchTags({
+            SolanaUnavailable: (e) => Effect.fail(new AdminInvalid({ message: e.message })),
+            ProgramRejected: (e) => Effect.fail(new AdminInvalid({ message: e.message }))
+          })
+        )
+
       // Only a checkout whose payment landed and whose card Bitrefill didn't deliver; marking it again replaces the record.
       const claimed = (id: string, tx: string, by: string) =>
         Effect.gen(function*() {
@@ -673,6 +756,7 @@ export class Admin extends Context.Service<Admin, {
         retry,
         ownerTransaction,
         sendOwner,
+        withdrawFees,
         buffer: (by, address) => admins.has(by) ? upgradable(address) : Effect.fail(new NotFound())
       })
     })

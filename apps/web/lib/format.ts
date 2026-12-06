@@ -105,12 +105,24 @@ export const limitsText = (per: number | string, daily: number | string) =>
     : `${noLimit(per) ? "No per-purchase limit" : `${usd(per)} a purchase`}, ${
       noLimit(daily) ? "no daily limit" : `${usd(daily)} a day`
     }`
-/** "12.5" USDC → micro-USDC, without floating point. NaN if it isn't an amount or is too big to be exact. */
-export const toMicro = (usdc: string) => {
-  const m = /^(\d+)(?:\.(\d{0,6}))?$/.exec(usdc.trim())
-  const v = m ? Number(m[1]) * 1e6 + Number((m[2] ?? "").padEnd(6, "0")) : NaN
+/** "12.5" of a token with `decimals` → its base units, without floating point. NaN if it isn't an amount or is too big to be exact. */
+const toUnits = (typed: string, decimals: number) => {
+  const m = new RegExp(`^(\\d+)(?:\\.(\\d{0,${decimals}}))?$`).exec(typed.trim())
+  const v = m ? Number(m[1]) * 10 ** decimals + Number((m[2] ?? "").padEnd(decimals, "0")) : NaN
   return Number.isSafeInteger(v) ? v : NaN
 }
+/** Base units → "5.5" for an amount field: exact, trailing zeros trimmed, so toUnits(fieldText(u, d), d) === u. */
+const fieldText = (units: number, decimals: number) => {
+  const s = String(units).padStart(decimals + 1, "0")
+  const frac = s.slice(-decimals).replace(/0+$/, "")
+  return s.slice(0, -decimals) + (frac ? `.${frac}` : "")
+}
+/** "12.5" USDC → micro-USDC, without floating point. NaN if it isn't an amount or is too big to be exact. */
+export const toMicro = (usdc: string) => toUnits(usdc, 6)
+/** "0.25" SOL → lamports, as toMicro does USDC. */
+export const toLamports = (sol: string) => toUnits(sol, 9)
+/** lamports → "0.25" for an amount field, as `dollars` does micro-USDC. */
+export const solField = (lamports: number) => fieldText(lamports, 9)
 /**
  * What an amount field keeps of what was typed: digits and the decimal point. Phones set to a region that writes
  * "12,5" show only "," on the decimal keypad, so a lone comma is the decimal point; so is the Arabic decimal mark
@@ -123,11 +135,7 @@ export const typedAmount = (typed: string) => {
   return /^[^.,]*,[^.,]*$/.test(kept) ? kept.replace(",", ".") : kept
 }
 /** micro-USDC → "5.555555" for an amount field: exact, trailing zeros trimmed, so toMicro(dollars(m)) === m. */
-export const dollars = (micro: number) => {
-  const s = String(micro).padStart(7, "0")
-  const frac = s.slice(-6).replace(/0+$/, "")
-  return s.slice(0, -6) + (frac ? `.${frac}` : "")
-}
+export const dollars = (micro: number) => fieldText(micro, 6)
 
 /** A card's amounts in its own currency, for a shop tile: "₹50 – ₹10,000", or "₹500" when there's one. */
 export const faceValueRange = (currency: string, { min, max }: { min: number; max: number }) => {

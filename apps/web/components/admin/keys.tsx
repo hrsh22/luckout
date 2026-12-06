@@ -1,0 +1,195 @@
+"use client"
+
+import type { Owner } from "@/components/admin/owner"
+import { AddressLink, Bar, sol } from "@/components/admin/shared"
+import { AmountField } from "@/components/amount-field"
+import { shortAccount } from "@/components/avatar"
+import { Button } from "@/components/ui/button"
+import { Sheet } from "@/components/ui/sheet"
+import { errorMessage, mutate } from "@/lib/api"
+import { explorer } from "@/lib/chain"
+import { toLamports, toMicro, usd } from "@/lib/format"
+import { useSession } from "@/lib/session"
+import type { AdminOverview } from "@luckout/api"
+import { ArrowRight, Fuel, Plus } from "lucide-react"
+import { useEffect, useState } from "react"
+import { toast } from "sonner"
+
+// Our two keys that hold money, the fee payer (SOL) and the Pay Wallet (USDC). Fund sends from the owner's own wallet,
+// a transfer the panel checks goes exactly where this card says (lib/owner-tx.ts); Withdraw is signed by the server
+// and only ever goes back to the owner. Nobody types or pastes an address.
+
+type Key = AdminOverview["keys"][number]
+type Move = "fund" | "withdraw"
+
+const COPY = {
+  feePayer: { label: "Fee payer", purpose: "Pays all fees and rent. SOL only.", name: "the fee payer" },
+  payWallet: {
+    label: "Pay Wallet float",
+    purpose: "Pays Bitrefill invoices. Refunds owed come out first.",
+    name: "the Pay Wallet"
+  }
+} as const
+
+export function KeyTile({ k, owner, ownerAddress }: { k: Key; owner: Owner; ownerAddress: string }) {
+  const [open, setOpen] = useState<Move>()
+  const [balance, line] = [BigInt(k.balance), BigInt(k.alertBelow)]
+  const low = balance < line
+  // The bar is full at four times the alert line, so the line sits at a quarter.
+  const fill = line > 0n ? Number((balance * 1000n) / (line * 4n)) / 1000 : 1
+  const show = amountText(k)
+  return (
+    <div className="card flex flex-col p-6">
+      <div className="flex items-center justify-between gap-3">
+        <p className="flex items-center gap-2 font-semibold">
+          <Fuel size={18} className="text-muted" aria-hidden="true" />
+          {COPY[k.role].label}
+        </p>
+        <span className={`pill ${low ? "bg-warn-soft! text-warn" : "bg-good-soft! text-good"}`}>
+          {low ? "Low" : "OK"}
+        </span>
+      </div>
+      <p className="mt-1 text-sm text-muted">{COPY[k.role].purpose}</p>
+      <p className="font-display mt-5 text-4xl font-extrabold tracking-[-0.02em]">{show(k.balance)}</p>
+      <div className="relative mt-3">
+        <Bar value={fill} tone={low ? "warn" : "good"} />
+        <span className="absolute top-[-3px] left-1/4 h-3.5 w-0.5 rounded-full bg-ink/30" aria-hidden="true" />
+      </div>
+      <p className="mt-2 text-xs text-muted">
+        Alert under {show(k.alertBelow)} · <AddressLink address={k.address} />
+      </p>
+      <div className="mt-auto flex flex-wrap gap-2 pt-5">
+        <Button size="sm" variant={low ? "primary" : "soft"} onClick={owner.asOwner(() => setOpen("fund"))}>
+          <Plus />Fund
+        </Button>
+        <Button size="sm" variant="soft" disabled={BigInt(k.withdrawable) <= 0n} onClick={() => setOpen("withdraw")}>
+          Withdraw
+        </Button>
+      </div>
+      <KeySheet k={k} move={open} owner={owner} ownerAddress={ownerAddress} onClose={() => setOpen(undefined)} />
+    </div>
+  )
+}
+
+/** "1.5 SOL" for the fee payer's lamports, "$12.00" for the Pay Wallet's micro-USDC. */
+const amountText = (k: Key) => (v: string | number) => k.role === "feePayer" ? `${sol(v)} SOL` : usd(v)
+
+const FUND_PICKS = {
+  feePayer: [
+    { label: "0.5 SOL", micro: 500_000_000 },
+    { label: "1 SOL", micro: 1_000_000_000 },
+    { label: "2 SOL", micro: 2_000_000_000 }
+  ],
+  payWallet: [
+    { label: "$100", micro: 100_000_000 },
+    { label: "$500", micro: 500_000_000 },
+    { label: "$1,000", micro: 1_000_000_000 }
+  ]
+} as const
+
+function KeySheet({ k, move, owner, ownerAddress, onClose }: {
+  k: Key
+  move: Move | undefined
+  owner: Owner
+  ownerAddress: string
+  onClose: () => void
+}) {
+  const { token } = useSession()
+  const [amount, setAmount] = useState("")
+  useEffect(() => {
+    if (move) setAmount("")
+  }, [move])
+  const fee = k.role === "feePayer"
+  const units = (fee ? toLamports : toMicro)(amount)
+  const show = amountText(k)
+  const available = Number(k.withdrawable)
+  const funding = move !== "withdraw"
+  const ok = units > 0 && (funding || units <= available)
+  const name = COPY[k.role].name
+  // The Pay Wallet's USDC goes to its USDC account, the one the program keeps; the owner's comes from theirs.
+  const ours = (fee ? k.address : k.usdcAccount) ?? k.address
+  const [from, to] = funding
+    ? [{ label: fee ? "Owner's wallet" : "Owner's USDC", address: ownerAddress }, { label: name, address: ours }]
+    : [{ label: name, address: ours }, { label: fee ? "Owner's wallet" : "Owner's USDC", address: ownerAddress }]
+
+  const fund = () =>
+    owner.sign(
+      fee
+        ? { _tag: "fund_fee_payer", lamports: units, to: k.address }
+        : { _tag: "fund_pay_wallet", amount: units, to: ours },
+      `Sending ${show(units)} to ${name}`,
+      `${show(units)} sent to ${name}`
+    )
+
+  const withdraw = async () => {
+    const id = toast.loading(`Withdrawing ${show(units)} from ${name}`)
+    try {
+      const { signature } = await mutate(
+        { admin: [] },
+        (c) =>
+          c.admin.withdraw({
+            payload: fee ? { _tag: "feePayer", lamports: units } : { _tag: "payWallet", amount: units }
+          }),
+        token,
+        "90 seconds"
+      )
+      toast.success(`${show(units)} sent to the owner`, {
+        id,
+        action: { label: "View", onClick: () => window.open(explorer(signature), "_blank", "noopener") }
+      })
+      return true
+    } catch (e) {
+      toast.error(errorMessage(e), { id })
+      return false
+    }
+  }
+
+  return (
+    <Sheet
+      open={!!move}
+      onOpenChange={(v) => !v && onClose()}
+      title={`${funding ? "Fund" : "Withdraw from"} ${name}`}
+      description={funding
+        ? (fee ? "SOL from the owner's wallet." : "USDC from the owner's USDC account.")
+        : `${show(available)} available. It only goes to the owner.`}
+    >
+      <div className="flex flex-col gap-5">
+        <AmountField
+          label={`Amount in ${fee ? "SOL" : "USDC"}`}
+          value={amount}
+          onChange={setAmount}
+          sol={fee}
+          picks={funding
+            ? FUND_PICKS[k.role]
+            : [
+              { label: "Half", micro: Math.floor(available / 2) },
+              { label: `All ${show(available)}`, micro: available }
+            ]}
+        />
+        <div className="flex items-center gap-3 rounded-[1.25rem] bg-soft p-4 text-sm">
+          <Party {...from} />
+          <ArrowRight size={16} className="shrink-0 text-muted" aria-hidden="true" />
+          <Party {...to} />
+        </div>
+        <Button
+          size="lg"
+          disabled={!ok}
+          onClick={async () => (await (funding ? fund() : withdraw())) && onClose()}
+        >
+          {!funding && units > available
+            ? `Only ${show(available)} available`
+            : `${funding ? "Fund" : "Withdraw"} ${units > 0 ? show(units) : ""}`}
+        </Button>
+      </div>
+    </Sheet>
+  )
+}
+
+function Party({ label, address }: { label: string; address: string }) {
+  return (
+    <p className="min-w-0 flex-1">
+      <span className="block font-semibold text-ink first-letter:uppercase">{label}</span>
+      <span className="text-muted" title={address}>{shortAccount(address)}</span>
+    </p>
+  )
+}

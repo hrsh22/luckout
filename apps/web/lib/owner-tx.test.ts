@@ -1,11 +1,13 @@
 import type { OwnerAction } from "@luckout/api"
-import { findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token"
+import { getTransferSolInstruction } from "@solana-program/system"
+import { findAssociatedTokenPda, getTransferCheckedInstruction, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token"
 import {
   AccountRole,
   address,
   appendTransactionMessageInstructions,
   type Blockhash,
   compileTransaction,
+  createNoopSigner,
   createTransactionMessage,
   getBase64Decoder,
   getTransactionEncoder,
@@ -99,6 +101,23 @@ const proceeds = (amount: number, to: string) =>
 const ownerUsdc = async () =>
   (await findAssociatedTokenPda({ owner: address(owner), mint: address(mint), tokenProgram: TOKEN_PROGRAM_ADDRESS }))[0]
 
+/** Funding our fee payer and the Pay Wallet, as Admin.ts builds them, with Solana's own instruction builders. */
+const sendSol = (to: string, lamports: number, from = owner) =>
+  getTransferSolInstruction({
+    source: createNoopSigner(address(from)),
+    destination: address(to),
+    amount: BigInt(lamports)
+  })
+const sendUsdc = (from: string, to: string, amount: number, o: { authority?: string; mint?: string } = {}) =>
+  getTransferCheckedInstruction({
+    source: address(from),
+    mint: address(o.mint ?? mint),
+    destination: address(to),
+    authority: createNoopSigner(address(o.authority ?? owner)),
+    amount: BigInt(amount),
+    decimals: 6
+  })
+
 const LOADER = "BPFLoaderUpgradeab1e11111111111111111111111"
 /** An upgrade as Admin.ts builds it. */
 const upgrade = (
@@ -143,6 +162,8 @@ test("every owner action the server builds passes, byte for byte", async () => {
     ]],
     [{ _tag: "withdraw_reserve", amount: 2 ** 40 }, [openUsdc(owner, owner, mine), kit(payout(2 ** 40, mine))]],
     [{ _tag: "withdraw_proceeds", amount: 9, to: "owner" }, [openUsdc(owner, owner, mine), kit(proceeds(9, mine))]],
+    [{ _tag: "fund_fee_payer", lamports: 250_000_000, to: feePayer }, [sendSol(feePayer, 250_000_000)]],
+    [{ _tag: "fund_pay_wallet", amount: 50_000_000, to: payWalletUsdc }, [sendUsdc(mine, payWalletUsdc, 50_000_000)]],
     [{ _tag: "set_operator", operator: attacker }, [
       kit(program.instruction("set_operator", ownerOnly, { operator: k(attacker) }))
     ]],
@@ -277,4 +298,30 @@ test("a transaction that isn't exactly what the admin asked for is refused befor
     /isn't one upgrade/
   )
   await refuse([upgrade()], up, /another wallet pay its fee/, feePayer)
+
+  // Funding sends exactly that much from the owner to the address the panel showed, and nothing else.
+  const mine = await ownerUsdc()
+  const fees = { _tag: "fund_fee_payer", lamports: 100, to: feePayer } as const
+  await refuse([sendSol(attacker, 100)], fees, /another account/)
+  await refuse([sendSol(feePayer, 1_000)], fees, /isn't the transfer you asked for/)
+  await refuse([sendSol(feePayer, 100, attacker)], fees, /another signer/)
+  await refuse([sendSol(feePayer, 100), sendSol(attacker, 1)], fees, /isn't one transfer/)
+  await refuse([sendUsdc(mine, feePayer, 100)], fees, /isn't the transfer you asked for/)
+  const float = { _tag: "fund_pay_wallet", amount: 100, to: feePayer } as const
+  await refuse([sendUsdc(mine, attacker, 100)], float, /another account/)
+  await refuse([sendUsdc(mine, feePayer, 101)], float, /isn't the transfer you asked for/)
+  await refuse([sendUsdc(attacker, feePayer, 100)], float, /another signer/)
+  await refuse([sendUsdc(mine, feePayer, 100, { authority: attacker })], float, /another signer/)
+  await refuse([sendUsdc(mine, feePayer, 100, { mint: attacker })], float, /another token/)
+  await refuse([sendSol(feePayer, 100)], float, /isn't the transfer you asked for/)
+  // A plain Transfer (3) leaves the mint out: only TransferChecked, which names it, passes.
+  await refuse(
+    [raw(
+      tokenProgram,
+      [[mine, AccountRole.WRITABLE], [feePayer, AccountRole.WRITABLE], [owner, AccountRole.READONLY_SIGNER]],
+      [3, 100, 0, 0, 0, 0, 0, 0, 0]
+    )],
+    float,
+    /isn't the transfer you asked for/
+  )
 })

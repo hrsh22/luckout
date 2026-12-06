@@ -3,8 +3,9 @@
 // that the owner's signature would carry. The owner's wallet pays its fee and is its only signer, so the wallet may add
 // its own checks before signing (Phantom does). Each one must be exactly the instruction the admin asked for, to the
 // program this site was built for, with nothing else but compute settings and the opening of a USDC account at the
-// owner's cost; an upgrade, exactly one upgrade of this program from the buffer the admin checked. No `@/` imports, so
-// `node --test` can load it.
+// owner's cost; an upgrade, exactly one upgrade of this program from the buffer the admin checked; funding our fee payer
+// or the Pay Wallet, exactly one transfer of that amount from the owner to the address the panel showed. No `@/`
+// imports, so `node --test` can load it.
 
 import type { OwnerAction } from "@luckout/api"
 import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS, findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token"
@@ -22,6 +23,7 @@ export const PROGRAM_ID = process.env.NEXT_PUBLIC_SOLANA_PROGRAM_ID || "4Tziwbh1
 
 export const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111"
 const LOADER = "BPFLoaderUpgradeab1e11111111111111111111111"
+const SYSTEM = "11111111111111111111111111111111"
 
 export const u64 = (n: number | bigint | string) => {
   const b = new Uint8Array(8)
@@ -57,7 +59,7 @@ export async function instructionData(action: OwnerAction): Promise<Uint8Array> 
     ? option(action.guardian === null ? undefined : key(action.guardian))
     : action._tag === "set_verifier"
     ? option(action.verifier === null ? undefined : key(action.verifier))
-    : [] // set_pay_wallet and accept_owner take none; an upgrade isn't the program's
+    : [] // set_pay_wallet and accept_owner take none; an upgrade and the fund_ transfers aren't the program's
   return anchorData(action._tag, args)
 }
 
@@ -103,6 +105,35 @@ export async function ownerTxProblem(
     if (a[2] !== action.buffer) return "it takes another buffer"
     if (a[6] !== signer) return "it's for another signer"
     if (a[3] !== signer) return "it sends the buffer's rent elsewhere"
+    return alone
+  }
+  if (action._tag === "fund_fee_payer" || action._tag === "fund_pay_wallet") {
+    const ixs = message.instructions.filter((ix) => keys[ix.programAddressIndex] !== COMPUTE_BUDGET)
+    const ix = ixs[0]
+    if (ixs.length !== 1 || !ix) return "it isn't one transfer"
+    const program = keys[ix.programAddressIndex]
+    const a = (ix.accountIndices ?? []).map((i) => keys[i])
+    if (action._tag === "fund_fee_payer") {
+      // System transfer: from, to.
+      if (program !== SYSTEM || !same(ix.data, [...u32(2), ...u64(action.lamports)])) {
+        return "it isn't the transfer you asked for"
+      }
+      if (a[0] !== signer) return "it's for another signer"
+      if (a[1] !== action.to) return "it sends the money to another account"
+      return alone
+    }
+    // TransferChecked: from, mint, to, authority; the amount, then USDC's 6 decimals.
+    const [usdc] = await findAssociatedTokenPda({
+      owner: address(signer),
+      mint: address(mint),
+      tokenProgram: TOKEN_PROGRAM_ADDRESS
+    })
+    if (program !== TOKEN_PROGRAM_ADDRESS || !same(ix.data, [12, ...u64(action.amount), 6])) {
+      return "it isn't the transfer you asked for"
+    }
+    if (a[3] !== signer || a[0] !== usdc) return "it's for another signer"
+    if (a[1] !== mint) return "it sends another token"
+    if (a[2] !== action.to) return "it sends the money to another account"
     return alone
   }
   const ours = message.instructions.filter((ix) => keys[ix.programAddressIndex] === PROGRAM_ID)

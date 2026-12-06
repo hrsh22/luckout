@@ -1,4 +1,5 @@
 import {
+  AdminInvalid,
   BitrefillUnavailable,
   CheckoutEmail,
   Draw,
@@ -510,6 +511,11 @@ export class Purchases extends Context.Service<Purchases, {
   setCheckoutEmail(accountId: string, email: string): Effect.Effect<CheckoutEmail, PurchaseInvalid>
   /** The use-by date (ISO) on the last card of this voucher delivered in the last 60 days, if any. */
   useBy(voucherId: string): Effect.Effect<string | undefined>
+  /**
+   * Admin `by` takes `amount` of the Pay Wallet's float back to the owner's USDC account, under the float's lock: never
+   * the refunds it owes or what checkouts on their way are yet to pay. Only admins get here (main.ts).
+   */
+  withdrawFloat(by: string, amount: number): Effect.Effect<{ readonly signature: string }, AdminInvalid>
 }>()("luckout/Purchases") {
   static readonly layer = Layer.effect(
     Purchases,
@@ -712,6 +718,44 @@ export class Purchases extends Context.Service<Purchases, {
         }
       })
       type Room = Effect.Success<typeof payRoom>
+
+      const withdrawFloat = (by: string, amount: number) =>
+        Effect.gen(function*() {
+          const [wallet, payer] = [solana.payWallet, solana.feePayer]
+          if (!wallet || !payer) {
+            return yield* new AdminInvalid({ message: "The Pay Wallet's or fee payer's key isn't set" })
+          }
+          const [{ config, balance, owed }, room] = yield* Effect.all([payWalletHeld, payRoom])
+          if (amount > room.float) {
+            const onTheirWay = balance - owed - BigInt(room.float)
+            return yield* new AdminInvalid({
+              message: `The Pay Wallet holds ${usd(balance)}: ${usd(owed)} is owed in refunds${
+                onTheirWay > 0n ? ` and ${usd(onTheirWay)} is for checkouts on their way` : ""
+              }, so ${room.float > 0 ? `up to ${usd(room.float)}` : "nothing"} can come back now`
+            })
+          }
+          const to = getAssociatedTokenAddressSync(config.usdc_mint, config.owner)
+          const out = yield* solana.send(
+            [
+              createAssociatedTokenAccountIdempotentInstruction(payer, to, config.owner, config.usdc_mint),
+              createTransferCheckedInstruction(config.pay_wallet, config.usdc_mint, to, wallet, BigInt(amount), 6)
+            ],
+            ["payWallet"],
+            () => Effect.void
+          )
+          yield* alerts.admin(
+            `${by} withdrew ${
+              usd(amount)
+            } of the Pay Wallet's float to the owner's USDC account ${to.toBase58()}: ${out.signature}`
+          )
+          return { signature: out.signature }
+        }).pipe(
+          floatLock.withPermits(1),
+          Effect.catchTags({
+            SolanaUnavailable: (e) => Effect.fail(new AdminInvalid({ message: e.message })),
+            ProgramRejected: (e) => Effect.fail(new AdminInvalid({ message: e.message }))
+          })
+        )
       /** Runs `f` with the room to pay, under the float's lock. An unreadable one counts as none: the checkout waits. */
       const floatGuard = <A, E>(f: (room: Room) => Effect.Effect<A, E>) =>
         floatLock.withPermits(1)(
@@ -2512,7 +2556,8 @@ export class Purchases extends Context.Service<Purchases, {
         settleClosed,
         checkoutEmail,
         setCheckoutEmail,
-        useBy
+        useBy,
+        withdrawFloat
       })
     })
   )

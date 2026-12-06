@@ -425,6 +425,7 @@ const TopUpHandlers = HttpApiBuilder.group(Api, "topup", (handlers) =>
 const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
   Effect.gen(function*() {
     const admin = yield* Admin
+    const purchases = yield* Purchases
     const lookups = yield* Lookups
     const orderLogins = yield* OrderLogins
     const signedInAdmin = Effect.gen(function*() {
@@ -476,7 +477,15 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
       ownerSend: ({ payload }) =>
         CurrentAccount.use((a) => admin.sendOwner(a.accountId, payload.transaction)).pipe(
           Effect.map((s) => new Submitted(s))
-        )
+        ),
+      withdraw: ({ payload }) =>
+        Effect.flatMap(
+          signedInAdmin,
+          (by) =>
+            payload._tag === "feePayer"
+              ? admin.withdrawFees(by, payload.lamports)
+              : purchases.withdrawFloat(by, payload.amount)
+        ).pipe(Effect.map((s) => new Submitted(s)))
     })
   }))
 
