@@ -484,10 +484,26 @@ export class TopUp extends Context.Service<TopUp, {
                 .pipe(Effect.orDie)
               yield* alerts.admin(
                 chased <= UNSEEN_ALERTS
-                  ? `1Click hasn't seen a paid Top-Up: deposit ${r.deposit_address}, tx ${r.deposit_tx} on ${
-                    chainName(r.chain)
-                  }, ${r.amount_in ?? "?"} ${r.symbol ?? ""}, for ${r.account_id}. Ask 1Click support.`
-                  : `More than ${UNSEEN_ALERTS} paid Top-Ups in the last two hours are unseen by 1Click. Either 1Click is behind (ask its support), or someone is naming transfers they never made. They're the rows of intents_swaps with 'unseen' in told.`
+                  ? {
+                    kind: "warning",
+                    title: "1Click hasn't seen a Top-Up",
+                    text: `A customer paid ${r.amount_in ?? "?"} ${r.symbol ?? ""} on ${
+                      chainName(r.chain)
+                    } for a Top-Up, and 1Click hasn't seen it.`.replace(/ {2,}/g, " "),
+                    todo: "Ask 1Click support, naming the deposit address and transaction.",
+                    details: [
+                      ["Deposit address", r.deposit_address],
+                      ["Transaction", r.deposit_tx ?? "?"],
+                      ["Account", r.account_id]
+                    ]
+                  }
+                  : {
+                    kind: "security",
+                    title: "Many Top-Ups unseen by 1Click",
+                    text:
+                      `More than ${UNSEEN_ALERTS} paid Top-Ups in the last two hours are unseen by 1Click. Either 1Click is behind, or someone is naming transfers they never made.`,
+                    todo: "Ask 1Click support. The Top-Ups are the rows of intents_swaps with 'unseen' in told."
+                  }
               )
             }
           }

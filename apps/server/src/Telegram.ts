@@ -58,6 +58,8 @@ const UNFUNDED_MESSAGES_PER_DAY = 50
 const UNFUNDED_BOT_MESSAGES_PER_DAY = 5_000
 /** Telegram takes at most 4096 characters in one message. */
 const MESSAGE_MAX = 4096
+/** Telegram shows "typing…" for 5 seconds; while the Agent works it's said again this often. */
+const TYPING_EVERY_MS = 4_000
 /** A chat quiet this long starts over, so its history doesn't sit in memory. */
 const IDLE_MS = 60 * 60_000
 
@@ -855,9 +857,13 @@ export class Telegram extends Context.Service<Telegram, {
         const funded = await balances.funded(accountId)
         const over = limits.model(accountId, ctx.from.id, funded)
         if (over === "bot") {
-          void run(alerts.admin(
-            `The Telegram Agent had ${UNFUNDED_BOT_MESSAGES_PER_DAY} messages today from accounts with no Balance; they get no answers until 00:00 UTC (funded customers still do). If that's real use, raise UNFUNDED_BOT_MESSAGES_PER_DAY.`
-          ))
+          void run(alerts.admin({
+            kind: "ai",
+            title: "The bot's free chats are used up",
+            text:
+              `The Telegram bot had ${UNFUNDED_BOT_MESSAGES_PER_DAY} messages today from accounts with no Balance, so those get no answers until 00:00 UTC. Customers with a Balance still do.`,
+            todo: "If that's real use, raise UNFUNDED_BOT_MESSAGES_PER_DAY."
+          }))
         }
         if (over) {
           return void ctx.reply(
@@ -873,6 +879,8 @@ export class Telegram extends Context.Service<Telegram, {
         let failure: unknown
         // A forwarded message, or one sent through an inline bot, was written by someone else: the model
         // reads it, but it can't set the Checkout Email (ADR-0007). Nor can a photo: only its caption is typed.
+        // Telegram shows "typing…" for 5 seconds, and the Agent can take 20 (two model calls): said again meanwhile.
+        const typing = setInterval(() => void ctx.replyWithChatAction("typing").catch(() => {}), TYPING_EVERY_MS)
         const turn = await run(
           agent(
             accountId,
@@ -885,14 +893,18 @@ export class Telegram extends Context.Service<Telegram, {
           failure = e
           console.error("agent error", e)
           return undefined
-        })
+        }).finally(() => clearInterval(typing))
         if (!turn) {
           // 402: the NEAR AI account has no credits or spending limit. Tell the customer plainly, and us.
           if ((failure as { status?: number })?.status === 402) {
             void run(
-              alerts.admin(
-                "NEAR AI returned 402 (no credits or spending limit): the bot can't chat until credits are added at cloud.near.ai"
-              )
+              alerts.admin({
+                kind: "urgent",
+                title: "NEAR AI is out of credits",
+                text:
+                  "NEAR AI refused the bot's request (no credits, or the spending limit is reached), so the Telegram bot can't chat.",
+                todo: "Add credits at cloud.near.ai."
+              })
             )
             return void ctx.reply(offline)
           }
@@ -994,9 +1006,13 @@ export class Telegram extends Context.Service<Telegram, {
           void bot.start({ drop_pending_updates: true }).catch((e) => {
             console.error("telegram polling stopped:", describe(e))
             void run(
-              alerts.admin(
-                `Telegram polling stopped (${describe(e)}): the bot answers no one until the server restarts`
-              )
+              alerts.admin({
+                kind: "urgent",
+                title: "The Telegram bot stopped",
+                text: "It stopped listening for messages, so it answers no one until the server restarts.",
+                todo: "Restart the server (deploy/RUNBOOK.md).",
+                details: [["Error", describe(e)]]
+              })
             )
           })
         ),

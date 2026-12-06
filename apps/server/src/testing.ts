@@ -14,7 +14,7 @@ import { SqlClient } from "effect/sql"
 import { FailedTransactionMetadata, LiteSVM, type TransactionMetadata } from "litesvm"
 import { createHash, randomBytes } from "node:crypto"
 import { readFileSync } from "node:fs"
-import { Alerts } from "./Alerts.ts"
+import { Alerts, plain } from "./Alerts.ts"
 import { Bitrefill } from "./Bitrefill.ts"
 import { type Client, GuestClient, PriceClient } from "./GuestClient.ts"
 import { Lookups } from "./Lookups.ts"
@@ -109,7 +109,7 @@ export const orderLoginsWith = (guest = fakeGuestClient(), said: Array<string> =
 export const alertsInto = (said: Array<string> = []) =>
   Layer.succeed(
     Alerts,
-    Alerts.of({ admin: (t) => Effect.sync(() => void said.push(t)), customer: () => Effect.succeed(true) })
+    Alerts.of({ admin: (t) => Effect.sync(() => void said.push(plain(t))), customer: () => Effect.succeed(true) })
   )
 
 /**

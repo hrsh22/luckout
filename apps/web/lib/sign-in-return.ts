@@ -33,3 +33,40 @@ export const takeReturn = () => {
   } catch {}
   return safeReturn(path)
 }
+
+const LINKING = "luckout.linking"
+/** How long after leaving to add a way (Google, Telegram) its return still counts as that. */
+const LINKING_FOR = 10 * 60_000
+
+/** A noted way-being-added, if it's recent enough to be the one coming back now. */
+export const recentLinking = (raw: string | null, now: number): string | undefined => {
+  try {
+    const v = JSON.parse(raw ?? "null") as { kind?: unknown; at?: unknown } | null
+    return v && typeof v.kind === "string" && typeof v.at === "number" && now - v.at >= 0 && now - v.at < LINKING_FOR
+      ? v.kind
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Called as adding a way leaves the page (`kind` is the linked account's type, like "google_oauth"). Privy finishes
+ * the link on /sign-in, where nothing that started it is left to hear: components/sign-in-ways.tsx (LinkLanded)
+ * reads this there and tells the server and the customer.
+ */
+export const rememberLinking = (kind: string) => {
+  try {
+    sessionStorage.setItem(LINKING, JSON.stringify({ kind, at: Date.now() }))
+  } catch {}
+}
+
+/** The way being added, if one was noted recently; read once. */
+export const takeLinking = () => {
+  let raw: string | null = null
+  try {
+    raw = sessionStorage.getItem(LINKING)
+    sessionStorage.removeItem(LINKING)
+  } catch {}
+  return recentLinking(raw, Date.now())
+}
