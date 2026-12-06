@@ -526,10 +526,11 @@ export class Purchases extends Context.Service<Purchases, {
   /** The use-by date (ISO) on the last card of this voucher delivered in the last 60 days, if any. */
   useBy(voucherId: string): Effect.Effect<string | undefined>
   /**
-   * Admin `by` takes `amount` of the Pay Wallet's float back to the owner's USDC account, under the float's lock: never
-   * the refunds it owes or what checkouts on their way are yet to pay. Only admins get here (main.ts).
+   * Admin `by` takes `amount` of the Pay Wallet's float back to the owner's USDC account, or to wallet `to`'s once the
+   * owner signed for it (Admin.withdrawApproved), under the float's lock: never the refunds it owes or what checkouts on
+   * their way are yet to pay. Only admins get here (main.ts).
    */
-  withdrawFloat(by: string, amount: number): Effect.Effect<{ readonly signature: string }, AdminInvalid>
+  withdrawFloat(by: string, amount: number, to?: string): Effect.Effect<{ readonly signature: string }, AdminInvalid>
 }>()("luckout/Purchases") {
   static readonly layer = Layer.effect(
     Purchases,
@@ -733,7 +734,7 @@ export class Purchases extends Context.Service<Purchases, {
       })
       type Room = Effect.Success<typeof payRoom>
 
-      const withdrawFloat = (by: string, amount: number) =>
+      const withdrawFloat = (by: string, amount: number, toWallet?: string) =>
         Effect.gen(function*() {
           const [wallet, payer] = [solana.payWallet, solana.feePayer]
           if (!wallet || !payer) {
@@ -748,10 +749,17 @@ export class Purchases extends Context.Service<Purchases, {
               }, so ${room.float > 0 ? `up to ${usd(room.float)}` : "nothing"} can come back now`
             })
           }
-          const to = getAssociatedTokenAddressSync(config.usdc_mint, config.owner)
+          const holder = toWallet === undefined
+            ? config.owner
+            : yield* Effect.try({
+              try: () => new PublicKey(toWallet),
+              catch: () => new AdminInvalid({ message: `${toWallet} isn't a Solana address` })
+            })
+          // Off the curve too: a multisig's vault is a program address.
+          const to = getAssociatedTokenAddressSync(config.usdc_mint, holder, true)
           const out = yield* solana.send(
             [
-              createAssociatedTokenAccountIdempotentInstruction(payer, to, config.owner, config.usdc_mint),
+              createAssociatedTokenAccountIdempotentInstruction(payer, to, holder, config.usdc_mint),
               createTransferCheckedInstruction(config.pay_wallet, config.usdc_mint, to, wallet, BigInt(amount), 6)
             ],
             ["payWallet"],
@@ -761,8 +769,14 @@ export class Purchases extends Context.Service<Purchases, {
             kind: "change",
             title: "Money out of the Pay Wallet",
             by,
-            text: `withdrew ${usd(amount)} of the Pay Wallet's float to the owner.`,
-            details: [["To", to.toBase58()], ["Transaction", out.signature]],
+            text: `withdrew ${usd(amount)} of the Pay Wallet's float to ${
+              toWallet === undefined ? "the owner" : "another wallet, which the owner signed for"
+            }.`,
+            details: [
+              ...(toWallet === undefined ? [] : [["Wallet", holder.toBase58()] as const]),
+              ["To", to.toBase58()],
+              ["Transaction", out.signature]
+            ],
             links: [{ label: "Transaction", tx: out.signature }]
           })
           return { signature: out.signature }

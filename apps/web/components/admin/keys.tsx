@@ -7,11 +7,12 @@ import { AddressBox } from "@/components/top-up"
 import { shortAccount } from "@/components/avatar"
 import { Button } from "@/components/ui/button"
 import { Sheet } from "@/components/ui/sheet"
-import { errorMessage, mutate } from "@/lib/api"
+import { api, cancelled, errorMessage, mutate } from "@/lib/api"
 import { explorer } from "@/lib/chain"
 import { dollars, solField, toLamports, toMicro, usd } from "@/lib/format"
 import { useSession } from "@/lib/session"
 import type { AdminOverview } from "@luckout/api"
+import { isAddress } from "@solana/kit"
 import { ArrowRight, Fuel, Plus } from "lucide-react"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
@@ -163,6 +164,8 @@ const FUND_PICKS = {
 /**
  * Funding or withdrawing one key. Fund signs in the owner's wallet, or shows the key's address to send to from any other
  * wallet (the Pay Wallet's own address: wallets send USDC to its USDC account, which set_pay_wallet makes that wallet's).
+ * Withdraw goes to the owner with no wallet, or to another wallet once the owner's wallet signs for exactly that
+ * withdrawal (Admin.withdrawRequest, then withdrawApproved).
  */
 export function KeySheet({ k, move, owner, ownerAddress, onClose }: {
   k: Key
@@ -173,23 +176,39 @@ export function KeySheet({ k, move, owner, ownerAddress, onClose }: {
 }) {
   const { token } = useSession()
   const [amount, setAmount] = useState("")
+  // Fund from, or withdraw to, a wallet other than the owner's.
   const [elsewhere, setElsewhere] = useState(false)
+  const [dest, setDest] = useState("")
   useEffect(() => {
     if (move) setAmount("")
     setElsewhere(false)
+    setDest("")
   }, [move])
   const fee = k.role === "feePayer"
   const units = (fee ? toLamports : toMicro)(amount)
   const show = amountText(k)
   const available = Number(k.withdrawable)
   const funding = move !== "withdraw"
-  const ok = units > 0 && (funding || units <= available)
+  const destination = dest.trim()
+  const destProblem = !elsewhere || funding
+    ? undefined
+    : destination === ""
+    ? "Paste the wallet's address"
+    : !isAddress(destination)
+    ? "That isn't a Solana address"
+    : destination === k.address
+    ? `That's ${COPY[k.role].name} itself`
+    : undefined
+  const ok = units > 0 && (funding || units <= available) && !destProblem
+  // Withdrawing elsewhere and funding from the owner both need the owner's wallet here.
+  const needsOwner = (funding || elsewhere) && !owner.wallet
   const name = COPY[k.role].name
   // The Pay Wallet's USDC goes to its USDC account, the one the program keeps; the owner's comes from theirs.
   const ours = (fee ? k.address : k.usdcAccount) ?? k.address
+  const ownerParty = { label: fee ? "Owner's wallet" : "Owner's USDC", address: ownerAddress }
   const [from, to] = funding
-    ? [{ label: fee ? "Owner's wallet" : "Owner's USDC", address: ownerAddress }, { label: name, address: ours }]
-    : [{ label: name, address: ours }, { label: fee ? "Owner's wallet" : "Owner's USDC", address: ownerAddress }]
+    ? [ownerParty, { label: name, address: ours }]
+    : [{ label: name, address: ours }, elsewhere ? { label: "Another wallet", address: destination } : ownerParty]
 
   const fund = () =>
     owner.sign(
@@ -199,6 +218,41 @@ export function KeySheet({ k, move, owner, ownerAddress, onClose }: {
       `Sending ${show(units)} to ${name}`,
       `${show(units)} sent to ${name}`
     )
+
+  /** To another wallet: the server words the withdrawal, the owner's wallet signs that text, and the server sends it. */
+  const withdrawElsewhere = async () => {
+    const id = toast.loading(`Withdrawing ${show(units)} from ${name}`, {
+      description: `Sign it in ${owner.wallet?.standardWallet.name ?? "the owner's wallet"}.`
+    })
+    try {
+      const request = await api(
+        (c) =>
+          c.admin.withdrawRequest({
+            payload: fee
+              ? { _tag: "feePayer", lamports: units, to: destination }
+              : { _tag: "payWallet", amount: units, to: destination }
+          }),
+        token
+      )
+      const signature = await owner.signText(request.message)
+      const sent = await mutate(
+        { admin: [] },
+        (c) => c.admin.withdrawApproved({ payload: { id: request.id, signature } }),
+        token,
+        "90 seconds"
+      )
+      toast.success(`${show(units)} sent to ${shortAccount(destination)}`, {
+        id,
+        description: undefined,
+        action: { label: "View", onClick: () => window.open(explorer(sent.signature), "_blank", "noopener") }
+      })
+      return true
+    } catch (e) {
+      if (cancelled(e)) toast("Cancelled in your wallet. Nothing was sent.", { id, description: undefined })
+      else toast.error(errorMessage(e), { id, description: undefined })
+      return false
+    }
+  }
 
   const withdraw = async () => {
     const id = toast.loading(`Withdrawing ${show(units)} from ${name}`)
@@ -234,27 +288,31 @@ export function KeySheet({ k, move, owner, ownerAddress, onClose }: {
           : fee
           ? "SOL from the owner's wallet."
           : "USDC from the owner's USDC account."
-        : `${show(available)} available. It only goes to the owner.`}
+        : elsewhere
+        ? `${show(available)} available. The owner's wallet signs for it first.`
+        : `${show(available)} available. No wallet needed.`}
     >
       <div className="flex flex-col gap-5">
-        {funding && (
-          <div role="radiogroup" aria-label="Send from" className="grid grid-cols-2 gap-1 rounded-full bg-soft p-1">
-            {[false, true].map((other) => (
-              <button
-                key={String(other)}
-                type="button"
-                role="radio"
-                aria-checked={elsewhere === other}
-                onClick={() => setElsewhere(other)}
-                className={`h-10 rounded-full text-sm font-semibold transition-colors ${
-                  elsewhere === other ? "bg-white text-ink shadow-card" : "text-muted hover:text-ink"
-                }`}
-              >
-                {other ? "Another wallet" : "Owner's wallet"}
-              </button>
-            ))}
-          </div>
-        )}
+        <div
+          role="radiogroup"
+          aria-label={funding ? "Send from" : "Send to"}
+          className="grid grid-cols-2 gap-1 rounded-full bg-soft p-1"
+        >
+          {[false, true].map((other) => (
+            <button
+              key={String(other)}
+              type="button"
+              role="radio"
+              aria-checked={elsewhere === other}
+              onClick={() => setElsewhere(other)}
+              className={`h-10 rounded-full text-sm font-semibold transition-colors ${
+                elsewhere === other ? "bg-white text-ink shadow-card" : "text-muted hover:text-ink"
+              }`}
+            >
+              {other ? "Another wallet" : funding ? "Owner's wallet" : "To the owner"}
+            </button>
+          ))}
+        </div>
         {funding && elsewhere
           ? (
             <>
@@ -274,25 +332,39 @@ export function KeySheet({ k, move, owner, ownerAddress, onClose }: {
               available={available}
               from={from}
               to={to}
-              ok={ok || (funding && !owner.wallet)}
-              label={funding && !owner.wallet
+              ok={ok || needsOwner}
+              label={needsOwner
                 ? "Connect the owner's wallet"
                 : !funding && units > available
                 ? `Only ${show(available)} available`
-                : `${funding ? "Fund" : "Withdraw"} ${units > 0 ? show(units) : ""}`}
+                : destProblem ?? `${funding ? "Fund" : "Withdraw"} ${units > 0 ? show(units) : ""}`}
               onGo={async () => {
-                if (funding && !owner.wallet) return owner.connect()
-                if (await (funding ? fund() : withdraw())) onClose()
+                if (needsOwner) return owner.connect()
+                if (await (funding ? fund() : elsewhere ? withdrawElsewhere() : withdraw())) onClose()
               }}
-            />
+            >
+              {!funding && elsewhere && (
+                <label className="flex flex-col gap-1.5">
+                  <span className="text-sm font-semibold">Wallet address</span>
+                  <input
+                    className="field font-mono text-sm!"
+                    value={dest}
+                    onChange={(e) => setDest(e.target.value)}
+                    placeholder={`A Solana wallet for ${fee ? "SOL" : "USDC"}`}
+                    autoCapitalize="none"
+                    spellCheck={false}
+                  />
+                </label>
+              )}
+            </KeyMove>
           )}
       </div>
     </Sheet>
   )
 }
 
-/** The amount, where it goes, and the button. */
-function KeyMove({ k, amount, setAmount, funding, available, from, to, ok, label, onGo }: {
+/** The amount, where it goes (`children`: what's asked about it), and the button. */
+function KeyMove({ k, amount, setAmount, funding, available, from, to, ok, label, onGo, children }: {
   k: Key
   amount: string
   setAmount: (v: string) => void
@@ -303,6 +375,7 @@ function KeyMove({ k, amount, setAmount, funding, available, from, to, ok, label
   ok: boolean
   label: string
   onGo: () => Promise<unknown>
+  children?: React.ReactNode
 }) {
   const fee = k.role === "feePayer"
   const show = amountText(k)
@@ -320,6 +393,7 @@ function KeyMove({ k, amount, setAmount, funding, available, from, to, ok, label
             { label: `All ${show(available)}`, micro: available }
           ]}
       />
+      {children}
       <div className="flex items-center gap-3 rounded-[1.25rem] bg-soft p-4 text-sm">
         <Party {...from} />
         <ArrowRight size={16} className="shrink-0 text-muted" aria-hidden="true" />
@@ -336,7 +410,7 @@ function Party({ label, address }: { label: string; address: string }) {
   return (
     <p className="min-w-0 flex-1">
       <span className="block font-semibold text-ink first-letter:uppercase">{label}</span>
-      <span className="text-muted" title={address}>{shortAccount(address)}</span>
+      <span className="text-muted" title={address}>{address ? shortAccount(address) : "…"}</span>
     </p>
   )
 }

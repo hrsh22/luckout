@@ -392,6 +392,23 @@ test("an admin takes the float back to the owner's USDC account, never the refun
   )
 })
 
+test("the float goes to another wallet's USDC account, opened at our cost, once the owner has signed for it", async () => {
+  const w = world({ real: true, guest: true, price: 12 * USDC, float: 5 * USDC })
+  const elsewhere = PublicKey.unique()
+  await w.run(Effect.gen(function*() {
+    const purchases = yield* Purchases
+    yield* purchases.withdrawFloat("boss", 2 * USDC, elsewhere.toBase58())
+  }))
+  assert.equal(w.usdcOf(elsewhere), 2_000_000n)
+  assert.equal(w.usdcOf(w.sw.owner.publicKey), 0n, "not the owner's")
+  assert.match(
+    w.alerts.join("\n"),
+    new RegExp(
+      `boss withdrew \\$2\\.00 of the Pay Wallet's float to another wallet, which the owner signed for\\. \\(Wallet: ${elsewhere.toBase58()}; To: \\w+; Transaction: \\w+\\)`
+    )
+  )
+})
+
 test("a refund paid outside the server is found on its Checkout account and recorded, with its transaction", async () => {
   const w = world({ real: true, guest: true, price: 12 * USDC, float: 5 * USDC, deliveries: [["Failed"]] })
   const r = await w.run(Effect.gen(function*() {
