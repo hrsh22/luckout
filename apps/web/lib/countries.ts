@@ -21,7 +21,22 @@ export const flag = (code: string) =>
     ? "🌍"
     : String.fromCodePoint(...[...code].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65))
 
+/** Names people search by that aren't the one we show. */
+const ALSO: Record<string, ReadonlyArray<string>> = {
+  AE: ["UAE", "Emirates", "Dubai"],
+  CI: ["Ivory Coast"],
+  CV: ["Cape Verde"],
+  CZ: ["Czech Republic"],
+  GB: ["UK", "Great Britain", "Britain", "England"],
+  MM: ["Burma"],
+  MK: ["Macedonia"],
+  NL: ["Holland"],
+  SZ: ["Swaziland"],
+  TR: ["Turkey"],
+  US: ["USA", "America"]
+}
+
 /** Every country, by name, for the shop's picker. */
 export const COUNTRIES = CODES.split(" ")
-  .map((code) => ({ code, name: countryName(code) }))
+  .map((code) => ({ code, name: countryName(code), also: ALSO[code] }))
   .sort((a, b) => a.name.localeCompare(b.name))

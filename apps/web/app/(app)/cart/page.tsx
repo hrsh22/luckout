@@ -5,17 +5,25 @@ import { GiftCard } from "@/components/gift-card"
 import { Money } from "@/components/money"
 import { Quantity } from "@/components/quantity"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { Select } from "@/components/ui/select"
 import { BuyButton, CopiesNote, JumpToBuy } from "@/components/voucher-page"
 import { errorMessage, failure, invalidate } from "@/lib/api"
 import { cartCount, cartRoom, cartUnits, removeKeys, removeLine, setMode, setQuantity, useCart } from "@/lib/cart"
 import { useCartQuote, useCheckout } from "@/lib/checkout"
 import { pricedLines, totals } from "@/lib/checkout-terms"
 import { cartCents, usdCents, usdUp } from "@/lib/format"
-import { MODES, modeSlug } from "@/lib/modes"
+import { MODES, modeFromSlug, modeSlug } from "@/lib/modes"
 import { modePalette } from "@/lib/palette"
 import { ArrowLeft, ShieldCheck, Trash2 } from "lucide-react"
 import Link from "next/link"
 import { useRef } from "react"
+
+/** Each mode in the cart's picker, with a dot in its colour. */
+const MODE_CHOICES = MODES.map((m) => ({
+  value: m.name.toLowerCase(),
+  label: m.name,
+  icon: <span className="size-2.5 shrink-0 rounded-full" style={{ background: modePalette(m.mode).solid }} />
+}))
 
 /**
  * Checkout for the Cart (ADR-0013): every card in one go, one confirmation, one payment. Each card is still its own
@@ -100,30 +108,21 @@ export default function Cart() {
                         disabled={checkout.result.waiting}
                       />
                       {/* The mode, changeable here: no need to go back to the card for it. */}
-                      <label className="relative">
-                        <span className="sr-only">Mode for {line.name} {line.value}</span>
-                        <select
-                          value={modeSlug(line.mode)}
-                          disabled={checkout.result.waiting}
-                          onChange={(e) => {
-                            const m = MODES.find((x) => x.name.toLowerCase() === e.target.value)
-                            if (m) {
-                              setMode(line.id, m.mode)
-                            }
-                          }}
-                          // In the mode's own colour, as everywhere else.
-                          style={{ background: modePalette(line.mode).soft, color: modePalette(line.mode).ink }}
-                          className="h-12 cursor-pointer appearance-none rounded-full pr-9 pl-4 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
-                        >
-                          {MODES.map((m) => <option key={m.name} value={m.name.toLowerCase()}>{m.name}</option>)}
-                        </select>
-                        <span
-                          className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-xs text-muted"
-                          aria-hidden="true"
-                        >
-                          ▾
-                        </span>
-                      </label>
+                      <Select
+                        label={`Mode for ${line.name} ${line.value}`}
+                        value={modeSlug(line.mode)}
+                        choices={MODE_CHOICES}
+                        disabled={checkout.result.waiting}
+                        onChange={(slug) => {
+                          const mode = modeFromSlug(slug)
+                          if (mode) {
+                            setMode(line.id, mode)
+                          }
+                        }}
+                        // In the mode's own colour, as everywhere else.
+                        style={{ background: modePalette(line.mode).soft, color: modePalette(line.mode).ink }}
+                        className="h-12 rounded-full pr-3.5 pl-4 text-sm font-semibold"
+                      />
                       <button
                         type="button"
                         onClick={() => removeLine(line.id)}
