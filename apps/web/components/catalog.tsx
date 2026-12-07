@@ -3,6 +3,7 @@
 import { GiftCard } from "@/components/gift-card"
 import { errorMessage, failure } from "@/lib/api"
 import { COUNTRIES, countryName, flag } from "@/lib/countries"
+import { SearchSelect } from "@/components/ui/select"
 import { faceValueRange } from "@/lib/format"
 import { testnet } from "@/lib/site"
 import {
@@ -21,6 +22,17 @@ import { motion } from "motion/react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { type ReactNode, useEffect, useRef, useState } from "react"
+
+/** The shop's country picker: every country, found by name, code or another name ("UK"). */
+const COUNTRY_CHOICES = [
+  { value: "", label: "All countries", icon: <span aria-hidden="true">🌐</span> },
+  ...COUNTRIES.map((c) => ({
+    value: c.code,
+    label: c.name,
+    also: c.also,
+    icon: <span aria-hidden="true">{flag(c.code)}</span>
+  }))
+]
 
 const CATEGORY_NAMES: Record<Category, string> = {
   shopping: "Shopping",
@@ -173,26 +185,15 @@ export function Catalog() {
               </button>
             )}
           </form>
-          <label className="relative sm:w-64">
-            <span className="sr-only">Country the card is for</span>
-            <select
-              className="field !h-12 w-full cursor-pointer appearance-none !rounded-full !pr-10 !pl-5 !text-base shadow-card sm:!h-16"
-              value={filters.country}
-              onChange={(e) => ((picked.current = true), update({ country: e.target.value }))}
-            >
-              <option value="">🌐 All countries</option>
-              {/* Node and browsers name a few places differently ("Falkland Islands (Islas Malvinas)"); either is fine. */}
-              {COUNTRIES.map((c) => (
-                <option key={c.code} value={c.code} suppressHydrationWarning>{flag(c.code)} {c.name}</option>
-              ))}
-            </select>
-            <span
-              className="pointer-events-none absolute top-1/2 right-5 -translate-y-1/2 text-muted"
-              aria-hidden="true"
-            >
-              ▾
-            </span>
-          </label>
+          <SearchSelect
+            label="Country the card is for"
+            placeholder="Search countries"
+            empty="No country by that name"
+            value={filters.country}
+            choices={COUNTRY_CHOICES}
+            onChange={(country) => ((picked.current = true), update({ country }))}
+            className="field h-12 w-full !rounded-full !pr-5 !pl-5 !text-base shadow-card sm:h-16 sm:w-64"
+          />
         </div>
         <div
           className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"

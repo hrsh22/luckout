@@ -183,7 +183,7 @@ export default function Home() {
         <div className="mt-8 flex flex-col gap-3">
           {FAQ.map((f) => (
             <details key={f.q} className="group card px-6">
-              <summary className="flex list-none items-center justify-between gap-4 py-5 text-lg font-semibold">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-5 text-lg font-semibold [&::-webkit-details-marker]:hidden">
                 {f.q}
                 <span
                   className="grid size-8 shrink-0 place-items-center rounded-full bg-soft text-xl leading-none transition-transform group-open:rotate-45"
