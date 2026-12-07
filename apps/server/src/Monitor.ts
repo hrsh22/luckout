@@ -1,5 +1,5 @@
 import { REFUND_DUE_DAYS } from "@luckout/api"
-import { Effect, Layer, Option, Schedule, Schema } from "effect"
+import { Effect, Layer, Option, Schedule, Schema, Semaphore } from "effect"
 import { SqlClient } from "effect/sql"
 import { PublicKey } from "@solana/web3.js"
 import { type Alert, Alerts, purchasePage } from "./Alerts.ts"
@@ -46,6 +46,101 @@ const solText = (lamports: bigint) => `${Number(lamports) / 1e9} SOL`
  */
 const LOW_REPEAT_MS = 24 * 60 * 60_000
 const LowSaid = Schema.Record(Schema.String, Schema.Number)
+
+// Said and cleared one at a time: the minute's check and one an admin's money move starts may run together.
+const lowLock = Semaphore.makeUnsafe(1)
+
+/** Says `alert` on the drop under the line, then once a day while it lasts (LOW_REPEAT_MS); `back` once it's over. */
+const low = (key: string, under: boolean, alert: Alert, back?: Alert) =>
+  lowLock.withPermits(1)(Effect.gen(function*() {
+    const alerts = yield* Alerts
+    const said = yield* readSetting("low_balances", LowSaid, {})
+    const at = said[key]
+    const now = Date.now()
+    if (under && (at === undefined || now - at > LOW_REPEAT_MS)) {
+      yield* alerts.admin(alert)
+      yield* writeSetting("low_balances", LowSaid, { ...said, [key]: now }, "server")
+    } else if (!under && at !== undefined) {
+      const { [key]: _, ...rest } = said
+      yield* writeSetting("low_balances", LowSaid, rest, "server")
+      if (back) yield* alerts.admin(back)
+    }
+  }))
+
+/**
+ * The fee payer's SOL, the Pay Wallet's float and today's repay cap, against their lines. The Monitor runs it every
+ * minute (BALANCES_EVERY), and the server again as soon as an admin's Fund or withdrawal lands, so a top-up is
+ * confirmed in seconds.
+ */
+export const checkBalances = Effect.gen(function*() {
+  const solana = yield* Solana
+  const lines = yield* alertLines
+  if (solana.feePayer) {
+    const has = yield* solana.balance(solana.feePayer)
+    const address = solana.feePayer.toBase58()
+    yield* low(
+      "feePayer",
+      has < lines.feePayer,
+      {
+        kind: "warning",
+        title: "The fee payer is running low",
+        text: `It has ${solText(has)} left, under your ${
+          solText(lines.feePayer)
+        } line. When it runs out, deposits, purchases and Draws stop.`,
+        todo: "Send it some SOL (Fund it in Admin).",
+        details: [["Fee payer", address]],
+        links: [{ label: "Fund it", page: "/admin" }, { label: "Solscan", account: address }]
+      },
+      {
+        kind: "resolved",
+        title: "The fee payer is topped up",
+        text: `It has ${solText(has)}, over your ${solText(lines.feePayer)} line again.`
+      }
+    )
+  }
+  const config = yield* solana.config
+  const float = yield* solana.account(config.pay_wallet)
+  const usdc = float ? float.data.readBigUInt64LE(64) : 0n
+  yield* low(
+    "float",
+    usdc < lines.float,
+    {
+      kind: "warning",
+      title: "The Pay Wallet is running low",
+      text: `Its float is down to ${usd(usdc)}, under your ${
+        usd(lines.float)
+      } line. Checkouts then pay Bitrefill partly from their own money until today's repay cap fills, and after that they wait.`,
+      todo: "Top up the Pay Wallet (Fund it in Admin).",
+      details: [["Pay Wallet", config.pay_wallet.toBase58()]],
+      links: [{ label: "Fund it", page: "/admin" }, { label: "Solscan", account: config.pay_wallet.toBase58() }]
+    },
+    {
+      kind: "resolved",
+      title: "The Pay Wallet is topped up",
+      text: `Its float is ${usd(usdc)}, over your ${usd(lines.float)} line again.`
+    }
+  )
+  // `settle` repays the float, and advances top it up, only up to the owner's daily cap: past it, the float runs down
+  // while Proceeds grow, and checkouts the float can't cover wait.
+  const today = BigInt(Math.floor(Date.now() / 86_400_000))
+  const repaid = config.repay_day === today ? config.repaid_today : 0n
+  yield* low(
+    "repayCap",
+    config.repay_daily_cap > 0n && repaid * 5n >= config.repay_daily_cap * 4n,
+    {
+      kind: "warning",
+      title: "Today's repay cap is nearly used",
+      text: `Repayments and advances to the Pay Wallet reached ${usd(repaid)} of the ${
+        usd(config.repay_daily_cap)
+      } daily cap. Past it, checkouts the float can't cover wait.`,
+      todo: "If today is busy, raise the repay cap in Admin.",
+      links: [{ label: "Admin", page: "/admin" }]
+    }
+  )
+})
+
+/** How often the balances are read: three small RPC reads. */
+export const BALANCES_EVERY = "1 minute"
 
 /** Told again this often while a refund overdue (REFUND_DUE_DAYS) still hasn't come. */
 const REFUND_REMIND_DAYS = 7
@@ -306,7 +401,7 @@ export const refundReminders = Effect.gen(function*() {
   }
 })
 
-/** Every 10 minutes, the things that quietly stop purchases if nobody notices. */
+/** Every 10 minutes (the balances every minute), the things that quietly stop purchases if nobody notices. */
 export const Monitor = Layer.effectDiscard(
   Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
@@ -356,88 +451,6 @@ export const Monitor = Layer.effectDiscard(
           links: [{ label: "Fund it", page: "/admin" }]
         })
       }
-    })
-
-    /** Says `alert` on the drop under the line, then once a day while it lasts (LOW_REPEAT_MS); `back` once it's over. */
-    const low = (key: string, under: boolean, alert: Alert, back?: Alert) =>
-      Effect.gen(function*() {
-        const said = yield* readSetting("low_balances", LowSaid, {})
-        const at = said[key]
-        const now = Date.now()
-        if (under && (at === undefined || now - at > LOW_REPEAT_MS)) {
-          yield* alerts.admin(alert)
-          yield* writeSetting("low_balances", LowSaid, { ...said, [key]: now }, "server")
-        } else if (!under && at !== undefined) {
-          const { [key]: _, ...rest } = said
-          yield* writeSetting("low_balances", LowSaid, rest, "server")
-          if (back) yield* alerts.admin(back)
-        }
-      }).pipe(Effect.provideService(SqlClient.SqlClient, sql))
-
-    const gas = Effect.gen(function*() {
-      const lines = yield* alertLines.pipe(Effect.provideService(SqlClient.SqlClient, sql))
-      if (solana.feePayer) {
-        const has = yield* solana.balance(solana.feePayer)
-        const address = solana.feePayer.toBase58()
-        yield* low(
-          "feePayer",
-          has < lines.feePayer,
-          {
-            kind: "warning",
-            title: "The fee payer is running low",
-            text: `It has ${solText(has)} left, under your ${
-              solText(lines.feePayer)
-            } line. When it runs out, deposits, purchases and Draws stop.`,
-            todo: "Send it some SOL (Fund it in Admin).",
-            details: [["Fee payer", address]],
-            links: [{ label: "Fund it", page: "/admin" }, { label: "Solscan", account: address }]
-          },
-          {
-            kind: "resolved",
-            title: "The fee payer is topped up",
-            text: `It has ${solText(has)}, over your ${solText(lines.feePayer)} line again.`
-          }
-        )
-      }
-      const config = yield* solana.config
-      const float = yield* solana.account(config.pay_wallet)
-      const usdc = float ? float.data.readBigUInt64LE(64) : 0n
-      yield* low(
-        "float",
-        usdc < lines.float,
-        {
-          kind: "warning",
-          title: "The Pay Wallet is running low",
-          text: `Its float is down to ${usd(usdc)}, under your ${
-            usd(lines.float)
-          } line. Checkouts then pay Bitrefill partly from their own money until today's repay cap fills, and after that they wait.`,
-          todo: "Top up the Pay Wallet (Fund it in Admin).",
-          details: [["Pay Wallet", config.pay_wallet.toBase58()]],
-          links: [{ label: "Fund it", page: "/admin" }, { label: "Solscan", account: config.pay_wallet.toBase58() }]
-        },
-        {
-          kind: "resolved",
-          title: "The Pay Wallet is topped up",
-          text: `Its float is ${usd(usdc)}, over your ${usd(lines.float)} line again.`
-        }
-      )
-      // `settle` repays the float, and advances top it up, only up to the owner's daily cap: past it, the float runs down
-      // while Proceeds grow, and checkouts the float can't cover wait.
-      const today = BigInt(Math.floor(Date.now() / 86_400_000))
-      const repaid = config.repay_day === today ? config.repaid_today : 0n
-      yield* low(
-        "repayCap",
-        config.repay_daily_cap > 0n && repaid * 5n >= config.repay_daily_cap * 4n,
-        {
-          kind: "warning",
-          title: "Today's repay cap is nearly used",
-          text: `Repayments and advances to the Pay Wallet reached ${usd(repaid)} of the ${
-            usd(config.repay_daily_cap)
-          } daily cap. Past it, checkouts the float can't cover wait.`,
-          todo: "If today is busy, raise the repay cap in Admin.",
-          links: [{ label: "Admin", page: "/admin" }]
-        }
-      )
     })
 
     const cosigns = Effect.gen(function*() {
@@ -568,7 +581,6 @@ export const Monitor = Layer.effectDiscard(
     const check = Effect.all([
       section("purchases", purchases),
       section("settles", settles),
-      section("gas", gas),
       section("cosigns", cosigns),
       section("solvency", solvency),
       section("draws", draws),
@@ -579,5 +591,7 @@ export const Monitor = Layer.effectDiscard(
       section("refund reminder", refundReminders)
     ], { discard: true })
     yield* check.pipe(Effect.repeat(Schedule.spaced("10 minutes")), Effect.forkScoped)
+    // Balances on their own, more often: a top-up or a drop is news within a minute, not ten.
+    yield* section("balances", checkBalances).pipe(Effect.repeat(Schedule.spaced(BALANCES_EVERY)), Effect.forkScoped)
   })
 )
