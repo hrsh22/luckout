@@ -3,9 +3,21 @@ import { ModeOdds } from "@/components/odds-grid"
 import { buttonVariants } from "@/components/ui/button"
 import { cluster } from "@/lib/chain"
 import { BITREFILL_NOTE } from "@/lib/docs"
-import { EXAMPLE_DRAW_HREF } from "@/lib/site"
+import { EXAMPLE_DRAW_HREF, siteUrl } from "@/lib/site"
 import { Lock, Repeat2, ShieldCheck, SlidersHorizontal } from "lucide-react"
+import type { Metadata } from "next"
 import Link from "next/link"
+
+export const metadata: Metadata = { alternates: { canonical: "/" } }
+
+// Google names results after this, on the home page only. Without it a search shows "luckout.wtf" above each result.
+const WEBSITE = {
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  name: "Luckout",
+  alternateName: "luckout.wtf",
+  url: `${siteUrl}/`
+}
 
 const STEPS = [
   { title: "Add USDC", body: "From any wallet or exchange. Withdraw anytime.", bg: "#E2F4FF" },
@@ -50,6 +62,8 @@ const FAQ = [
 export default function Home() {
   return (
     <main id="main" className="relative">
+      {/* Data, not a script: the browser never runs it, so it needs no nonce. */}
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(WEBSITE) }} />
       <div className="blob top-10 right-[8%] size-[420px] bg-[#FFE1A6] opacity-70" aria-hidden="true" />
       <div className="blob top-80 -right-32 size-[420px] bg-[#CDBEFF] opacity-80" aria-hidden="true" />
       <div className="blob top-[520px] -left-32 size-[420px] bg-[#C9E8FF] opacity-80" aria-hidden="true" />
