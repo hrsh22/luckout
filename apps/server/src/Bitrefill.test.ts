@@ -213,16 +213,18 @@ test("junk ids spend no lookups, and browsing can never use up the ones a purcha
         // That price is then cached for browsing too.
         const browsed = yield* b.voucher("amazon-us")
         const underscored = yield* b.voucher("papa-john_s-usa", { purchase: true })
-        return { junk, busy, bought, browsed, underscored }
+        const capitals = yield* b.voucher("eMAG-bulgaria", { purchase: true })
+        return { junk, busy, bought, browsed, underscored, capitals }
       }), { SOLANA_CLUSTER: "mainnet", BITREFILL_API_KEY: "test-key" })
     assert.match(r.junk.message, /No such voucher/)
     assert.equal(r.underscored.id, "papa-john_s-usa", "Bitrefill's own ids can hold an underscore")
+    assert.equal(r.capitals.id, "eMAG-bulgaria", "and capitals")
     assert.match(r.busy.message, /busy/)
     assert.equal(r.bought.packages[0]?.priceMicroUsdc, 10_000_000)
     assert.equal(r.browsed.id, "amazon-us")
     assert.equal(
       looked.length,
-      18,
+      19,
       "sixteen for browsing, one for each purchase, none for the junk id or the cached price"
     )
   } finally {
