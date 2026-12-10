@@ -70,7 +70,9 @@ const routePath = (url: string) => {
  * Requests per IP per minute. Sign-in is tighter (each challenge writes a row), and so are the transactions customers
  * sign and we pay for (their fees are our fee payer's SOL), building a swap's above all (each also asks Jupiter, whose
  * limit is per key, and simulates on Solana); a card, a search or a quote (a cart's too) asks Bitrefill and Solana,
- * with room for the shop's hover prefetch, and a Draw Proof not read before asks Solana several times.
+ * with room for the shop's hover prefetch, and a Draw Proof not read before asks Solana several times. A card's
+ * listing is read from memory, mostly by our site's own server (Vercel) as it renders card pages: its few addresses
+ * carry every visitor's and every search engine's first view of each card, so they get far more room.
  */
 export const limitFor = (url: string) => {
   const path = routePath(url)
@@ -82,6 +84,8 @@ export const limitFor = (url: string) => {
         path === "/browse" || path === "/mcp" ||
         path.startsWith("/draws/")
     ? 60
+    : path === "/listings" || path.startsWith("/listings/")
+    ? 600
     : 120
 }
 

@@ -1,4 +1,4 @@
-import { BitrefillUnavailable, CatalogPage, type Category, Voucher, VoucherSummary } from "@luckout/api"
+import { BitrefillUnavailable, CatalogPage, type Category, PRODUCT_ID, Voucher, VoucherSummary } from "@luckout/api"
 import { PublicKey } from "@solana/web3.js"
 import { decode as decodeToon } from "@toon-format/toon"
 import {
@@ -697,11 +697,6 @@ const sellable = (
 ) => (p.recipient_type ?? "none") === "none" && p.in_stock !== false && !isTestMerchant(p)
 
 /**
- * What a Bitrefill product id looks like; anything else is refused before spending a lookup. Some carry an underscore
- * where the brand's name has an apostrophe or a dot (papa-john_s-usa, battle_net-usa).
- */
-const PRODUCT_ID = /^[a-z0-9][a-z0-9_-]{0,99}$/
-/**
  * A CSS hex colour: "#" and 3, 4, 6 or 8 hex digits. A card's `logo_background` ends up in a `background` style
  * on every shop tile, where anything else (a `url(...)`, say) would make each visitor's browser fetch an
  * address of someone else's choosing.
@@ -733,6 +728,13 @@ export class Bitrefill extends Context.Service<Bitrefill, {
   popular(country?: string, category?: Category): Effect.Effect<ReadonlyArray<VoucherSummary>>
   /** A card's logo and its brand colour, from our catalog copy: nothing if it isn't there (yet). */
   logo(id: string): { readonly image?: string; readonly background?: string }
+  /** Every card our catalog copy lists, by id; asks Bitrefill nothing. The shop is still loading before the first copy. */
+  listings(): Effect.Effect<ReadonlyArray<string>, BitrefillUnavailable>
+  /**
+   * A card as our catalog copy lists it, or undefined when the copy hasn't got it (it may still be real: see `voucher`);
+   * asks Bitrefill nothing. The shop is still loading before the first copy.
+   */
+  listing(id: string): Effect.Effect<VoucherSummary | undefined, BitrefillUnavailable>
   /**
    * Packages with their current USD price, the Reference Price (see FRESH_PRICE_MS for how current). `purchase`: a
    * customer is buying, so the lookup may use the whole budget, not just browsing's share. `page`: only to show on the
@@ -973,8 +975,11 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       let brands: ReturnType<typeof popularBrands<Listed>> = { all: [], local: {} }
       /** Each card's logo, from the same copy: Bitrefill's price lookup (MCP) has none. */
       let logos = new Map<string, ReturnType<typeof images>>()
+      /** The copy's cards by id. */
+      let byId = new Map<string, Listed>()
       const keep = (cards: ReadonlyArray<Listed>) => {
         catalog = cards
+        byId = new Map(cards.map((c) => [c.id, c]))
         texts = cards.map((c) => ` ${searchable(`${c.name} ${c.base_name ?? ""} ${c.id} ${c.country_name ?? ""}`)}`)
         brands = popularBrands(cards)
         // A saved copy passes the same check as a fresh one: a colour saved before the check existed isn't trusted either.
@@ -1022,19 +1027,29 @@ export class Bitrefill extends Context.Service<Bitrefill, {
         )
       }
 
+      /** Before the first copy, nothing is listed because the shop is still loading, not because nothing matched. */
+      const notCopied = () =>
+        new BitrefillUnavailable({
+          message: Option.isNone(apiKey)
+            ? "BITREFILL_API_KEY is not set"
+            : "The shop is still loading its cards. Try again in a minute."
+        })
+      const listings = () =>
+        Effect.suspend(() => catalog.length === 0 ? Effect.fail(notCopied()) : Effect.succeed(catalog.map((c) => c.id)))
+      const listing = (id: string) =>
+        Effect.suspend(() => {
+          if (catalog.length === 0) return Effect.fail(notCopied())
+          const card = byId.get(id)
+          return Effect.succeed(card && summary(card))
+        })
+
       /**
        * The copy's cards that `keeps`, and, when `q` is given, have a word starting with each word of it ("swig" finds
        * Swiggy; "amazon de" finds Amazon.de, not Prime Video): those whose brand starts with a word typed first.
        */
       const fromCopy = (q: string | undefined, keeps: (c: Listed) => boolean) =>
         Effect.suspend(() => {
-          if (catalog.length === 0) {
-            return Effect.fail(new BitrefillUnavailable({
-              message: Option.isNone(apiKey)
-                ? "BITREFILL_API_KEY is not set"
-                : "The shop is still loading its cards. Try again in a minute."
-            }))
-          }
+          if (catalog.length === 0) return Effect.fail(notCopied())
           const typed = searchable(q ?? "")
           const words = typed.split(" ").filter(Boolean)
           const found = catalog.filter((c, i) => keeps(c) && words.every((w) => texts[i]!.includes(` ${w}`)))
@@ -1531,7 +1546,20 @@ export class Bitrefill extends Context.Service<Bitrefill, {
       const invoice = (invoiceId: string, accessToken: string) => Effect.map(readGuest(invoiceId, accessToken), factsOf)
 
       const logo = (id: string) => logos.get(id) ?? {}
-      return Bitrefill.of({ guest, search, browse, popular, logo, voucher, order, delivery, invoice, orderLimit })
+      return Bitrefill.of({
+        guest,
+        search,
+        browse,
+        popular,
+        logo,
+        listings,
+        listing,
+        voucher,
+        order,
+        delivery,
+        invoice,
+        orderLimit
+      })
     })
   ).pipe(Layer.provide(FetchHttpClient.layer))
 }

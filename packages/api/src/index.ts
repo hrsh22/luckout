@@ -16,6 +16,12 @@ export * from "./redemption.ts"
 /** Whole micro-USDC (6 decimals), never floats (ADR-0004). */
 export const MicroUsdc = Schema.Int
 
+/**
+ * What a Bitrefill product id looks like; anything else is no card, refused before spending a lookup and a 404 on the
+ * site. Some carry an underscore where the brand's name has an apostrophe or a dot (papa-john_s-usa, battle_net-usa).
+ */
+export const PRODUCT_ID = /^[a-z0-9][a-z0-9_-]{0,99}$/
+
 export class VoucherSummary extends Schema.Class<VoucherSummary>("VoucherSummary")({
   id: Schema.String,
   name: Schema.String,
@@ -439,6 +445,21 @@ export class CatalogApi extends HttpApiGroup.make("catalog").add(
       category: Schema.optional(Schema.Literals(CATEGORIES))
     },
     success: PopularCards
+  }),
+  /** Every card our catalog copy lists, by id: what the sitemap names. BitrefillUnavailable before the first copy. */
+  HttpApiEndpoint.get("listings", "/listings", {
+    success: Schema.Array(Schema.String),
+    error: BitrefillUnavailable
+  }),
+  /**
+   * A card as our catalog copy lists it, asking Bitrefill nothing: its page's title and search result, before its prices
+   * load. NotFound when the copy hasn't got it, which a card newer than the copy, or out of stock when it was copied,
+   * may still be (its page loads it from `voucher`); BitrefillUnavailable before the first copy.
+   */
+  HttpApiEndpoint.get("listing", "/listings/:id", {
+    params: { id: Schema.String },
+    success: VoucherSummary,
+    error: [NotFound, BitrefillUnavailable]
   }),
   /** NotFound for a card Bitrefill doesn't sell; BitrefillUnavailable when its price can't be had right now. */
   HttpApiEndpoint.get("voucher", "/catalog/:id", {
