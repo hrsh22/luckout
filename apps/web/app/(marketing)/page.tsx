@@ -5,7 +5,11 @@ import { cluster } from "@/lib/chain"
 import { BITREFILL_NOTE } from "@/lib/docs"
 import { EXAMPLE_DRAW_HREF } from "@/lib/site"
 import { Lock, Repeat2, ShieldCheck, SlidersHorizontal } from "lucide-react"
+import type { Metadata } from "next"
 import Link from "next/link"
+
+// The root layout's title and description; the canonical keeps tracking and referral parameters out of search results.
+export const metadata: Metadata = { alternates: { canonical: "/" } }
 
 const STEPS = [
   { title: "Add USDC", body: "From any wallet or exchange. Withdraw anytime.", bg: "#E2F4FF" },
