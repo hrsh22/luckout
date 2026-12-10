@@ -7,7 +7,16 @@ import { test } from "node:test"
 import { Alerts, plain } from "./Alerts.ts"
 import { Bitrefill, type InvoiceFacts } from "./Bitrefill.ts"
 import { DbMemory } from "./Db.ts"
-import { COSIGN_ALERT, invoiceWord, LOW_LINES, Monitor, refundReminders, refundWatch, setAlertLine } from "./Monitor.ts"
+import {
+  checkBalances,
+  COSIGN_ALERT,
+  invoiceWord,
+  LOW_LINES,
+  Monitor,
+  refundReminders,
+  refundWatch,
+  setAlertLine
+} from "./Monitor.ts"
 import { decodeAccount, encode } from "./Program.ts"
 import { sealWith } from "./Seal.ts"
 import { CHECKOUT_OPEN_STEPS, OPEN_STEPS } from "./Purchases.ts"
@@ -359,6 +368,21 @@ test("the owner hears when today's repayments to the Pay Wallet reach 80% of the
   ])
   patchConfig(world, { repay_day: today - 1n })
   assert.deepEqual(await round(world, Effect.void), [], "yesterday's repayments don't count")
+})
+
+test("the balances read right after a top-up say it's topped up at once; two reads at the same moment say a drop once", async () => {
+  const { world, alerts, run } = refundWorld()
+  setTokens(world, world.payWalletUsdc, LOW_LINES.float / 2n)
+  await run(Effect.gen(function*() {
+    // The minute's check and the one an admin's Fund starts, together.
+    yield* Effect.all([checkBalances, checkBalances], { concurrency: 2, discard: true })
+    yield* Effect.sync(() => setTokens(world, world.payWalletUsdc, 200n * USDC))
+    yield* checkBalances
+  }))
+  assert.deepEqual(
+    alerts.filter((a) => a.startsWith("The Pay Wallet")).map((a) => a.split(":")[0]),
+    ["The Pay Wallet is running low", "The Pay Wallet is topped up"]
+  )
 })
 
 // Bitrefill's refunds (refundWatch): the real program and real token transfers on LiteSVM, its clock set to now so they

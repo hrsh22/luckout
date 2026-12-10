@@ -38,7 +38,7 @@ import { GuestClient, PriceClient } from "./GuestClient.ts"
 import { Lookups } from "./Lookups.ts"
 import { OrderLogins } from "./OrderLogins.ts"
 import { McpRoute } from "./Mcp.ts"
-import { Monitor } from "./Monitor.ts"
+import { checkBalances, Monitor } from "./Monitor.ts"
 import { decodeEvents, type DrawEvent, isSignature, maxCashback, VRF_PROGRAM } from "./Program.ts"
 import { isPurchaseId, Purchases } from "./Purchases.ts"
 import { Chain, checkKeys, Cluster, Solana } from "./Solana.ts"
@@ -431,6 +431,16 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
     const lookups = yield* Lookups
     const orderLogins = yield* OrderLogins
     const record = yield* ChatRecord
+    // Money moved in or out of our keys: their balances are read again at once, so a top-up's "topped up" (or a
+    // withdrawal's drop under a line) comes in seconds rather than at the next minute's check.
+    const balancesNow = Effect.forkDetach(
+      checkBalances.pipe(
+        Effect.catchCause((cause) => Effect.logError("balance check after a money move failed", cause)),
+        Effect.provideService(SqlClient.SqlClient, yield* SqlClient.SqlClient),
+        Effect.provideService(Solana, yield* Solana),
+        Effect.provideService(Alerts, yield* Alerts)
+      )
+    )
     const signedInAdmin = Effect.gen(function*() {
       const { accountId } = yield* CurrentAccount
       if (!admin.isAdmin(accountId)) return yield* new NotFound()
@@ -482,6 +492,7 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
         ),
       ownerSend: ({ payload }) =>
         CurrentAccount.use((a) => admin.sendOwner(a.accountId, payload.transaction)).pipe(
+          Effect.tap(() => balancesNow),
           Effect.map((s) => new Submitted(s))
         ),
       alertLine: ({ payload }) =>
@@ -493,7 +504,7 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
             payload._tag === "feePayer"
               ? admin.withdrawFees(by, payload.lamports)
               : purchases.withdrawFloat(by, payload.amount)
-        ).pipe(Effect.map((s) => new Submitted(s))),
+        ).pipe(Effect.tap(() => balancesNow), Effect.map((s) => new Submitted(s))),
       withdrawRequest: ({ payload }) =>
         Effect.flatMap(signedInAdmin, (by) => admin.withdrawRequest(by, payload)).pipe(
           Effect.map((r) => new WithdrawApproval(r))
@@ -507,7 +518,7 @@ const AdminHandlers = HttpApiBuilder.group(Api, "admin", (handlers) =>
                 ? admin.withdrawFees(by, w.lamports, w.to)
                 : purchases.withdrawFloat(by, w.amount, w.to)
             )
-          )).pipe(Effect.map((s) => new Submitted(s)))
+          )).pipe(Effect.tap(() => balancesNow), Effect.map((s) => new Submitted(s)))
     })
   }))
 

@@ -1,7 +1,8 @@
 import { ConfigProvider, Effect, Layer, Logger } from "effect"
+import { TestClock } from "effect/testing"
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { type Alert, Alerts, placeOf } from "./Alerts.ts"
+import { ADMIN_RETRY_AFTER, type Alert, Alerts, placeOf } from "./Alerts.ts"
 import { ChatRecord, describeOutgoing } from "./ChatRecord.ts"
 import { DbMemory } from "./Db.ts"
 import { SqlClient } from "effect/sql"
@@ -9,8 +10,8 @@ import { SqlClient } from "effect/sql"
 // Telegram is faked at fetch: each call takes the next answer (an HTTP status, or "down" for no answer).
 const TOKEN = "123456:not-a-real-token"
 
-test("an alert Telegram didn't take is sent again next time; a delivered one isn't repeated within the hour", async () => {
-  const answers: Array<number | "down"> = ["down", 500, 200]
+/** Alerts with Telegram faked at fetch, each call taking the next answer (an HTTP status, or "down" for no answer). */
+const fakeTelegram = (answers: Array<number | "down">) => {
   const sent: Array<string> = []
   const logs: Array<string> = []
   const realFetch = globalThis.fetch
@@ -32,23 +33,65 @@ test("an alert Telegram didn't take is sent again next time; a delivered one isn
     ),
     Layer.provideMerge(Logger.layer([Logger.make((o) => void logs.push(JSON.stringify(o.message)))]))
   )
-  try {
-    await Effect.runPromise(
-      Effect.gen(function*() {
-        const alerts = yield* Alerts
-        for (let i = 0; i < 4; i++) {
-          yield* alerts.admin({ kind: "urgent", title: "The treasury is empty", text: "Nothing is left in it." })
-        }
-      }).pipe(Effect.provide(layer))
-    )
-  } finally {
-    globalThis.fetch = realFetch
-  }
-  assert.equal(sent.length, 3, "no answer, then a 500, then delivered; the fourth is the same alert within the hour")
+  const run = <A>(body: Effect.Effect<A, never, Alerts>) =>
+    Effect.runPromise(body.pipe(Effect.provide(layer), Effect.provide(TestClock.layer())))
+      .finally(() => void (globalThis.fetch = realFetch))
+  return { sent, logs, run }
+}
+/** Lets a retry's fetch (a real promise) finish after the test clock wakes it. */
+const settle = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
+const empty: Alert = { kind: "urgent", title: "The treasury is empty", text: "Nothing is left in it." }
+
+test("an alert Telegram didn't take is sent again in the background until it arrives; then not again within the hour", async () => {
+  const { sent, logs, run } = fakeTelegram(["down", 500, 200])
+  const r = await run(Effect.gen(function*() {
+    const alerts = yield* Alerts
+    yield* alerts.admin(empty)
+    const first = sent.length
+    // Raised again while it's being retried: still one alert.
+    yield* alerts.admin(empty)
+    yield* TestClock.adjust("5 seconds")
+    yield* settle
+    const second = sent.length
+    yield* TestClock.adjust("15 seconds")
+    yield* settle
+    const third = sent.length
+    yield* alerts.admin(empty)
+    return { first, second, third, later: sent.length }
+  }))
+  assert.deepEqual(r, { first: 1, second: 2, third: 3, later: 3 }, "no answer, a 500, then delivered; not repeated")
   assert.equal(logs.filter((l) => l.includes("alert delivery failed")).length, 2)
   assert.ok(logs.some((l) => l.includes("HTTP 500")))
   assert.ok(logs.some((l) => l.includes("no response (TypeError)")), "says what kind of failure, never its message")
   assert.ok(!logs.some((l) => l.includes(TOKEN) || l.includes("api.telegram.org")), "never the token or the URL")
+})
+
+test("an alert Telegram never takes is tried for about half an hour, logged as never delivered, then sent anew when raised", async () => {
+  const { sent, logs, run } = fakeTelegram(Array.from({ length: 1 + ADMIN_RETRY_AFTER.length }, () => 502))
+  const r = await run(Effect.gen(function*() {
+    const alerts = yield* Alerts
+    yield* alerts.admin(empty)
+    for (const wait of ADMIN_RETRY_AFTER) {
+      yield* TestClock.adjust(wait)
+      yield* settle
+    }
+    const tries = sent.length
+    yield* alerts.admin(empty)
+    return { tries, raisedAgain: sent.length }
+  }))
+  assert.deepEqual(r, { tries: 1 + ADMIN_RETRY_AFTER.length, raisedAgain: 2 + ADMIN_RETRY_AFTER.length })
+  assert.ok(logs.some((l) => l.includes("alert never delivered")))
+})
+
+test("an alert Telegram refuses outright (a bot removed from the chat) isn't retried", async () => {
+  const { sent, run } = fakeTelegram([403, 403])
+  await run(Effect.gen(function*() {
+    const alerts = yield* Alerts
+    yield* alerts.admin(empty)
+    yield* TestClock.adjust("1 hour")
+    yield* settle
+  }))
+  assert.equal(sent.length, 2, "as HTML, then as plain text; nothing after")
 })
 
 test("a customer notice reaches their linked chat (Postgres hands a BIGINT chat id back as a BigInt)", async () => {

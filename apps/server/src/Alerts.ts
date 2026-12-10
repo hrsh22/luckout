@@ -117,6 +117,17 @@ export const render = (
   return { text, ...(rows.length ? { reply_markup: { inline_keyboard: rows } } : {}) }
 }
 
+/** When an admin alert Telegram didn't take is sent again: about half an hour in all. */
+export const ADMIN_RETRY_AFTER = [
+  "5 seconds",
+  "15 seconds",
+  "1 minute",
+  "3 minutes",
+  "5 minutes",
+  "10 minutes",
+  "10 minutes"
+] as const
+
 /** The admin panel's Purchases list, showing one checkout's cards (or one card, by its id). */
 export const purchasePage = (id: string) => `/admin/purchases?q=${encodeURIComponent(id)}`
 
@@ -126,7 +137,10 @@ export const purchasePage = (id: string) => `/admin/purchases?q=${encodeURICompo
  * recorded, with what Telegram answered (ChatRecord.ts).
  */
 export class Alerts extends Context.Service<Alerts, {
-  /** Something a human should hear about. The same alert is logged and sent at most once an hour. */
+  /**
+   * Something a human should hear about. The same alert is logged and sent at most once an hour. One Telegram didn't
+   * take (no answer, rate-limited, its own failure) is sent again in the background (ADMIN_RETRY_AFTER).
+   */
   admin(alert: Alert): Effect.Effect<void>
   /**
    * A short notice to the customer's linked Telegram chat, if any. Never Redemption Data. False only when
@@ -145,6 +159,8 @@ export class Alerts extends Context.Service<Alerts, {
       const web = yield* Config.String("WEB_ORIGIN").pipe(Config.withDefault("http://localhost:3000"))
       const cluster = yield* Cluster
       const place = placeOf(web, cluster)
+      // Retries run past the call that raised the alert, until the server stops.
+      const scope = yield* Effect.scope
 
       /**
        * "sent" once Telegram took the message; "retry" when it didn't answer, rate-limited us or failed itself;
@@ -227,19 +243,37 @@ export class Alerts extends Context.Service<Alerts, {
           // so the log shows what else happened.
           if (lastSent.has(line)) return
           yield* Effect.logError(`ALERT${place ? ` [${place}]` : ""} ${line}`)
-          // Held while sending, so the same alert at the same moment isn't sent twice; only a delivered one counts.
+          // Held while sending and retrying, so the same alert isn't sent twice; only a delivered one counts.
           lastSent.set(line, now)
           if (Option.isNone(adminChat)) return
+          const chat = adminChat.value
           const name = alert.by === undefined ? undefined : yield* nameOf(alert.by)
           const shown = render(alert, { name, place, web, cluster })
-          let sent = yield* telegram(adminChat.value, { ...shown, parse_mode: "HTML" })
-          // HTML or a button Telegram wouldn't take: the same alert as plain text, so it still arrives.
-          if (sent === "refused") {
-            sent = yield* telegram(adminChat.value, {
+          const send = Effect.gen(function*() {
+            const sent = yield* telegram(chat, { ...shown, parse_mode: "HTML" })
+            // HTML or a button Telegram wouldn't take: the same alert as plain text, so it still arrives.
+            return sent !== "refused" ? sent : yield* telegram(chat, {
               text: `${place ? `🧪 ${place}\n` : ""}${MARKS[alert.kind]} ${plain(alert, name)}`
             })
-          }
-          if (sent !== "sent") lastSent.delete(line)
+          })
+          const first = yield* send
+          if (first === "sent") return
+          if (first === "refused") return void lastSent.delete(line)
+          // Telegram didn't take it: again a little later, then less often, for about half an hour. An alert said once
+          // (a withdrawal, a refused payment) has no next time to be raised again.
+          yield* Effect.forkIn(
+            Effect.gen(function*() {
+              for (const wait of ADMIN_RETRY_AFTER) {
+                yield* Effect.sleep(wait)
+                const again = yield* send
+                if (again === "sent") return
+                if (again === "refused") break
+              }
+              lastSent.delete(line)
+              yield* Effect.logError("alert never delivered", line)
+            }),
+            scope
+          )
         })
 
       const customer = (accountId: string, text: string, about?: string) =>
