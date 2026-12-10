@@ -18,9 +18,10 @@ export const MicroUsdc = Schema.Int
 
 /**
  * What a Bitrefill product id looks like; anything else is no card, refused before spending a lookup and a 404 on the
- * site. Some carry an underscore where the brand's name has an apostrophe or a dot (papa-john_s-usa, battle_net-usa).
+ * site. Some carry an underscore where the brand's name has an apostrophe or a dot (papa-john_s-usa, battle_net-usa),
+ * and a few capitals (eMAG-bulgaria, Uber-Eats-Cash-Gift-Card).
  */
-export const PRODUCT_ID = /^[a-z0-9][a-z0-9_-]{0,99}$/
+export const PRODUCT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/
 
 export class VoucherSummary extends Schema.Class<VoucherSummary>("VoucherSummary")({
   id: Schema.String,
