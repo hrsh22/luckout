@@ -75,6 +75,11 @@ function Voucher() {
   const packages = v?.packages ?? []
   // For the shop's "Recently viewed" row.
   useEffect(() => void (look && rememberViewed(look)), [look])
+  // The tab and search results name the card, once it's known.
+  const name = look?.name
+  useEffect(() => {
+    if (name) document.title = `${name}${/gift ?card/i.test(name) ? "" : " gift card"} | Luckout`
+  }, [name])
 
   // The choice lives in the URL, so a refresh or a shared link opens the same card, amount and mode.
   const asked = params.get("value")

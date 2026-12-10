@@ -37,9 +37,16 @@ export default withMDX(
     typescript: { ignoreBuildErrors: true },
     // No "X-Powered-By: Next.js": it tells a stranger which framework advisories to try.
     poweredByHeader: false,
-    // The live-numbers page is gone; links already shared (README, submissions) land on the docs instead.
+    // Pages that are gone, still known to search engines and old messages, land where their content went.
     async redirects() {
-      return [{ source: "/fair", destination: "/docs/fairness", permanent: true }]
+      return [
+        // The live-numbers page; shared in the README and submissions.
+        { source: "/fair", destination: "/docs/fairness", permanent: true },
+        // The NEAR-era account setup page.
+        { source: "/welcome", destination: "/sign-in", permanent: true },
+        // Draw Proofs of NEAR transactions: a NEAR hash is 43 or 44 base58 characters, a Solana signature 86 to 88.
+        { source: "/draw/:tx([1-9A-HJ-NP-Za-km-z]{43,44})", destination: "/docs/draw", permanent: true }
+      ]
     },
     // No Content-Security-Policy here: proxy.ts sends it. On Vercel a response header is also written onto the
     // request, over the one proxy.ts sets there for Next.js to read its nonce from, and every script lost its nonce.
