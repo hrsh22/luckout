@@ -213,16 +213,18 @@ test("junk ids spend no lookups, and browsing can never use up the ones a purcha
         // That price is then cached for browsing too.
         const browsed = yield* b.voucher("amazon-us")
         const underscored = yield* b.voucher("papa-john_s-usa", { purchase: true })
-        return { junk, busy, bought, browsed, underscored }
+        const capitals = yield* b.voucher("eMAG-bulgaria", { purchase: true })
+        return { junk, busy, bought, browsed, underscored, capitals }
       }), { SOLANA_CLUSTER: "mainnet", BITREFILL_API_KEY: "test-key" })
     assert.match(r.junk.message, /No such voucher/)
     assert.equal(r.underscored.id, "papa-john_s-usa", "Bitrefill's own ids can hold an underscore")
+    assert.equal(r.capitals.id, "eMAG-bulgaria", "and capitals")
     assert.match(r.busy.message, /busy/)
     assert.equal(r.bought.packages[0]?.priceMicroUsdc, 10_000_000)
     assert.equal(r.browsed.id, "amazon-us")
     assert.equal(
       looked.length,
-      18,
+      19,
       "sixteen for browsing, one for each purchase, none for the junk id or the cached price"
     )
   } finally {
@@ -359,7 +361,7 @@ const loaded = Effect.gen(function*() {
   return b
 })
 
-test("browsing is answered from our catalog copy: only cards we can deliver, filtered by what the customer chose, with no call to Bitrefill", async () => {
+test("browsing and card listings are answered from our catalog copy: only cards we can deliver, filtered by what the customer chose, with no call to Bitrefill", async () => {
   const product = (i: number, extra: Record<string, unknown> = {}) => ({
     id: `card-${i}`,
     name: `Card ${i}`,
@@ -406,7 +408,23 @@ test("browsing is answered from our catalog copy: only cards we can deliver, fil
           const second = yield* b.browse({ country: "IN", category: "games", start: first.next })
           const food = yield* b.browse({ country: "IN", category: "food" })
           const us = yield* b.browse({ country: "US" })
-          return { copied, first, second, food, us, browsed: fake.asked.length - copied }
+          // What the sitemap and a card's page read.
+          const ids = yield* b.listings()
+          const listed = yield* b.listing("card-102")
+          const outOfStock = yield* b.listing("card-2")
+          const unknown = yield* b.listing("no-such-card")
+          return {
+            copied,
+            first,
+            second,
+            food,
+            us,
+            ids,
+            listed,
+            outOfStock,
+            unknown,
+            browsed: fake.asked.length - copied
+          }
         }))
         // A restart begins with the saved copy, even while Bitrefill doesn't answer.
         fake.restore()
@@ -430,7 +448,22 @@ test("browsing is answered from our catalog copy: only cards we can deliver, fil
       fake.asked[1]!.at - fake.asked[0]!.at >= 1_400,
       "the copy's pages are spaced, under Bitrefill's 60 a minute"
     )
-    assert.equal(r.browsed, 0, "browsing asks Bitrefill nothing")
+    assert.equal(r.browsed, 0, "browsing and listings ask Bitrefill nothing")
+    assert.equal(r.ids.length, 51, "every card the copy keeps: 47 of the first page and the 4 after")
+    assert.ok(r.ids.includes("card-101") && !r.ids.includes("card-2"), "nothing out of stock")
+    assert.deepEqual(
+      { ...r.listed },
+      {
+        id: "card-102",
+        name: "Card 102",
+        countryCode: "IN",
+        countryName: "India",
+        currency: "INR",
+        faceValues: { min: 50, max: 10_000 }
+      }
+    )
+    assert.equal(r.outOfStock, undefined, "a card the copy left out isn't listed")
+    assert.equal(r.unknown, undefined)
     // 47 of the first 50, then card-100 and card-102: 49 in India's games, 48 a page.
     assert.equal(r.first.items.length, 48)
     assert.ok(
@@ -596,11 +629,17 @@ test("a 429's wait: Retry-After in seconds or as a date, else until its window r
   assert.equal(limitWait({ "retry-after": "86400" }, now), 3_600_000)
 })
 
-test("before the first copy, browsing and search say the shop is loading, not that nothing matched", async () => {
+test("before the first copy, browsing, search and listings say the shop is loading, not that nothing matched", async () => {
   const realFetch = globalThis.fetch
   globalThis.fetch = (async () => new Response("", { status: 500 })) as typeof fetch
   try {
-    const r = await run((b) => Effect.all([Effect.flip(b.browse({})), Effect.flip(b.search("amazon"))]), {
+    const r = await run((b) =>
+      Effect.all([
+        Effect.flip(b.browse({})),
+        Effect.flip(b.search("amazon")),
+        Effect.flip(b.listings()),
+        Effect.flip(b.listing("amazon-us"))
+      ]), {
       SOLANA_CLUSTER: "mainnet",
       BITREFILL_API_KEY: "test-key"
     })

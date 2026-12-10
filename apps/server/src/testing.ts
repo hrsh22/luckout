@@ -42,6 +42,8 @@ export const fakeBitrefill = (overrides: Partial<Bitrefill["Service"]> = {}) =>
     browse: unused("bitrefill.browse"),
     popular: unused("bitrefill.popular"),
     logo: () => ({}),
+    listings: unused("bitrefill.listings"),
+    listing: unused("bitrefill.listing"),
     voucher: unused("bitrefill.voucher"),
     order: unused("bitrefill.order"),
     delivery: unused("bitrefill.delivery"),

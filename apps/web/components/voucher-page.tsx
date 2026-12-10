@@ -18,7 +18,9 @@ import { useCartQuote, useCheckout } from "@/lib/checkout"
 import { laterPlayLess, pricedLines, purchaseRequest, spendingCheck, totals } from "@/lib/checkout-terms"
 import { Quantity } from "@/components/quantity"
 import { api, errorMessage, failure, isNotFound, request, settled } from "@/lib/api"
+import { cardTitle, worksIn } from "@/lib/card-text"
 import { countryName, flag, WORLDWIDE } from "@/lib/countries"
+import type { Listing } from "@/lib/listing"
 import { usd, usdDown, usdUp } from "@/lib/format"
 import { luckyCheckout, modeInfo, modeName, modeSlug, playable, pricedOutcomes, simpleQuote } from "@/lib/modes"
 import { pendingMode } from "@/lib/onboarding"
@@ -38,7 +40,7 @@ import {
 } from "@/lib/queries"
 import { useSession } from "@/lib/session"
 import { openingAmount, openingMode } from "@/lib/voucher-choice"
-import { MAX_CART, type Mode, type Quote } from "@luckout/api"
+import { MAX_CART, type Mode, type Quote, VoucherSummary } from "@luckout/api"
 import { Effect } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { ArrowLeft, CalendarClock, ChevronDown, ShoppingCart, Star, Zap } from "lucide-react"
@@ -56,13 +58,16 @@ const lastSearch = () => {
   }
 }
 
-/** Keyed on the account: signing out or switching accounts drops any purchase (and its code) on screen. */
-export function VoucherPage() {
+/**
+ * Keyed on the account: signing out or switching accounts drops any purchase (and its code) on screen. `listing`: the
+ * card as our catalog copy lists it, read as the page rendered (lib/listing.ts), so its name and logo are there at once.
+ */
+export function VoucherPage({ listing }: { listing?: Listing | undefined }) {
   const { accountId } = useSession()
-  return <Voucher key={accountId ?? ""} />
+  return <Voucher key={accountId ?? ""} listing={listing} />
 }
 
-function Voucher() {
+function Voucher({ listing }: { listing: Listing | undefined }) {
   const id = decodeURIComponent(useParams<{ id: string }>().id)
   const params = useSearchParams()
   const router = useRouter()
@@ -71,14 +76,15 @@ function Voucher() {
   const voucher = useVoucher(id)
   const v = dataOf(voucher.result)
   const voucherError = failure(voucher.result)
-  const look = summary ?? v
+  const listed = useMemo(() => listing && new VoucherSummary(listing), [listing])
+  const look = summary ?? v ?? listed
   const packages = v?.packages ?? []
   // For the shop's "Recently viewed" row.
   useEffect(() => void (look && rememberViewed(look)), [look])
-  // The tab and search results name the card, once it's known.
+  // A card our catalog copy doesn't list is named in the tab once Bitrefill's answer gives its name.
   const name = look?.name
   useEffect(() => {
-    if (name) document.title = `${name}${/gift ?card/i.test(name) ? "" : " gift card"} | Luckout`
+    if (name) document.title = `${cardTitle(name)} | Luckout`
   }, [name])
 
   // The choice lives in the URL, so a refresh or a shared link opens the same card, amount and mode.
@@ -204,9 +210,7 @@ function Voucher() {
               {look && (
                 <>
                   <p className="self-start rounded-full bg-ink px-3 py-1 text-sm font-semibold text-white">
-                    {flag(look.countryCode)} {look.countryCode === WORLDWIDE
-                      ? "Works worldwide"
-                      : `Works in ${countryName(look.countryCode, look.countryName)} only`}
+                    {flag(look.countryCode)} {worksIn(look)}
                   </p>
                   {v?.subtitle && <p className="text-lg text-ink-soft">{v.subtitle}</p>}
                   <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
