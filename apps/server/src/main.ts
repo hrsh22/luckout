@@ -256,6 +256,12 @@ export const CatalogHandlers = HttpApiBuilder.group(Api, "catalog", (handlers) =
           const items = yield* bitrefill.popular(country, query.category)
           return new PopularCards({ ...(country ? { country } : {}), items })
         }),
+      listings: () => bitrefill.listings(),
+      listing: ({ params }) =>
+        Effect.flatMap(
+          bitrefill.listing(params.id),
+          (card) => card ? Effect.succeed(card) : Effect.fail(new NotFound())
+        ),
       voucher: ({ params }) =>
         quiet(
           Effect.zipWith(
